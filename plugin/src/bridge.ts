@@ -1,4 +1,4 @@
-import type { AutoApprove, BridgeEvent, ChatMeta, ChatState, ConsultTarget, Effort, InstructionsState, ProviderInfo, SettingsState, ShareState } from './types';
+import type { AutoApprove, BridgeEvent, ChatMeta, ChatState, Effort, InstructionsState, ModelChoice, ProviderInfo, SettingsState, ShareState } from './types';
 
 /**
  * Client for the local bridge.
@@ -129,8 +129,12 @@ export class BridgeClient {
     return this.#call('POST', '/v1/settings', { autoApprove });
   }
 
-  saveConsult(consult: ConsultTarget | null): Promise<SettingsState> {
+  saveConsult(consult: ModelChoice | null): Promise<SettingsState> {
     return this.#call('POST', '/v1/settings', { consult });
+  }
+
+  saveVoice(voice: ModelChoice): Promise<SettingsState> {
+    return this.#call('POST', '/v1/settings', { voice });
   }
 
   shareState(id: string, provider: string): Promise<ShareState> {

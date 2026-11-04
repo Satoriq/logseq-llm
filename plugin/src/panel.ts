@@ -6,7 +6,7 @@ import type { ViewDeps } from './chatview';
 import { activate, addTab, allTabs, clampRatio, closeTab, groupOf, groups, moveTab, newGroup, parseLayout, setRatio, zoneAt } from './layout';
 import type { Group, LayoutNode, Split, Tab, Zone } from './layout';
 import { PANEL_VERSION } from './version';
-import type { AutoApprove, BridgeEvent, ChatMeta, ConsultTarget, EditorPort, Prefs, ProviderInfo, SettingsState } from './types';
+import type { AutoApprove, BridgeEvent, ChatMeta, EditorPort, ModelChoice, Prefs, ProviderInfo, SettingsState } from './types';
 
 /**
  * The panel's shell: the top bar, settings, your instructions, and the tabs and splits. Each tab
@@ -56,6 +56,7 @@ export class Panel {
   #focusTab: string | null = null;
   #strips = new Map<string, HTMLElement>();
   #savedLayout = '';
+  #started: Promise<void> = Promise.resolve();
   #page: { uuid: string; title: string; kind: 'page' | 'block' } | null = null;
   /** Cards from connected apps, in their own place: they belong to no chat. */
   #appChanges: ChangeCards;
@@ -123,6 +124,17 @@ export class Panel {
     setup.hidden = true;
     const area = this.#h('div', 'lsai-area');
     const apps = this.#h('div', 'lsai-apps');
+
+    // ⌘↩ answers a waiting card, before the chat input takes it for Send.
+    this.root.addEventListener(
+      'keydown',
+      (e) => {
+        if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey) || !this.#focused()?.applyCard()) return;
+        e.preventDefault();
+        e.stopPropagation();
+      },
+      true,
+    );
 
     // Typing in the panel must not trigger Logseq's keyboard shortcuts.
     for (const type of ['keydown', 'keyup', 'keypress'] as const) {
@@ -236,34 +248,59 @@ export class Panel {
     section.appendChild(message);
     show();
     body.replaceChildren(section);
-    if (state.consult !== undefined) body.appendChild(this.#consultSetting(state.consult));
+    const b2 = b as BridgeClient;
+    if (state.consult !== undefined) {
+      body.appendChild(
+        this.#modelSetting({
+          title: 'Consult a cloud model',
+          hint: 'A local model can ask this model one question. You answer Yes or No, and only the question is sent.',
+          label: 'Consult model',
+          saved: state.consult,
+          off: true,
+          offers: (p) => p.locality === 'cloud' && p.consult === true,
+          save: async (t) => (await b2.saveConsult(t)).consult ?? null,
+        }),
+      );
+    }
+    if (state.voice !== undefined) {
+      body.appendChild(
+        this.#modelSetting({
+          title: 'Voice',
+          hint: 'What you say to the voice helper goes to this model. A local model keeps it on this Mac.',
+          label: 'Voice model',
+          saved: state.voice,
+          off: false,
+          offers: (p) => p.id !== 'echo',
+          save: async (t) => (await b2.saveVoice(t as ModelChoice)).voice ?? null,
+        }),
+      );
+    }
   }
 
-  /** The cloud model a local model may ask. */
-  #consultSetting(saved: ConsultTarget | null): HTMLElement {
-    const b = this.#d.bridge as BridgeClient;
+  /** A setting that picks a model. */
+  #modelSetting(o: { title: string; hint: string; label: string; saved: ModelChoice | null; off: boolean; offers: (p: ProviderInfo) => boolean; save: (t: ModelChoice | null) => Promise<ModelChoice | null> }): HTMLElement {
     const section = this.#h('div', 'lsai-setting');
-    section.appendChild(this.#h('div', 'lsai-setting-title', 'Consult a cloud model'));
-    section.appendChild(this.#h('div', 'lsai-hint', 'A local model can ask this model one question. You read the exact text first, and nothing else is sent.'));
+    section.appendChild(this.#h('div', 'lsai-setting-title', o.title));
+    section.appendChild(this.#h('div', 'lsai-hint', o.hint));
     const select = this.#h('select', 'lsai-select');
-    select.title = 'Consult model';
-    const targets = new Map<string, ConsultTarget | null>([['off', null]]);
+    select.title = o.label;
+    const targets = new Map<string, ModelChoice | null>([['off', null]]);
     const add = (value: string, label: string): void => {
       const o = this.#h('option', undefined, label);
       o.value = value;
       select.appendChild(o);
     };
-    add('off', 'Off');
+    if (o.off) add('off', 'Off');
     for (const p of this.#providers) {
-      if (p.locality !== 'cloud' || !p.consult) continue;
+      if (!o.offers(p)) continue;
       for (const m of p.models) {
         const value = `${p.id}/${m.id}`;
         targets.set(value, { provider: p.id, model: m.id });
         add(value, `${shortLabel(p)} · ${m.label}`);
       }
     }
-    const value = (t: ConsultTarget | null): string => (t ? `${t.provider}/${t.model}` : 'off');
-    let current = saved;
+    const value = (t: ModelChoice | null): string => (t ? `${t.provider}/${t.model}` : 'off');
+    let current = o.saved;
     select.value = value(current);
     const message = this.#h('div', 'lsai-hint');
     select.addEventListener('change', () => {
@@ -272,7 +309,7 @@ export class Panel {
         message.className = 'lsai-hint';
         message.textContent = 'Saving…';
         try {
-          current = (await b.saveConsult(targets.get(select.value) ?? null)).consult ?? null;
+          current = await o.save(targets.get(select.value) ?? null);
           message.textContent = 'Saved. Used from the next message.';
         } catch (err) {
           message.className = 'lsai-hint lsai-bad';
@@ -422,7 +459,12 @@ export class Panel {
 
   // ---------- lifecycle ----------
 
-  async start(): Promise<void> {
+  start(): Promise<void> {
+    this.#started = this.#begin();
+    return this.#started;
+  }
+
+  async #begin(): Promise<void> {
     const b = this.#d.bridge;
     if (!b) {
       this.#setup('Not set up yet', [
@@ -472,6 +514,16 @@ export class Panel {
 
   focus(): void {
     this.#focused()?.focus();
+  }
+
+  /** Shows a chat, in a new tab if it isn't in one. The list may be older than the chat. */
+  async showChat(id: string): Promise<void> {
+    await this.#started;
+    if (!this.#chats.some((c) => c.id === id)) {
+      this.#chats = (await this.#d.bridge?.chats().catch(() => null)) ?? this.#chats;
+      this.#fillChats();
+    }
+    await this.#openChat(id);
   }
 
   /** Called on route changes: the page chip follows the page you're viewing. */

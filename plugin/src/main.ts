@@ -6,7 +6,7 @@ import { mountPanel } from './host';
 import type { Mount } from './host';
 import css from './panel.css';
 import { Panel } from './panel';
-import { APPS_CHAT_ID } from './types';
+import { APPS_CHAT_ID, VOICE_CHAT_ID } from './types';
 import type { BridgeEvent, Effort, EditorPort, PanelSide, Prefs } from './types';
 
 /** Plugin entry: settings, toolbar button, commands, and the panel inside Logseq's DOM. */
@@ -160,6 +160,18 @@ export async function main(): Promise<void> {
     stopApps = bridgeClient()?.subscribe(APPS_CHAT_ID, 0, onAppEvent, () => undefined) ?? null;
   };
 
+  // What you say to the voice helper opens the panel on the Voice chat. Following it all the
+  // time also tells the bridge a card can be seen, before a tab is open.
+  let stopVoice: (() => void) | null = null;
+  const onVoiceEvent = (ev: BridgeEvent): void => {
+    if (ev.type !== 'turn.start' || Date.now() - ev.ts > FRESH_CARD_MS) return;
+    void open().then((p) => p.showChat(VOICE_CHAT_ID));
+  };
+  const watchVoice = (): void => {
+    stopVoice?.();
+    stopVoice = bridgeClient()?.subscribe(VOICE_CHAT_ID, 0, onVoiceEvent, () => undefined) ?? null;
+  };
+
   const prefs = {
     get: (): Prefs => {
       const s = settings();
@@ -213,6 +225,7 @@ export async function main(): Promise<void> {
     panel = null;
     mount = null;
     watchApps();
+    watchVoice();
     if (wasOpen) await open();
   };
 
@@ -257,12 +270,14 @@ export async function main(): Promise<void> {
   });
   logseq.beforeunload(async () => {
     stopApps?.();
+    stopVoice?.();
     panel?.destroy();
     mount?.destroy();
     logseq.provideStyle({ key: 'lsai-panel', style: '' });
   });
 
   watchApps();
+  watchVoice();
   if (settings().panelOpen) await open();
   console.info('[logseq-ai] ready; plugin origin =', globalThis.location.origin);
 }

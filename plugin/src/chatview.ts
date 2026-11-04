@@ -2,6 +2,7 @@ import type { BridgeClient, ConnState } from './bridge';
 import { ChangeCards, COLLAPSE_MS } from './changes';
 import type { Tab } from './layout';
 import { renderMarkdown } from './render';
+import { VOICE_CHAT_ID } from './types';
 import type { BridgeEvent, ChatMeta, EditorPort, Effort, Prefs, ProviderInfo, ShareState, StoredMessage } from './types';
 
 /**
@@ -257,6 +258,7 @@ export class ChatView {
     }
     for (const a of state.approvals ?? []) this.#changes.show(a, this.#live?.root ?? this.#els.log);
     this.#scroll(true);
+    if (id === VOICE_CHAT_ID) this.#changes.focusWaiting();
     this.#unsub = b.subscribe(id, state.lastSeq, (ev) => this.#onEvent(id, ev), (s) => this.#d.onConn(s));
     this.#d.onChange();
     void this.#checkShare();
@@ -308,6 +310,11 @@ export class ChatView {
 
   focus(): void {
     this.#els.input.focus();
+  }
+
+  /** ⌘↩ on a card. False if none is waiting. */
+  applyCard(): boolean {
+    return this.#changes.applyWaiting();
   }
 
   get focused(): boolean {
@@ -606,6 +613,8 @@ export class ChatView {
     }
     if (this.#changes.onEvent(ev, () => this.#ensureLive(ev.turnId).root)) {
       if (ev.type === 'approval.resolved' && this.#live) this.#live.dots.textContent = '…';
+      // You were talking, so your hands may be anywhere: ⌘↩ answers it.
+      if (ev.type === 'approval.request' && chatId === VOICE_CHAT_ID && this.#visible) this.#changes.focusWaiting();
       this.#scroll(near);
       return;
     }

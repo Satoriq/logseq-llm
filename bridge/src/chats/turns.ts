@@ -15,6 +15,8 @@ export type StartTurnInput = {
   contextUuids: string[];
   /** Web search on for this message. Refused for providers that can't search. */
   web?: boolean;
+  /** Came from the voice helper. */
+  voice?: boolean;
 };
 
 export class TurnError extends Error {
@@ -128,7 +130,7 @@ export class TurnRunner {
       await this.#store.append(chatId, {
         role: 'user',
         parts: [{ type: 'text', text: input.text }],
-        meta: { turnId, provider: provider.id, locality: provider.locality, contextUuids: input.contextUuids, ...(web ? { web: true } : {}) },
+        meta: { turnId, provider: provider.id, locality: provider.locality, contextUuids: input.contextUuids, ...(web ? { web: true } : {}), ...(input.voice ? { voice: true } : {}) },
       });
       await this.#store.update(chatId, { provider: provider.id, model: model.id, effort: input.effort });
     } catch (err) {
@@ -149,7 +151,7 @@ export class TurnRunner {
       ...(web ? { web: true } : {}),
     });
 
-    const done = this.#run(chatId, turnId, provider, model.id, input.effort, web, controller, events);
+    const done = this.#run(chatId, turnId, provider, model.id, input.effort, web, input.voice === true, controller, events);
     return { turnId, done };
   }
 
@@ -172,6 +174,7 @@ export class TurnRunner {
     modelId: string,
     effort: Effort,
     web: boolean,
+    voice: boolean,
     controller: AbortController,
     events: EventLog,
   ): Promise<void> {
@@ -194,7 +197,7 @@ export class TurnRunner {
         const { type, ...data } = ev;
         events.append(type, data as Record<string, unknown>, turnId);
       };
-      const result = await provider.runTurn({ chatId, turnId, messages, model: modelId, effort, web, signal: controller.signal, emit });
+      const result = await provider.runTurn({ chatId, turnId, messages, model: modelId, effort, web, ...(voice ? { voice: true } : {}), signal: controller.signal, emit });
       stopReason = controller.signal.aborted ? 'cancelled' : result.stopReason;
       usage = result.usage;
       if (result.stopReason === 'error') {

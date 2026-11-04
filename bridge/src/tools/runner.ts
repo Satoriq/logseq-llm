@@ -27,7 +27,16 @@ export type ToolCaller = {
   /** A connected app: no tool steps (it has no reply to show them in), and its name on cards and in the audit log. */
   client?: string;
   signal?: AbortSignal;
+  /** The request was spoken: see voiceAllows, and every change gets a card. */
+  voice?: boolean;
 };
+
+/** What a spoken request may do: read, and add. A new write tool stays out until it's listed here. */
+const VOICE_WRITES = new Set(['insert_blocks', 'create_task', 'create_page']);
+
+export function voiceAllows(tool: ToolDef): boolean {
+  return tool.kind === 'read' || VOICE_WRITES.has(tool.name);
+}
 
 export type ToolResult = { text: string; isError: boolean };
 
@@ -51,11 +60,11 @@ export class ToolRunner {
   }
 
   /** What a model at this locality can call. */
-  async toolsFor(locality: Locality): Promise<ToolDef[]> {
-    if (locality !== 'local') return this.tools;
+  async toolsFor(locality: Locality, voice = false): Promise<ToolDef[]> {
     const extra: ToolDef[] = [];
-    for (const t of this.#localOnly) if (await t.available()) extra.push(t);
-    return [...this.tools, ...extra];
+    if (locality === 'local') for (const t of this.#localOnly) if (await t.available()) extra.push(t);
+    const all = [...this.tools, ...extra];
+    return voice ? all.filter(voiceAllows) : all;
   }
 
   /** Ends "Apply all" for a turn with no end of its own. */
@@ -65,7 +74,7 @@ export class ToolRunner {
 
   /** A call from a provider's own tool loop: a model can name anything and send anything. */
   async call(name: string, raw: unknown, caller: ToolCaller): Promise<ToolResult> {
-    const tool = (caller.locality === 'local' ? [...this.tools, ...this.#localOnly] : this.tools).find((t) => t.name === name);
+    const tool = (caller.locality === 'local' ? [...this.tools, ...this.#localOnly] : this.tools).find((t) => t.name === name && (!caller.voice || voiceAllows(t)));
     if (!tool) return { text: `there is no tool called "${name}". Use one of the tools you were given.`, isError: true };
     let args = raw ?? {};
     if (typeof args === 'string') {
@@ -105,7 +114,9 @@ export class ToolRunner {
           ? {
               approve: (req) => {
                 step('tool.waiting', { callId, label: 'waiting for your approval' });
-                return approvals.request(chatId, turnId, client ? { ...req, title: `${clientLabel(client)}: ${req.title}` } : req);
+                // Spoken words can be misheard, so these always get a card, whatever the settings say.
+                const asked = caller.voice ? { ...req, auto: false, alwaysAsk: true } : req;
+                return approvals.request(chatId, turnId, client ? { ...asked, title: `${clientLabel(client)}: ${asked.title}` } : asked);
               },
               resolved: (view, outcome, detail) => approvals.resolved(view, outcome, detail),
               progress: (view, done, total) => approvals.progress(view, done, total),

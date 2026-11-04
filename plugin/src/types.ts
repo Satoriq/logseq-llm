@@ -3,6 +3,9 @@
 /** The one chat that holds cards from connected apps (same id as in bridge/src/mcp/clients.ts). */
 export const APPS_CHAT_ID = '00000000-0000-4000-8000-0000000000a1';
 
+/** The one chat that holds what you say to the voice helper (same id as in bridge/src/voice.ts). */
+export const VOICE_CHAT_ID = '00000000-0000-4000-8000-0000000000a2';
+
 export type Effort = 'auto' | 'off' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export type Locality = 'local' | 'cloud';
 
@@ -55,15 +58,15 @@ export type ApprovalView = {
   auto?: boolean;
   /** Edits/deletes applied without a click wait this long first, so you can Abort. */
   graceMs?: number;
-  /** Its answer covers only this card, so "Apply all" isn't offered. */
+  /** Its answer covers only this card, so "Apply all" isn't offered: a question for a cloud model, or anything spoken. */
   alwaysAsk?: boolean;
 };
 
 /** Which changes skip the card, for the graph the bridge uses (see bridge/src/settings.ts). */
 export type AutoApprove = { writes: boolean; edits: boolean; deletes: boolean };
-/** The cloud model a local model may ask. */
-export type ConsultTarget = { provider: string; model: string };
-export type SettingsState = { graph: string | null; writable: boolean; autoApprove: AutoApprove; consult?: ConsultTarget | null };
+/** A provider and one of its models: who a local model may ask, and who answers your voice. */
+export type ModelChoice = { provider: string; model: string };
+export type SettingsState = { graph: string | null; writable: boolean; autoApprove: AutoApprove; consult?: ModelChoice | null; voice?: ModelChoice | null };
 
 /** What a provider hasn't seen of a chat. `ask`: some of it is new since you last answered. */
 export type ShareState = { ask: boolean; unseen: number; local: boolean };

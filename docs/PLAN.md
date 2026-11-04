@@ -49,7 +49,8 @@
 | 2026-11-04 | **Tabs and splits (asked for by the user).** `panel.ts` is now a shell; each tab is a `ChatView` with its own pickers, composer and stream. The layout is a tree in `layout.ts` with no DOM, so it's unit tested. A group is a row of tabs; a split shares its space equally between two children. Drag with pointer events, because Logseq uses HTML drag and drop for blocks. Hidden idle tabs follow nothing and reload when shown, so open tabs cost no connections; a hidden tab with a reply running stays connected for its cards and shows **?** when one waits. A chat can only be in one tab. Layout is saved as one JSON string in the plugin's settings. Bridge 0.16.0, panel 0.11.0. |
 | 2026-11-04 | **Step 7 trigger: `@ai`,** chosen by the user, in place of the `[[AI]]` page. As plain text it also avoids the clash with the `#ai` tag, since page names are case-insensitive. To check at step 7: how Logseq DB treats `@` in a block or comment. |
 | 2026-11-04 | **After the first look, from the user:** a Yes sends **all** the text, so the handoff to Claude no longer stops at 20 messages of 4,000 characters, and the API providers no longer stop at 40 messages. That means every API turn costs more in a long chat. The **consult card is plain Yes / No,** because a question can be long (up to 4,000 characters): the text is folded under "Show the question" rather than removed, since it could repeat something private. The note box is gone from that card. **The line between two splits can be dragged,** from 15% to 85%, and double-clicking it goes back to half. Bridge 0.16.1, panel 0.11.1. |
-| open | Q5 voice edits, Q6 trigger, Q7 D approval (defaults in §3). |
+| 2026-11-04 | Q5 voice edits, Q6 trigger and Q7 D approval: defaults accepted by the user. Voice is English only. |
+| 2026-11-04 | **Step 8, voice, with nothing installed.** A SwiftPM app in `voice/`, using only Apple's frameworks and the command line tools already here (Swift 6.3, macOS 26 SDK). ⌥Space: hold to talk, or tap to start and stop. `SpeechTranscriber` runs on this Mac with no download and no speech permission prompt, though `AssetInventory.status` says only "supported": checked by transcribing a clip, without ever calling the download API. What you say goes to `POST /v1/voice/utterance` (voice token only), into one fixed Voice chat on the model chosen in ⚙ (default: the first one offered). That request waits for the reply, so the helper needs no event stream. **Add-only is an allow-list in the bridge** (`voiceAllows`: reads, `insert_blocks`, `create_task`, `create_page`), so a new write tool stays away from voice until it's listed. **Every spoken change gets a card** with no Apply all, whatever the auto-approve settings say, because words can be misheard. ⌘↩ answers the oldest waiting card. **The token is in its own file** rather than the Keychain as planned: an ad-hoc signature changes on every build, which would make macOS ask again each time, and a separate file means the helper never holds the panel's token. Not built yet: opening pages by voice, starting at login, a limit on how long the Voice chat grows. Bridge 0.17.0, panel 0.12.0. |
 
 An AI chat panel inside Logseq DB (desktop, macOS) for personal use. It has a
 local Node "bridge", graph tools built on the `logseq` CLI, privacy filtering in
@@ -641,12 +642,11 @@ creating a real Comment block gets tested in a sandbox graph.
 - **Speech to text:** SpeechAnalyzer + SpeechTranscriber (en-US, on-device).
   Audio is never written to disk.
 - **Sending:** text goes to `POST /v1/voice/utterance` with the voice-scoped
-  token, read from the Keychain.
+  token, read from `secrets/voice-token` (see the decisions log for why not the Keychain).
 - **Replies:** shown in the panel and optionally spoken with
   `AVSpeechSynthesizer` using a system voice.
 - **Unknown:** building App Intents (for Shortcuts and Vocal Shortcuts) may
-  need Xcode's metadata tools rather than plain `swift build`. We'll check this
-  at step 8.
+  need Xcode's metadata tools rather than plain `swift build`. Not tried: the hotkey came first.
 
 ### 4.11 Prompt-injection and exfiltration defenses
 
@@ -683,7 +683,7 @@ text to a cloud model. Step 0 is new.
 | 5 ✅ | Ollama provider and model (**needs approval**), sharing on switch, consult mode | Local chat → switch → share or not |
 | 6 | Save chat to graph (`#AIChat` page, one block per message) | Save a chat in the sandbox graph |
 | 7 | D worker (comments and #Tasks) with the Inbox | Comment `@ai …` in the sandbox graph |
-| 8 | Voice helper (3A) | Hotkey → speak → reply in the panel |
+| 8 ✅ | Voice helper (3A) | Hotkey → speak → reply in the panel |
 
 ---
 

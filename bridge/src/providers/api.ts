@@ -193,7 +193,7 @@ export class ApiProvider implements Provider {
     const o = this.#o;
     const { preset } = o;
     const usage = { inputTokens: 0, outputTokens: 0 };
-    const turn = { chatId: req.chatId, turnId: req.turnId, locality: this.locality };
+    const turn = { chatId: req.chatId, turnId: req.turnId, locality: this.locality, ...(req.voice ? { voice: true } : {}) };
     try {
       const key = await o.secrets.get(preset.key);
       if (!key) return { stopReason: 'error', error: `No API key for ${preset.label}. See: node bin/logseq-ai-bridge.ts keys` };
@@ -212,7 +212,7 @@ export class ApiProvider implements Provider {
         effort: req.effort,
         system: await o.systemPrompt(turn),
         messages: [...req.messages.slice(0, -1).map((m) => ({ role: m.role, text: messageText(m) })), { role: 'user', text: prompt }],
-        tools: o.runner.tools,
+        tools: await o.runner.toolsFor(this.locality, req.voice === true),
         signal: req.signal,
         ...(preset.extraBody ? { extraBody: preset.extraBody } : {}),
         ...(preset.namedResults ? { namedResults: true } : {}),

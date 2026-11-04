@@ -28,6 +28,8 @@ export type MessageMeta = {
   contextUuids?: string[];
   /** Web search was on for this message. */
   web?: boolean;
+  /** You said this to the voice helper. */
+  voice?: boolean;
 };
 
 export type StoredMessage = {

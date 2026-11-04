@@ -782,10 +782,10 @@ Run these from the `bridge` folder.
 node --test "test/**/*.test.ts"
 ```
 
-Expected: `pass 176`, `fail 0`.
+Expected: `pass 191`, `fail 0`.
 
 2. Load the new build, then switch the plugin off and on. The status line should show
-   `panel 0.11.1 · bridge 0.16.1`.
+   `panel 0.12.0 · bridge 0.17.0`.
 
 ```bash
 cd ../plugin && npm run build && cd ../bridge && node bin/logseq-ai-bridge.ts agent restart
@@ -927,7 +927,7 @@ security delete-generic-password -s logseq-ai -a anthropic
 `remove_blocks` takes a list of up to 100 blocks: one card, one change in Logseq. Everything
 under a listed block goes with it.
 
-1. Switch the plugin off and on. The status line should read `panel 0.11.1 · bridge 0.16.1`.
+1. Switch the plugin off and on. The status line should read `panel 0.12.0 · bridge 0.17.0`.
 2. On a test page in AI Sandbox, add five top-level lines, and give the third one a child.
 3. Ask for *"Delete the first four lines of this page"*, with any model.
    - One card should appear, titled "Delete 5 blocks", listing them in page order with the
@@ -946,7 +946,7 @@ under a listed block goes with it.
 A model only sees what was said to it. When you switch a chat to a model that hasn't seen some of
 it, the panel asks. Nothing goes until you say yes, and that's enforced in the bridge.
 
-1. Switch the plugin off and on. The status line should read `panel 0.11.1 · bridge 0.16.1`.
+1. Switch the plugin off and on. The status line should read `panel 0.12.0 · bridge 0.17.0`.
 2. In a new tab, pick **Ollama** and send *"My test word is pineapple."*
 3. Switch the same tab to **Claude**. A question appears above the input: *"Share this chat with
    Claude? It hasn't seen 2 earlier messages. They may quote your #private notes."* **Send** is
@@ -1004,9 +1004,52 @@ Each tab is its own chat with its own model, and several can run at once.
 Pressing Esc during a drag cancels it. Closing a tab during a reply doesn't stop the
 reply, but a change that needs a card can't be approved until you open that chat again.
 
+### 4r. Voice
+
+A small menu bar app. Speech becomes text on your Mac, and the audio is never saved. It needs only
+Apple's command line tools, which are already installed. English only.
+
+1. Build it once, from the repo folder:
+
+```bash
+voice/build.sh
+```
+
+2. Switch the plugin off and on. The status line should read `panel 0.12.0 · bridge 0.17.0`.
+3. Start it:
+
+```bash
+open "voice/build/Logseq AI Voice.app"
+```
+
+   A microphone icon appears in the menu bar. Click it: the first line says how to talk, or that
+   ⌥Space is taken by another app.
+4. **Ask something.** Hold ⌥Space and say *"What's on my AI Test page?"*, then let go. The first
+   time, macOS asks for the microphone: press Allow, then try again. You hear a sound at the start
+   and the end, and the icon shows three dots while it works.
+5. The panel opens on a **Voice** tab with what you said and the reply. It opens by itself even if
+   the panel was closed.
+6. **Add something.** Say *"Add a note to today's journal: call the dentist on Friday."* A card
+   appears, even with auto-approve on, and with no Apply all. Press **⌘↩** or click Apply.
+7. **Tap instead of hold:** tap ⌥Space, talk, and tap it again.
+8. **Only adding:** say *"Delete the dentist note."* It answers that it can't from voice, and no
+   delete card appears.
+9. **Reply aloud:** in the icon's menu, turn on **Read replies aloud** and ask something.
+10. **Choose the model:** ⚙ → **Voice** lists your models. A local one keeps everything on this Mac,
+    but it's much slower.
+11. Quit from the icon's menu.
+
+After a rebuild, macOS may ask for the microphone again, because the app's signature changes.
+It doesn't start at login, and it can't open pages yet. Without a microphone, this runs a sound
+file through the same code and prints what it heard:
+
+```bash
+say -o /tmp/test.aiff "This is a test" && "voice/build/Logseq AI Voice.app/Contents/MacOS/LogseqAIVoice" --transcribe /tmp/test.aiff
+```
+
 ### Which build is running?
 
-The panel's status line shows `● Connected · panel 0.11.1 · bridge 0.16.1`. If
+The panel's status line shows `● Connected · panel 0.12.0 · bridge 0.17.0`. If
 it shows no version numbers, Logseq still runs an old plugin build. Run
 `npm run build` in `plugin/`, then switch the plugin off and on. Approval cards
 need panel ≥ 0.2.0; batched edits need 0.3.0; Apply all, Abort and folding need 0.4.0; the ✎ instructions editor needs 0.5.0 and bridge 0.7.0; 🌐 web search needs 0.6.0 and bridge 0.8.0; the memory link needs 0.7.0 (memory itself is bridge 0.9.0); cards from connected apps need 0.8.0 and bridge 0.11.0; ⚙ settings need 0.9.0 and bridge 0.13.0; noticing a restarted bridge needs 0.10.0 and bridge 0.14.0.

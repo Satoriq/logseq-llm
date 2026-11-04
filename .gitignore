@@ -2,3 +2,6 @@ node_modules/
 .DS_Store
 plugin/build/
 *.log
+
+voice/.build/
+voice/build/

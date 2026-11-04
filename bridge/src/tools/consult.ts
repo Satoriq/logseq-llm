@@ -1,7 +1,7 @@
 import type { AuditLog } from '../audit.ts';
 import type { Provider } from '../providers/types.ts';
 import { SettingsError } from '../settings.ts';
-import type { ConsultTarget, Settings } from '../settings.ts';
+import type { ModelChoice, Settings } from '../settings.ts';
 import { argString, ToolInputError } from './registry.ts';
 import type { LocalTool } from './runner.ts';
 
@@ -26,7 +26,7 @@ export class Consult {
   }
 
   /** With no choice given, the first cloud model that can answer. */
-  async #resolve(want: ConsultTarget | undefined): Promise<Consultant | null> {
+  async #resolve(want: ModelChoice | undefined): Promise<Consultant | null> {
     for (const provider of this.#providers()) {
       if (provider.locality !== 'cloud' || !provider.consult) continue;
       if (want && provider.id !== want.provider) continue;
@@ -43,12 +43,12 @@ export class Consult {
     return saved === null ? null : this.#resolve(saved);
   }
 
-  async set(raw: unknown): Promise<ConsultTarget | null> {
+  async set(raw: unknown): Promise<ModelChoice | null> {
     if (raw === null) {
       await this.#settings.setConsult(null);
       return null;
     }
-    const t = raw as Partial<ConsultTarget>;
+    const t = raw as Partial<ModelChoice>;
     if (typeof t?.provider !== 'string' || typeof t.model !== 'string') throw new SettingsError('"consult" needs a provider and a model, or null');
     const value = { provider: t.provider, model: t.model };
     if (!(await this.#resolve(value))) throw new SettingsError(`${value.provider} ${value.model} can't be consulted`);

@@ -13,6 +13,8 @@ import { APPS_CHAT_ID } from '../mcp/clients.ts';
 import type { McpEndpoint } from '../mcp/endpoint.ts';
 import { SettingsError } from '../settings.ts';
 import type { Consult } from '../tools/consult.ts';
+import { MAX_UTTERANCE, VOICE_CHAT_ID } from '../voice.ts';
+import type { Voice } from '../voice.ts';
 import type { Settings } from '../settings.ts';
 import type { Approvals } from '../approvals.ts';
 import type { AuditLog } from '../audit.ts';
@@ -43,6 +45,8 @@ export type ServerDeps = {
   settings?: Settings;
   /** Which cloud model a local model may ask. Optional so tests can omit it. */
   consult?: Consult;
+  /** What you say to the voice helper. Optional so tests can omit it. */
+  voice?: Voice;
   /** The AI can write to the configured graph at all. */
   writable?: boolean;
   /** Title of the AI's memory page, for the panel's link (null = memory off). */
@@ -275,7 +279,10 @@ export function createBridgeServer(deps: ServerDeps): Server {
       if (method === 'POST') {
         const body = await readJson(req);
         try {
-          if (body.consult !== undefined && deps.consult) {
+          if (body.voice !== undefined && deps.voice) {
+            const t = await deps.voice.set(body.voice);
+            void deps.audit?.record({ kind: 'settings', chatId: 'bridge', tool: 'voice', outcome: `${t.provider} ${t.model}` });
+          } else if (body.consult !== undefined && deps.consult) {
             const t = await deps.consult.set(body.consult);
             void deps.audit?.record({ kind: 'settings', chatId: 'bridge', tool: 'consult', outcome: t ? `${t.provider} ${t.model}` : 'off' });
           } else {
@@ -288,7 +295,14 @@ export function createBridgeServer(deps: ServerDeps): Server {
         }
       }
       const target = await deps.consult?.target();
-      send(res, 200, { graph: st.graph, writable: deps.writable === true, autoApprove: await st.autoApprove(), consult: target ? { provider: target.provider.id, model: target.model } : null }, cors);
+      const spoken = await deps.voice?.target();
+      send(res, 200, {
+        graph: st.graph,
+        writable: deps.writable === true,
+        autoApprove: await st.autoApprove(),
+        consult: target ? { provider: target.provider.id, model: target.model } : null,
+        voice: spoken ? { provider: spoken.provider.id, model: spoken.model } : null,
+      }, cors);
       return;
     }
 
@@ -312,6 +326,15 @@ export function createBridgeServer(deps: ServerDeps): Server {
       return;
     }
 
+    if (a === 'voice' && id === 'utterance' && parts.length === 3 && method === 'POST') {
+      requireScope(scope, 'voice');
+      if (!deps.voice) throw new HttpError(404, 'not found');
+      const text = optionalString(await readJson(req), 'text', MAX_UTTERANCE)?.trim();
+      if (!text) throw new HttpError(400, '"text" is required');
+      send(res, 200, await deps.voice.say(text), cors);
+      return;
+    }
+
     if (a === 'approvals' && parts.length === 3 && method === 'POST') {
       requireScope(scope, 'plugin');
       if (id === undefined || !UUID_RE.test(id)) throw new HttpError(404, 'approval not found');
@@ -330,7 +353,9 @@ export function createBridgeServer(deps: ServerDeps): Server {
       requireScope(scope, 'plugin');
       if (parts.length === 2) {
         if (method === 'GET') {
-          send(res, 200, { chats: (await deps.store.list()).filter((c) => c.id !== APPS_CHAT_ID) }, cors);
+          // The voice chat joins the list once you've said something.
+          const shown = (await deps.store.list()).filter((c) => c.id !== APPS_CHAT_ID && (c.id !== VOICE_CHAT_ID || c.updatedAt > c.createdAt));
+          send(res, 200, { chats: shown }, cors);
           return;
         }
         if (method === 'POST') {

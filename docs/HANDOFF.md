@@ -48,7 +48,7 @@ Graph access goes through the official `logseq` CLI.
 - `ai-access:: none` means no model;
 - deny wins, and anything unclear fails closed.
 
-**Voice:** a Swift helper (option 3A), planned.
+**Voice:** a Swift helper (option 3A), built in `voice/`.
 
 **Build order:** 1 bridge core · 2 panel · 3 allow/deny + write approvals · 4 API
 providers · 5 Ollama + escalation · 6 save chat · 7 D worker · 8 voice.
@@ -88,10 +88,10 @@ providers · 5 Ollama + escalation · 6 save chat · 7 D worker · 8 voice.
 | Real graph | not in scope for now: the user works on the test graph |
 | 6 save chat to graph | **next**, small |
 | 7 D worker (comments / #Tasks, Inbox) | later |
-| 8 voice helper | later |
+| 8 voice helper | ✅ first version built; real speech → bridge → real Claude → card checked with a sound file; **the hotkey and microphone are not yet tried** (TESTING 4r) |
 | UI polish pass (T3-Code-like) | later |
 
-**Current versions:** bridge **0.16.1**, panel **0.11.1**. The panel's status line
+**Current versions:** bridge **0.17.0**, panel **0.12.0**. The panel's status line
 shows both, which is how you tell which build is running.
 
 **Confirmed on the user's Mac:**
@@ -111,7 +111,8 @@ shows both, which is how you tell which build is running.
 - a Claude reply through the login agent (Ollama chats have run through it);
 - memory (4i);
 - Claude Desktop and Codex themselves, and the panel's card dock (4j);
-- the settings window (4l), batch delete (4n), sharing (4o), consult (4p), tabs and splits (4q).
+- the settings window (4l), batch delete (4n), sharing (4o), consult (4p), tabs and splits (4q),
+  voice (4r).
 
 Ask the user for these results before building on them.
 
@@ -520,6 +521,9 @@ privacy filter. Never point a client at it. PLAN §6 assumed this server stays o
 - **Blocks deleted through the CLI don't go to Logseq's recycle bin.** Pages do, unless `remove page --force`.
 - **The CLI's current graph is `Logseq DB`, not AI Sandbox.** Always pass `-g "AI Sandbox"` by hand.
 
+- **`AssetInventory.status` says "supported" for en-US, yet `SpeechTranscriber` works** with no download.
+  `installedLocales` lists it. Trust a real transcription, and don't call the install API without asking.
+- **The journal page's title isn't `formatJournalDay`,** which gives `2026-11-04`. Use `journalByDay`.
 - **`--strict-mcp-config` with no `--mcp-config` and `--tools ""`** starts `claude -p` with no tools and no
   MCP servers. Checked on 2.1.317. Consult mode relies on it.
 
@@ -549,6 +553,9 @@ plugin/
   src/layout.ts (tabs and splits as data) · changes.ts (cards) · render.ts (safe Markdown)
   src/bridge.ts (client) · host.ts (DOM mount) · types.ts · version.ts · panel.css
   test/layout.test.ts
+voice/
+  Package.swift · Info.plist · build.sh (→ voice/build/, ad-hoc signed)
+  Sources/LogseqAIVoice/{App,Listener,Bridge,main}.swift   hotkey and icon · speech · bridge · test modes
 docs/PLAN.md · docs/TESTING.md · docs/HANDOFF.md (this file)
 ```
 
@@ -615,9 +622,9 @@ The real graph is out of scope for now. Next: try the API providers once there a
    - Its drafts wait as cards in an Inbox (open question Q7, default: every write
      needs approval).
    - It must ignore its own blocks. Check how Logseq DB treats `@` first.
-5. **Step 8, voice:** a Swift helper with a global hotkey. Open questions Q5 (voice
-   edits: add-only, confirmed with a click) and Q6 (the hotkey; Shortcuts support
-   later).
+5. **Voice, what's left:** opening pages by voice (no `open_page` tool exists yet), starting at
+   login, Shortcuts support, and a limit on the Voice chat, which keeps growing because all of it
+   is one chat.
 6. **UI polish pass** for the panel.
 7. **Ideas parked:**
    - WebFetch with a per-URL approval card;

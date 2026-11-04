@@ -6,6 +6,7 @@ import { AuditLog } from './audit.ts';
 import type { Tokens } from './auth.ts';
 import { ChatStore } from './chats/store.ts';
 import { TurnRunner } from './chats/turns.ts';
+import { writeFileAtomic } from './config.ts';
 import type { AutoApplyMode, BridgeConfig, DataPaths } from './config.ts';
 import { GraphReader } from './graph/reader.ts';
 import { createBridgeServer, listen } from './http/server.ts';
@@ -22,6 +23,7 @@ import type { Secrets } from './keychain.ts';
 import { API_PRESETS, ApiProvider } from './providers/api.ts';
 import { OllamaProvider } from './providers/ollama.ts';
 import { autoApproveFrom, Settings } from './settings.ts';
+import { Voice, VOICE_CHAT_ID, voicePrompt } from './voice.ts';
 import type { AutoApprove } from './settings.ts';
 import { EchoProvider } from './providers/echo.ts';
 import { LogseqCli } from './tools/cli.ts';
@@ -113,6 +115,9 @@ export async function createRuntime(opts: { config: BridgeConfig; paths: DataPat
   const events = (chatId: string) => (turns as TurnRunner).eventLog(chatId);
   const approvals = new Approvals({ events });
   await store.ensure(APPS_CHAT_ID, 'Connected apps');
+  await store.ensure(VOICE_CHAT_ID, 'Voice');
+  // Its own file, so the voice helper never holds the panel's token.
+  await writeFileAtomic(paths.voiceToken, tokens.voice);
   const consult = new Consult({ settings, providers: () => turns?.providers() ?? [] });
   const runner = new ToolRunner({ tools: graph.tools, localOnly: [consultTool(consult, audit)], audit, events, approvals });
   const mcp = new McpEndpoint({ runner, clients: () => readClientTokens(paths.mcpClients) });
@@ -136,7 +141,7 @@ export async function createRuntime(opts: { config: BridgeConfig; paths: DataPat
 
   const builtIn = await readFile(new URL('../prompts/claude-system.md', import.meta.url), 'utf8');
   const instructions = new Instructions({ file: paths.instructions, builtIn });
-  const systemPrompt = async ({ chatId, turnId, locality }: TurnInfo): Promise<string> => {
+  const basePrompt = async ({ chatId, turnId, locality }: TurnInfo): Promise<string> => {
     if (!graph.memory) return instructions.systemPrompt();
     const view = await graph.memory.view(locality);
     if (view.sentUuids.length > 0) {
@@ -144,13 +149,20 @@ export async function createRuntime(opts: { config: BridgeConfig; paths: DataPat
     }
     return instructions.systemPrompt(memorySection(graph.memory.title, view));
   };
+  const systemPrompt = async (turn: TurnInfo): Promise<string> => {
+    const prompt = await basePrompt(turn);
+    if (!turn.voice) return prompt;
+    const now = new Date();
+    const journal = await graph.reader.journalByDay(now.getFullYear() * 10000 + (now.getMonth() + 1) * 100 + now.getDate()).catch(() => null);
+    return `${prompt}\n\n${voicePrompt(journal?.title ?? null)}`;
+  };
   const claude = new ClaudeCliProvider({
     bin: config.claudeBin,
     cwd: paths.claudeCwd,
     runDir: paths.run,
     bridgeUrl: () => `http://127.0.0.1:${port}`,
     sessions: mcp.sessions,
-    toolNames: () => mcp.toolNames(),
+    toolNames: (voice) => mcp.toolNames(voice),
     store,
     systemPrompt,
     restricted: config.claudeRestricted,
@@ -170,7 +182,8 @@ export async function createRuntime(opts: { config: BridgeConfig; paths: DataPat
     // A cancelled or finished turn can't apply anything any more.
     onSettled: (chatId) => approvals.rejectAll(chatId, 'cancelled'),
   });
-  const server = createBridgeServer({ port, allowedOrigins: config.allowedOrigins, tokens, store, turns, mcp, approvals, instructions, settings, consult, writable: config.graph !== null && config.writeGraphs.includes(config.graph), audit, memoryPage: graph.memory?.title ?? null });
+  const voice = new Voice({ store, turns, settings });
+  const server = createBridgeServer({ port, allowedOrigins: config.allowedOrigins, tokens, store, turns, mcp, approvals, instructions, settings, consult, voice, writable: config.graph !== null && config.writeGraphs.includes(config.graph), audit, memoryPage: graph.memory?.title ?? null });
   return {
     server,
     turns,

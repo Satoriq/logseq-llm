@@ -4,7 +4,8 @@ import type { ApprovalView, BridgeEvent } from './types';
 /**
  * Change cards: one per proposed write.
  * - Manual: Reject / Apply / "Apply all" (this and every further change in this answer).
- *   A question for a cloud model is No / Yes, for itself only, with its text folded.
+ *   A question for a cloud model is No / Yes, with its text folded. Neither that nor a change
+ *   you spoke offers "Apply all": each answer covers only itself.
  * - Auto (autoApply, or after "Apply all"): progress ("Applying in 2s…", "7/25") and Abort.
  * - A finished card collapses to one line after 1 s; click the line to open or close it.
  * - Two or more cards in one answer sit in a group, "5 changes · ✓ 4 · ✗ 1", which collapses
@@ -13,6 +14,8 @@ import type { ApprovalView, BridgeEvent } from './types';
  */
 
 export const COLLAPSE_MS = 1000;
+
+const isConsult = (a: ApprovalView): boolean => a.tool === 'consult_cloud';
 
 type Card = {
   view: ApprovalView;
@@ -109,9 +112,9 @@ export class ChangeCards {
 
     const body = this.#h('div', 'lsai-card-body');
     // Auto cards keep the preview folded ("Preview"); manual cards show it, since you decide on it.
-    const folded = a.auto === true || a.alwaysAsk === true;
+    const folded = a.auto === true || isConsult(a);
     const preview: HTMLElement = folded ? this.#h('details', 'lsai-card-more') : body;
-    if (folded) preview.appendChild(this.#h('summary', undefined, a.alwaysAsk ? 'Show the question' : 'Preview'));
+    if (folded) preview.appendChild(this.#h('summary', undefined, isConsult(a) ? 'Show the question' : 'Preview'));
     preview.appendChild(this.#h('div', 'lsai-card-target', a.target));
     const b = a.body;
     const pairs = b.kind === 'diffs' ? b.items : b.kind === 'diff' ? [{ before: b.before, after: b.after }] : null;
@@ -156,7 +159,7 @@ export class ChangeCards {
           else clearInterval(card.countdown);
         }, 1000);
       }
-    } else if (a.alwaysAsk) {
+    } else if (isConsult(a)) {
       const no = this.#button('lsai-reject', 'No', 'Keep this on your Mac', () => void this.#send(card, 'reject'));
       const yes = this.#button('lsai-apply', 'Yes', 'Send the question to the cloud model', () => void this.#send(card, 'apply'));
       actions.append(no, yes);
@@ -167,8 +170,8 @@ export class ChangeCards {
       const reject = this.#button('lsai-reject', 'Reject', 'Do not make this change', () => void this.#send(card, 'reject', note.value.trim()));
       const all = this.#button('lsai-apply-all', 'Apply all', this.#applyAllHint, () => void this.#send(card, 'apply-all'));
       const apply = this.#button('lsai-apply', a.tool === 'remove_blocks' ? 'Delete' : 'Apply', 'Make this change in your graph', () => void this.#send(card, 'apply'));
-      actions.append(note, reject, all, apply);
-      status.textContent = 'Nothing is written until you click Apply.';
+      actions.append(note, reject, ...(a.alwaysAsk ? [] : [all]), apply);
+      status.textContent = 'Nothing is written until you click Apply or press ⌘↩.';
     }
     this.#updateGroup(group);
     this.#onChange();
@@ -177,7 +180,7 @@ export class ChangeCards {
   async #send(card: Card, decision: 'apply' | 'reject' | 'apply-all' | 'abort', note?: string): Promise<void> {
     const buttons = [...card.actions.querySelectorAll('button')];
     for (const x of buttons) x.disabled = true;
-    card.state.textContent = decision === 'reject' ? 'rejecting…' : decision === 'abort' ? 'aborting…' : card.view.alwaysAsk ? 'sending…' : 'applying…';
+    card.state.textContent = decision === 'reject' ? 'rejecting…' : decision === 'abort' ? 'aborting…' : isConsult(card.view) ? 'sending…' : 'applying…';
     try {
       await this.#bridge()?.decide(card.view.id, decision, note || undefined);
     } catch (err) {
@@ -196,7 +199,7 @@ export class ChangeCards {
         const c = this.#cards.get(String(ev.data.id));
         if (!c) return true;
         clearInterval(c.countdown);
-        c.state.textContent = c.view.alwaysAsk ? 'waiting for the answer…' : 'applying…';
+        c.state.textContent = isConsult(c.view) ? 'waiting for the answer…' : 'applying…';
         // Abort can only stop a batch between items; a single change runs in one step.
         const batch = c.view.body.kind === 'diffs' && c.view.body.items.length > 1;
         if (!batch) c.actions.replaceChildren();
@@ -217,12 +220,12 @@ export class ChangeCards {
         c.icon.textContent = outcome === 'applied' ? '✓' : '✗';
         c.state.textContent =
           outcome === 'applied'
-            ? c.view.auto ? 'auto-applied' : c.view.alwaysAsk ? 'answered' : 'applied'
+            ? c.view.auto ? 'auto-applied' : isConsult(c.view) ? 'answered' : 'applied'
             : outcome === 'aborted'
               ? `aborted${detail && detail !== 'aborted' ? ` (${detail})` : ''}`
               : outcome === 'failed'
                 ? 'failed'
-                : c.view.alwaysAsk ? 'not sent' : 'not applied';
+                : isConsult(c.view) ? 'not sent' : 'not applied';
         c.status.textContent = outcome === 'failed' ? `Failed: ${detail}` : outcome === 'applied' && !c.view.auto ? `Done: ${detail}` : '';
         c.actions.replaceChildren();
         c.root.classList.add(`lsai-card-${outcome}`);
@@ -234,6 +237,29 @@ export class ChangeCards {
       default:
         return false;
     }
+  }
+
+  #waiting(): HTMLButtonElement | null {
+    for (const c of this.#cards.values()) {
+      const apply = c.actions.querySelector<HTMLButtonElement>('.lsai-apply:not(:disabled)');
+      if (apply) return apply;
+    }
+    return null;
+  }
+
+  /** Answers yes to the oldest card still waiting. False if there's none. */
+  applyWaiting(): boolean {
+    const apply = this.#waiting();
+    apply?.click();
+    return apply !== null;
+  }
+
+  /** Brings the keyboard to the cards, so ⌘↩ works from wherever you were. */
+  focusWaiting(): void {
+    const card = this.#waiting()?.closest<HTMLElement>('.lsai-card');
+    if (!card) return;
+    card.tabIndex = -1;
+    card.focus();
   }
 
   /** Takes a finished card off the screen. */

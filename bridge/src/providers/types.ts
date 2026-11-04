@@ -31,12 +31,14 @@ export type TurnRequest = {
   effort: Effort;
   /** The user turned web search on for this message (only for providers with webSearch). */
   web: boolean;
+  /** Spoken, through the voice helper: it can read and add, and everything gets a card. */
+  voice?: boolean;
   signal: AbortSignal;
   emit: (ev: ProviderEvent) => void;
 };
 
 /** Who a prompt or a context block is being put together for. */
-export type TurnInfo = { chatId: string; turnId: string; locality: Locality };
+export type TurnInfo = { chatId: string; turnId: string; locality: Locality; voice?: boolean };
 
 export type TurnResult = {
   stopReason: 'end' | 'cancelled' | 'error';
