@@ -1,4 +1,4 @@
-import type { AutoApprove, BridgeEvent, ChatMeta, ChatState, Effort, InstructionsState, ModelChoice, ProviderInfo, SettingsState, ShareState } from './types';
+import type { AutoApprove, BridgeEvent, ChatMeta, ChatState, Effort, InstructionsState, ModelChoice, ProviderInfo, SettingsState, ShareState, Job, ChatOptions } from './types';
 
 /**
  * Client for the local bridge.
@@ -28,6 +28,8 @@ export type SendInput = {
   context: { pageUuid?: string; blockUuids?: string[] };
   /** Let the model search the web for this message. */
   web?: boolean;
+  /** Claude only: the bridge checks them against its own model list. */
+  options?: Omit<ChatOptions, 'web'>;
 };
 
 export class BridgeClient {
@@ -121,6 +123,11 @@ export class BridgeClient {
     return this.#call('POST', '/v1/instructions', { text });
   }
 
+  /** Null goes back to the rules that came with the bridge. */
+  saveRules(rules: string | null): Promise<InstructionsState> {
+    return this.#call('POST', '/v1/instructions', { rules });
+  }
+
   settings(): Promise<SettingsState> {
     return this.#call('GET', '/v1/settings');
   }
@@ -133,6 +140,18 @@ export class BridgeClient {
     return this.#call('POST', '/v1/settings', { consult });
   }
 
+  saveWorkerAuto(workerAuto: AutoApprove): Promise<SettingsState> {
+    return this.#call('POST', '/v1/settings', { workerAuto });
+  }
+
+  saveWorkerWeb(workerWeb: boolean): Promise<SettingsState> {
+    return this.#call('POST', '/v1/settings', { workerWeb });
+  }
+
+  saveWorker(worker: ModelChoice | null): Promise<SettingsState> {
+    return this.#call('POST', '/v1/settings', { worker });
+  }
+
   saveVoice(voice: ModelChoice): Promise<SettingsState> {
     return this.#call('POST', '/v1/settings', { voice });
   }
@@ -143,6 +162,24 @@ export class BridgeClient {
 
   share(id: string, provider: string, yes: boolean): Promise<ShareState> {
     return this.#call('POST', `/v1/chats/${encodeURIComponent(id)}/share`, { provider, share: yes });
+  }
+
+  /** Starts saving a chat to a page: a card asks first. Zero means nothing is new. */
+  saveChat(id: string): Promise<{ messages: number }> {
+    return this.#call('POST', `/v1/chats/${id}/save`, {});
+  }
+
+  /** Ids only: the bridge reads the blocks itself. */
+  graphEvents(input: { uuids?: string[]; scan?: boolean }): Promise<{ ok: boolean }> {
+    return this.#call('POST', '/v1/graph-events', input);
+  }
+
+  async inbox(): Promise<Job[]> {
+    return (await this.#call<{ jobs: Job[] }>('GET', '/v1/inbox')).jobs;
+  }
+
+  async decideInbox(id: string, decision: 'apply' | 'reject' | 'run'): Promise<Job[]> {
+    return (await this.#call<{ jobs: Job[] }>('POST', `/v1/inbox/${id}`, { decision })).jobs;
   }
 
   cancel(id: string): Promise<{ cancelled: boolean }> {

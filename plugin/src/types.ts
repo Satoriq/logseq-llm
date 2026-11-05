@@ -6,13 +6,16 @@ export const APPS_CHAT_ID = '00000000-0000-4000-8000-0000000000a1';
 /** The one chat that holds what you say to the voice helper (same id as in bridge/src/voice.ts). */
 export const VOICE_CHAT_ID = '00000000-0000-4000-8000-0000000000a2';
 
+/** Carries Inbox changes to the panel (same id as in bridge/src/worker.ts). */
+export const INBOX_CHAT_ID = '00000000-0000-4000-8000-0000000000a3';
+
 export type Effort = 'auto' | 'off' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export type Locality = 'local' | 'cloud';
 
 export type ModelInfo = { id: string; label: string; efforts: Effort[] };
 export type ProviderInfo = { id: string; label: string; locality: Locality; models: ModelInfo[]; webSearch?: boolean; consult?: boolean };
 
-export type ChatMeta = { id: string; title: string; createdAt: number; updatedAt: number; provider?: string; model?: string; effort?: string };
+export type ChatMeta = { id: string; title: string; createdAt: number; updatedAt: number; provider?: string; model?: string; effort?: string; options?: ChatOptions };
 
 export type MessagePart =
   | { type: 'text'; text: string }
@@ -24,7 +27,7 @@ export type StoredMessage = {
   role: 'user' | 'assistant';
   ts: number;
   parts: MessagePart[];
-  meta?: { provider?: string; model?: string; effort?: string; locality?: Locality; stopReason?: string; contextUuids?: string[] };
+  meta?: { provider?: string; model?: string; effort?: string; locality?: Locality; stopReason?: string; contextUuids?: string[]; fast?: boolean; display?: string };
 };
 
 export type BridgeEvent = {
@@ -62,11 +65,29 @@ export type ApprovalView = {
   alwaysAsk?: boolean;
 };
 
+/** Claude's settings for one chat (see bridge/src/chats/store.ts). */
+export type ChatOptions = { fallback?: string; compact?: '200k' | '500k' | '1M'; instructions?: string; web?: boolean; fast?: boolean; auto?: AutoApprove };
+
 /** Which changes skip the card, for the graph the bridge uses (see bridge/src/settings.ts). */
 export type AutoApprove = { writes: boolean; edits: boolean; deletes: boolean };
 /** A provider and one of its models: who a local model may ask, and who answers your voice. */
 export type ModelChoice = { provider: string; model: string };
-export type SettingsState = { graph: string | null; writable: boolean; autoApprove: AutoApprove; consult?: ModelChoice | null; voice?: ModelChoice | null };
+export type SettingsState = { graph: string | null; writable: boolean; autoApprove: AutoApprove; consult?: ModelChoice | null; voice?: ModelChoice | null; worker?: ModelChoice | null; workerAuto?: AutoApprove; workerWeb?: boolean };
+
+/** An @ai request from your notes (see bridge/src/worker.ts). */
+export type Job = {
+  id: string;
+  block: string;
+  page: string;
+  text: string;
+  state: 'backlog' | 'queued' | 'working' | 'draft' | 'applying' | 'failed';
+  chatId?: string;
+  reply?: string;
+  warnings?: string[];
+  /** A change waiting for your answer. */
+  card?: ApprovalView;
+  note?: string;
+};
 
 /** What a provider hasn't seen of a chat. `ask`: some of it is new since you last answered. */
 export type ShareState = { ask: boolean; unseen: number; local: boolean };
@@ -74,8 +95,8 @@ export type ShareState = { ask: boolean; unseen: number; local: boolean };
 /** Remembered between sessions. `chatId` is from before tabs; `layout` is the tabs and splits, as JSON. */
 export type Prefs = { provider?: string; model?: string; effort?: Effort; chatId?: string; includePage?: boolean; web?: boolean; layout?: string };
 
-/** Your own instructions for the AI, kept by the bridge. `builtIn` is the fixed part, shown read-only. */
-export type InstructionsState = { text: string; updatedAt: number | null; maxChars: number; builtIn: string; memoryPage?: string | null };
+/** Your own instructions for the AI, kept by the bridge. `rules` are the built-in ones in force, which you can edit. */
+export type InstructionsState = { text: string; updatedAt: number | null; maxChars: number; builtIn: string; rules: string; rulesEdited: boolean; maxRules: number; memoryPage?: string | null };
 
 export type ChatState = { chat: ChatMeta; messages: StoredMessage[]; busy: boolean; lastSeq: number; epoch: string; approvals?: ApprovalView[] };
 
