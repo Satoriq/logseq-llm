@@ -146,7 +146,7 @@ export async function createRuntime(opts: { config: BridgeConfig; paths: DataPat
   };
 
   const builtIn = await readFile(new URL('../prompts/claude-system.md', import.meta.url), 'utf8');
-  const instructions = new Instructions({ file: paths.instructions, builtIn });
+  const instructions = new Instructions({ file: paths.instructions, rulesFile: paths.rules, builtIn });
   const basePrompt = async ({ chatId, turnId, locality }: TurnInfo): Promise<string> => {
     if (!graph.memory) return instructions.systemPrompt();
     const view = await graph.memory.view(locality);

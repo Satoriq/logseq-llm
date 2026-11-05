@@ -4,7 +4,7 @@ import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { parseRule } from './policy/rules.ts';
 
 export const BRIDGE_NAME = 'logseq-ai-bridge';
-export const BRIDGE_VERSION = '0.17.0';
+export const BRIDGE_VERSION = '0.23.0';
 
 /** The API providers (src/providers/api.ts). Here so a typo in apiModels stops the bridge. */
 export const API_PROVIDER_IDS = ['anthropic', 'openai', 'gemini', 'xai', 'deepseek', 'mistral', 'openrouter'];
@@ -88,6 +88,8 @@ export type DataPaths = {
   doctor: string;
   /** Your own instructions for the AI (edited in the panel). */
   instructions: string;
+  /** The built-in rules, once you've edited them. */
+  rules: string;
   settings: string;
   /** @ai requests and their drafts. */
   jobs: string;
@@ -118,6 +120,7 @@ export function dataPaths(root: string): DataPaths {
     claudeCwd: join(root, 'claude-cwd'),
     doctor: join(root, 'doctor'),
     instructions: join(root, 'instructions.md'),
+    rules: join(root, 'rules.md'),
     settings: join(root, 'settings.json'),
     jobs: join(root, 'jobs.json'),
   };
