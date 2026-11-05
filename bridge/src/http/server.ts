@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { bearerFrom, scopeForToken } from '../auth.ts';
 import type { Scope, Tokens } from '../auth.ts';
 import { ChatStore, isChatId } from '../chats/store.ts';
+import type { ChatMeta } from '../chats/store.ts';
 import { TurnError, TurnRunner } from '../chats/turns.ts';
 import { BRIDGE_NAME, BRIDGE_VERSION } from '../config.ts';
 import { sseFrame } from '../events.ts';
@@ -47,6 +48,8 @@ export type ServerDeps = {
   consult?: Consult;
   /** What you say to the voice helper. Optional so tests can omit it. */
   voice?: Voice;
+  /** Starts saving a chat to a page and returns how many messages are new. Optional so tests can omit it. */
+  saveChat?: (chat: ChatMeta) => Promise<number>;
   /** The AI can write to the configured graph at all. */
   writable?: boolean;
   /** Title of the AI's memory page, for the panel's link (null = memory off). */
@@ -410,6 +413,12 @@ export function createBridgeServer(deps: ServerDeps): Server {
         if (typeof body.share !== 'boolean') throw new HttpError(400, '"share" must be true or false');
         await deps.turns.share(id, optionalString(body, 'provider', 64) ?? '', body.share);
         send(res, 200, await deps.turns.shareState(id, optionalString(body, 'provider', 64) ?? ''), cors);
+        return;
+      }
+      if (parts.length === 4 && b === 'save' && method === 'POST') {
+        if (!deps.saveChat) throw new HttpError(404, 'not found');
+        if (deps.turns.isBusy(id)) throw new HttpError(409, 'a reply is still running in this chat');
+        send(res, 202, { messages: await deps.saveChat(chat) }, cors);
         return;
       }
       if (parts.length === 4 && b === 'cancel' && method === 'POST') {

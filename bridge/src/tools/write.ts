@@ -9,7 +9,7 @@ import { chainOf, formatDateTime, formatJournalDay, isPage, resultItems } from '
 import type { GNode, PropEntry, PropertyInfo } from '../graph/entity.ts';
 import { ednString, GraphError, isUuid } from '../graph/reader.ts';
 import type { GraphReader } from '../graph/reader.ts';
-import { ACCESS_PROPERTY, visibleTo } from '../policy/policy.ts';
+import { ACCESS_PROPERTY, PRIVATE_TAG, visibleTo } from '../policy/policy.ts';
 import type { Policy } from '../policy/policy.ts';
 import { HIDDEN_MARK } from '../policy/redact.ts';
 import type { CliRequest, CliResult } from './cli.ts';
@@ -27,6 +27,9 @@ import type { ToolContext, ToolDef, ToolOutput } from './registry.ts';
  */
 
 export const DEFAULT_AI_TAG = 'ai';
+/** On every saved chat's page. */
+export const CHAT_TAG = 'AIChat';
+const COMMENT_TAG = 'Comment';
 const TAG_NAME_RE = /^[^\n"\\[\]]{1,80}$/;
 
 /** EDN vector of tag names for --update-tags / --remove-tags. */
@@ -89,6 +92,28 @@ export type OwnBlocks = {
 };
 
 const ADDITIONS = new Set(['insert_blocks', 'create_task', 'create_page']);
+
+export type SaveChatInput = {
+  /** A title for a new page. */
+  title: string;
+  /** The page an earlier save used, if it's still there. */
+  existing: string | null;
+  /** One block each. */
+  messages: string[];
+  /** Part of it was with a local model, so the page is kept from cloud models. */
+  keepLocal: boolean;
+  /** How far it got, also after an Abort or a failure. */
+  saved: (page: string, count: number) => Promise<void>;
+};
+
+/** What only you can start, so these are not tools a model can call. */
+export type GraphActions = {
+  saveChat: (input: SaveChatInput, ctx: ToolContext) => Promise<ToolOutput>;
+  /** Warnings to show next to a draft reply. */
+  replyWarnings: (text: string, ctx: ToolContext) => Promise<string[]>;
+  /** Adds a reply as one block, word for word. A comment gets a comment after it, a block a child. */
+  postReply: (uuid: string, text: string, comment: boolean) => Promise<string[]>;
+};
 
 type Applied = {
   /** For the model (may list block ids). */
@@ -161,6 +186,10 @@ export function normalizeOutline(md: string): { markdown: string; blocks: number
 }
 
 export function writeTools(deps: WriteToolDeps): ToolDef[] {
+  return graphWrites(deps).tools;
+}
+
+export function graphWrites(deps: WriteToolDeps): { tools: ToolDef[]; actions: GraphActions } {
   let tagChecked = false;
 
   const writable = (): string => {
@@ -179,6 +208,13 @@ export function writeTools(deps: WriteToolDeps): ToolDef[] {
     const r = await deps.run({ command: ['search', 'tag'], graph, options: { content: name } });
     if (!r.ok) throw new GraphError('cli', cliMessage(r));
     return resultItems(r.json).some((i) => String(i['block/title'] ?? i.title ?? '').toLowerCase() === name.toLowerCase());
+  };
+
+  /** A tag has to exist before it's used. */
+  const createTag = async (graph: string, name: string): Promise<void> => {
+    if (await tagExists(graph, name)) return;
+    const r = await deps.run({ command: ['upsert', 'tag'], graph, allowWrite: true, options: { name } });
+    if (!r.ok) throw new Error(`couldn't create the tag "${name}": ${cliMessage(r)}`);
   };
 
   /** The AI tag must exist before it's used; in a writable graph the bridge creates it once. */
@@ -223,6 +259,14 @@ export function writeTools(deps: WriteToolDeps): ToolDef[] {
     return page;
   };
 
+  const linkWarnings = (text: string): string[] => {
+    const warnings: string[] = [];
+    if (/!\[[^\]]*\]\([^)]*\)/.test(text)) warnings.push('Contains an image link: Logseq will load it from the internet when you view the page.');
+    const urls = [...new Set(text.match(/https?:\/\/[^\s)\]>]+/g) ?? [])];
+    if (urls.length > 0) warnings.push(`Contains ${urls.length} web link(s): ${urls.slice(0, 3).join(', ')}${urls.length > 3 ? ', …' : ''}`);
+    return warnings;
+  };
+
   /** Content rules for anything the AI writes. Returns warnings for the card. */
   const checkContent = async (text: string, ctx: ToolContext): Promise<string[]> => {
     if (text.toLowerCase().includes(HIDDEN_MARK)) {
@@ -231,10 +275,12 @@ export function writeTools(deps: WriteToolDeps): ToolDef[] {
     if (new RegExp(`^\\s*(-\\s+)?${ACCESS_PROPERTY}::`, 'im').test(text)) {
       throw new ToolInputError(`The "${ACCESS_PROPERTY}" property is the user's privacy setting; only the user may set it.`);
     }
-    const warnings: string[] = [];
-    if (/!\[[^\]]*\]\([^)]*\)/.test(text)) warnings.push('Contains an image link: Logseq will load it from the internet when you view the page.');
-    const urls = [...new Set(text.match(/https?:\/\/[^\s)\]>]+/g) ?? [])];
-    if (urls.length > 0) warnings.push(`Contains ${urls.length} web link(s): ${urls.slice(0, 3).join(', ')}${urls.length > 3 ? ', …' : ''}`);
+    return contentWarnings(text, ctx);
+  };
+
+  /** What you should know before this text goes into your notes. */
+  const contentWarnings = async (text: string, ctx: ToolContext): Promise<string[]> => {
+    const warnings = linkWarnings(text);
     const refs = [...new Set([...text.matchAll(/\[\[([^\]\n]{1,200})\]\]/g)].map((m) => m[1] ?? '').filter((t) => t && !isUuid(t)))].slice(0, 20);
     for (const title of refs) {
       const page = await deps.reader.pageByTitle(title);
@@ -1014,5 +1060,74 @@ export function writeTools(deps: WriteToolDeps): ToolDef[] {
     }),
   };
 
-  return [insertBlocks, updateBlocks, createTask, createPage, removeBlocks, ...(deps.memory ? [remember, forget] : [])];
+  const newPageTitle = async (title: string): Promise<string> => {
+    for (let n = 1; n <= 50; n++) {
+      const candidate = n === 1 ? title : `${title} (${n})`;
+      if (!(await deps.reader.pageByTitle(candidate))) return candidate;
+    }
+    throw new ToolInputError(`There are too many pages named "${title}".`);
+  };
+
+  /** Exact text, one call per message: a blocks file would read a line like "key:: value" as a property. */
+  const saveChat = withApproval('save_chat', async (args, _ctx, graph) => {
+    const { title, existing, messages, keepLocal, saved } = args as unknown as SaveChatInput;
+    const page = existing ? await deps.reader.pageByTitle(existing) : null;
+    const name = page?.title ?? (await newPageTitle(title));
+    const total = messages.length;
+    const text = messages.join('\n\n');
+    const warnings = linkWarnings(text);
+    if (keepLocal) warnings.unshift(`Part of this chat was with a local model, so the page gets #${PRIVATE_TAG} and cloud models can't read it.`);
+    return {
+      approval: {
+        tool: 'save_chat',
+        title: `Save ${total} message${total === 1 ? '' : 's'} to a page`,
+        target: `page "${name}"${page ? ', at the end' : ' (new page)'}`,
+        body: { kind: 'text', text: text.length > 2000 ? `${text.slice(0, 2000)}…` : text },
+        warnings,
+        alwaysAsk: true,
+      },
+      targetUuids: page?.uuid ? [page.uuid] : [],
+      apply: async ({ signal, progress }) => {
+        const tags = [CHAT_TAG, aiTag, ...(keepLocal ? [PRIVATE_TAG] : [])];
+        for (const t of tags) await createTag(graph, t);
+        const p = await run({ command: ['upsert', 'page'], graph, options: { page: name, 'update-tags': tagsEdn(tags) } });
+        if (!p.ok) throw new Error(cliMessage(p));
+        let done = 0;
+        try {
+          for (const content of messages) {
+            if (signal?.aborted) throw new AbortedApply(done, total);
+            const r = await run({ command: ['upsert', 'block'], graph, options: { 'target-page': name, pos: 'last-child', content } });
+            if (!r.ok) throw new Error(cliMessage(r));
+            done++;
+            progress?.(done, total);
+          }
+        } finally {
+          await saved(name, done);
+        }
+        return { summary: `saved ${total} messages to "${name}"`, short: `saved to "${name}"`, targetUuids: [] };
+      },
+    };
+  });
+
+  const postReply = async (uuid: string, text: string, comment: boolean): Promise<string[]> => {
+    await deps.ensureGraph();
+    const graph = writable();
+    await ensureTag(graph);
+    const r = await run({
+      command: ['upsert', 'block'],
+      graph,
+      options: { 'target-uuid': uuid.toLowerCase(), pos: comment ? 'sibling' : 'last-child', content: text, 'update-tags': tagsEdn(comment ? [COMMENT_TAG, aiTag] : [aiTag]) },
+    });
+    if (!r.ok) throw new Error(cliMessage(r));
+    return uuidsOf(resultIds(r.json));
+  };
+
+  return {
+    tools: [insertBlocks, updateBlocks, createTask, createPage, removeBlocks, ...(deps.memory ? [remember, forget] : [])],
+    actions: {
+      saveChat: (input, ctx) => saveChat(input as unknown as Record<string, unknown>, ctx),
+      replyWarnings: contentWarnings,
+      postReply,
+    },
+  };
 }

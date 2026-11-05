@@ -345,7 +345,8 @@ export class FakeLogseq {
       assert.equal(req.allowWrite, true, 'writes must come from the approved-write path');
       // EDN vectors of tag names → tag entity ids.
       const names = (v: unknown): string[] => [...String(v ?? '').matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => (m[1] as string).toLowerCase());
-      const tagIds = (v: unknown): number[] => names(v).map((n) => all.find((e) => e.ident?.startsWith('user.class/') && e.title.toLowerCase() === n)?.id).filter((x): x is number => x !== undefined);
+      const isTag = (e: E): boolean => e.ident?.startsWith('user.class/') === true || e.ident?.startsWith('logseq.class/') === true;
+      const tagIds = (v: unknown): number[] => names(v).map((n) => all.find((e) => isTag(e) && e.title.toLowerCase() === n)?.id).filter((x): x is number => x !== undefined);
       const tags = tagIds(o['update-tags']);
       const removeTags = tagIds(o['remove-tags']);
       if (cmd === 'upsert tag') {
@@ -427,6 +428,13 @@ export class FakeLogseq {
         return this.#ok({ result: [e.id] });
       }
       if (cmd === 'upsert page') {
+        // Like the real CLI, a tag has to exist already.
+        if (tags.length < names(o['update-tags']).length) return { ok: false, exitCode: 1, json: { status: 'error', error: { code: 'tag-not-found', message: 'tag not found' } }, stdout: '', stderr: '', durationMs: 1 };
+        const old = this.#pageByTitle(String(o.page));
+        if (old) {
+          old.tags = [...new Set([...(old.tags ?? []), ...tags])];
+          return this.#ok({ result: [old.id] });
+        }
         const e = this.#new({ title: String(o.page), name: String(o.page).toLowerCase(), tags });
         return this.#ok({ result: [e.id] });
       }

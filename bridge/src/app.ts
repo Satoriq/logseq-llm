@@ -2,10 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { Server } from 'node:http';
 import { Approvals } from './approvals.ts';
+import type { ApprovalRequest, ApprovalView, Outcome } from './approvals.ts';
 import { AuditLog } from './audit.ts';
 import type { Tokens } from './auth.ts';
 import { ChatStore } from './chats/store.ts';
 import { TurnRunner } from './chats/turns.ts';
+import { saveChat } from './chats/save.ts';
+import type { ChatMeta } from './chats/store.ts';
 import { writeFileAtomic } from './config.ts';
 import type { AutoApplyMode, BridgeConfig, DataPaths } from './config.ts';
 import { GraphReader } from './graph/reader.ts';
@@ -31,8 +34,8 @@ import { GraphGuard, readTools } from './tools/read.ts';
 import { Instructions } from './instructions.ts';
 import { MemoryPage, memorySection } from './memory.ts';
 import type { ToolDef } from './tools/registry.ts';
-import { writeTools } from './tools/write.ts';
-import type { OwnBlocks } from './tools/write.ts';
+import { graphWrites } from './tools/write.ts';
+import type { GraphActions, OwnBlocks } from './tools/write.ts';
 
 /** Wires config → CLI → reader → policy → tools. Shared by `start`, `tool` and `check-claude`. */
 export type Graph = {
@@ -43,6 +46,8 @@ export type Graph = {
   tools: ToolDef[];
   /** The AI's memory page (config "memoryPage"); absent = no memory. */
   memory?: MemoryPage;
+  /** Saving a chat and posting a reply. Absent when writes aren't wired. */
+  actions?: GraphActions;
 };
 
 function autoApplyMode(config: BridgeConfig): AutoApplyMode {
@@ -61,9 +66,8 @@ export function buildGraph(config: BridgeConfig, paths?: DataPaths, own?: OwnBlo
   const memory = config.memoryPage
     ? new MemoryPage({ title: config.memoryPage, read: (locality) => getPage.run({ title: config.memoryPage as string, depth: 2 }, { locality }) })
     : undefined;
-  if (paths) {
-    tools.push(
-      ...writeTools({
+  const writes = paths
+    ? graphWrites({
         run: (req) => cli.run(req),
         reader,
         policy,
@@ -77,10 +81,10 @@ export function buildGraph(config: BridgeConfig, paths?: DataPaths, own?: OwnBlo
         aiTag: config.aiTag,
         ...(own ? { own } : {}),
         ...(memory ? { memory } : {}),
-      }),
-    );
-  }
-  return { cli, reader, policy, guard, tools, ...(memory ? { memory } : {}) };
+      })
+    : null;
+  if (writes) tools.push(...writes.tools);
+  return { cli, reader, policy, guard, tools, ...(memory ? { memory } : {}), ...(writes ? { actions: writes.actions } : {}) };
 }
 
 export type Runtime = {
@@ -183,7 +187,25 @@ export async function createRuntime(opts: { config: BridgeConfig; paths: DataPat
     onSettled: (chatId) => approvals.rejectAll(chatId, 'cancelled'),
   });
   const voice = new Voice({ store, turns, settings });
-  const server = createBridgeServer({ port, allowedOrigins: config.allowedOrigins, tokens, store, turns, mcp, approvals, instructions, settings, consult, voice, writable: config.graph !== null && config.writeGraphs.includes(config.graph), audit, memoryPage: graph.memory?.title ?? null });
+  const writable = config.graph !== null && config.writeGraphs.includes(config.graph);
+  const { actions } = graph;
+  const save = actions
+    ? (chat: ChatMeta): Promise<number> => {
+        const turnId = randomUUID();
+        const ctx = {
+          locality: 'local' as const,
+          chatId: chat.id,
+          turnId,
+          approve: (req: ApprovalRequest) => approvals.request(chat.id, turnId, req),
+          resolved: (view: ApprovalView, outcome: Outcome, detail: string) => approvals.resolved(view, outcome, detail),
+          progress: (view: ApprovalView, done: number, total: number) => approvals.progress(view, done, total),
+        };
+        return saveChat(chat, store, actions, ctx, (err) => {
+          if (err) events(chat.id).append('notice', { message: `This chat wasn't saved: ${(err as Error).message}` });
+        });
+      }
+    : undefined;
+  const server = createBridgeServer({ port, allowedOrigins: config.allowedOrigins, tokens, store, turns, mcp, approvals, instructions, settings, consult, voice, ...(save ? { saveChat: save } : {}), writable, audit, memoryPage: graph.memory?.title ?? null });
   return {
     server,
     turns,
