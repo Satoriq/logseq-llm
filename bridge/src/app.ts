@@ -151,7 +151,7 @@ export async function createRuntime(opts: { config: BridgeConfig; paths: DataPat
   };
   const systemPrompt = async (turn: TurnInfo): Promise<string> => {
     const prompt = await basePrompt(turn);
-    if (!turn.voice) return prompt;
+    if (turn.mode !== 'voice') return prompt;
     const now = new Date();
     const journal = await graph.reader.journalByDay(now.getFullYear() * 10000 + (now.getMonth() + 1) * 100 + now.getDate()).catch(() => null);
     return `${prompt}\n\n${voicePrompt(journal?.title ?? null)}`;
@@ -162,7 +162,7 @@ export async function createRuntime(opts: { config: BridgeConfig; paths: DataPat
     runDir: paths.run,
     bridgeUrl: () => `http://127.0.0.1:${port}`,
     sessions: mcp.sessions,
-    toolNames: (voice) => mcp.toolNames(voice),
+    toolNames: (mode) => mcp.toolNames(mode),
     store,
     systemPrompt,
     restricted: config.claudeRestricted,

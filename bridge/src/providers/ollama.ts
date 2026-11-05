@@ -157,8 +157,8 @@ export class OllamaProvider implements Provider {
   async runTurn(req: TurnRequest): Promise<TurnResult> {
     const o = this.#o;
     if (isCloudModel(req.model)) return { stopReason: 'error', error: 'Cloud models are refused: they would send your notes off this Mac.' };
-    const tools = await o.runner.toolsFor(this.locality, req.voice === true);
-    const turn = { chatId: req.chatId, turnId: req.turnId, locality: this.locality, ...(req.voice ? { voice: true } : {}) };
+    const tools = await o.runner.toolsFor(this.locality, req.mode);
+    const turn = { chatId: req.chatId, turnId: req.turnId, locality: this.locality, ...(req.mode ? { mode: req.mode } : {}), ...(req.options?.auto ? { auto: req.options.auto } : {}) };
     const last = req.messages.at(-1);
     const uuids = last?.meta?.contextUuids ?? [];
     const context = uuids.length > 0 ? await o.renderContext(uuids, turn) : '';

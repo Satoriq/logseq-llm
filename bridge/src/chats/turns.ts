@@ -2,9 +2,9 @@ import { randomUUID } from 'node:crypto';
 import type { AuditLog } from '../audit.ts';
 import { EventLog } from '../events.ts';
 import { log } from '../log.ts';
-import type { Effort, Provider, ProviderEvent } from '../providers/types.ts';
+import type { Effort, Provider, ProviderEvent, TurnMode } from '../providers/types.ts';
 import { audience, transcriptFor } from './store.ts';
-import type { ChatStore } from './store.ts';
+import type { ChatOptions, ChatStore } from './store.ts';
 
 export type StartTurnInput = {
   text: string;
@@ -15,8 +15,10 @@ export type StartTurnInput = {
   contextUuids: string[];
   /** Web search on for this message. Refused for providers that can't search. */
   web?: boolean;
-  /** Came from the voice helper. */
-  voice?: boolean;
+  mode?: TurnMode;
+  options?: ChatOptions;
+  /** What to show for this message, when its text is a prompt built for the model. */
+  display?: string;
 };
 
 export class TurnError extends Error {
@@ -120,6 +122,10 @@ export class TurnRunner {
     if (!model.efforts.includes(input.effort)) {
       throw new TurnError(400, `effort "${input.effort}" is not supported by ${model.id}`);
     }
+    const options = input.options ?? {};
+    if (options.fallback !== undefined && !models.some((m) => m.id === options.fallback)) {
+      throw new TurnError(400, `unknown backup model "${options.fallback}" for provider "${provider.id}"`);
+    }
 
     const turnId = randomUUID();
     const controller = new AbortController();
@@ -130,9 +136,9 @@ export class TurnRunner {
       await this.#store.append(chatId, {
         role: 'user',
         parts: [{ type: 'text', text: input.text }],
-        meta: { turnId, provider: provider.id, locality: provider.locality, contextUuids: input.contextUuids, ...(web ? { web: true } : {}), ...(input.voice ? { voice: true } : {}) },
+        meta: { turnId, provider: provider.id, locality: provider.locality, contextUuids: input.contextUuids, ...(web ? { web: true } : {}), ...(input.mode ? { mode: input.mode } : {}), ...(input.display ? { display: input.display } : {}) },
       });
-      await this.#store.update(chatId, { provider: provider.id, model: model.id, effort: input.effort });
+      await this.#store.update(chatId, { provider: provider.id, model: model.id, effort: input.effort, options: { ...options, web } });
     } catch (err) {
       this.#active.delete(chatId);
       throw err;
@@ -151,7 +157,7 @@ export class TurnRunner {
       ...(web ? { web: true } : {}),
     });
 
-    const done = this.#run(chatId, turnId, provider, model.id, input.effort, web, input.voice === true, controller, events);
+    const done = this.#run(chatId, turnId, provider, model.id, input.effort, web, input.mode, options, controller, events);
     return { turnId, done };
   }
 
@@ -174,13 +180,15 @@ export class TurnRunner {
     modelId: string,
     effort: Effort,
     web: boolean,
-    voice: boolean,
+    mode: TurnMode | undefined,
+    options: ChatOptions,
     controller: AbortController,
     events: EventLog,
   ): Promise<void> {
     let text = '';
     let stopReason = 'error';
     let usage: Record<string, number> | undefined;
+    let fast = false;
     try {
       const all = await this.#store.messages(chatId);
       const chat = await this.#store.get(chatId);
@@ -197,9 +205,10 @@ export class TurnRunner {
         const { type, ...data } = ev;
         events.append(type, data as Record<string, unknown>, turnId);
       };
-      const result = await provider.runTurn({ chatId, turnId, messages, model: modelId, effort, web, ...(voice ? { voice: true } : {}), signal: controller.signal, emit });
+      const result = await provider.runTurn({ chatId, turnId, messages, model: modelId, effort, web, ...(mode ? { mode } : {}), options, signal: controller.signal, emit });
       stopReason = controller.signal.aborted ? 'cancelled' : result.stopReason;
       usage = result.usage;
+      fast = result.fast === true;
       if (result.stopReason === 'error') {
         events.append('error', { message: result.error ?? 'provider error' }, turnId);
       }
@@ -215,7 +224,7 @@ export class TurnRunner {
           await this.#store.append(chatId, {
             role: 'assistant',
             parts: [{ type: 'text', text }],
-            meta: { turnId, provider: provider.id, model: modelId, effort, locality: provider.locality, stopReason },
+            meta: { turnId, provider: provider.id, model: modelId, effort, locality: provider.locality, stopReason, ...(fast ? { fast: true } : {}) },
           });
         }
       } catch (err) {
@@ -223,7 +232,7 @@ export class TurnRunner {
       }
       this.#active.delete(chatId);
       this.#onSettled?.(chatId);
-      events.append('turn.end', { stopReason, ...(usage ? { usage } : {}) }, turnId);
+      events.append('turn.end', { stopReason, ...(usage ? { usage } : {}), ...(fast ? { fast: true } : {}) }, turnId);
       await this.#audit.record({ kind: 'turn.end', chatId, turnId, provider: provider.id, model: modelId, outcome: stopReason });
     }
   }

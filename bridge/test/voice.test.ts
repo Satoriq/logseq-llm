@@ -17,7 +17,7 @@ import { Policy } from '../src/policy/policy.ts';
 import { LogseqCli } from '../src/tools/cli.ts';
 import { GraphGuard, readTools } from '../src/tools/read.ts';
 import type { ToolDef } from '../src/tools/registry.ts';
-import { ToolRunner, voiceAllows } from '../src/tools/runner.ts';
+import { modeAllows, ToolRunner } from '../src/tools/runner.ts';
 import { VOICE_CHAT_ID, voicePrompt } from '../src/voice.ts';
 import { cardTool } from './fixtures/client-runtime.ts';
 import { FakeLogseq } from './fixtures/fake-graph.ts';
@@ -90,7 +90,7 @@ test('what you say gets a reply, and lands in the Voice chat', async () => {
   assert.equal(r.json.reply, 'Your dentist is on Friday.');
   assert.equal(r.json.stopReason, 'end');
   const stored = await rt.store.messages(VOICE_CHAT_ID);
-  assert.equal(stored.at(-2)?.meta?.voice, true);
+  assert.equal(stored.at(-2)?.meta?.mode, 'voice');
   assert.ok((await api('GET', '/v1/chats', tokens.plugin)).json.chats.some((c: any) => c.id === VOICE_CHAT_ID && c.title === 'Voice'), 'you can open it in the panel');
 });
 
@@ -127,9 +127,9 @@ test('a model naming a forbidden tool anyway gets nowhere', async () => {
 });
 
 test('a new write tool stays away from voice until it\'s listed', () => {
-  assert.equal(voiceAllows({ ...cardTool, name: 'some_new_write' }), false);
-  assert.equal(voiceAllows({ ...cardTool, name: 'insert_blocks' }), true);
-  assert.equal(voiceAllows({ ...cardTool, name: 'anything_read', kind: 'read' }), true);
+  assert.equal(modeAllows('voice', { ...cardTool, name: 'some_new_write' }), false);
+  assert.equal(modeAllows('voice', { ...cardTool, name: 'insert_blocks' }), true);
+  assert.equal(modeAllows('voice', { ...cardTool, name: 'anything_read', kind: 'read' }), true);
 });
 
 test('every change gets a card, even with auto-approve on and Apply all', async () => {
@@ -185,7 +185,7 @@ test('Claude\'s turn is held to the same list, on its own MCP session', async ()
   const allowed = argv[argv.indexOf('--allowedTools') + 1] ?? '';
   assert.match(allowed, /insert_blocks/);
   for (const n of ['update_blocks', 'remove_blocks', 'remember', 'forget']) assert.ok(!allowed.includes(n), `${n} must not be allowed`);
-  assert.ok(!rt.mcp.toolNames(true).includes('remove_blocks'));
+  assert.ok(!rt.mcp.toolNames('voice').includes('remove_blocks'));
   assert.ok(rt.mcp.toolNames().includes('remove_blocks'));
 });
 
@@ -206,8 +206,9 @@ test('talking over a running reply is refused, not queued', async () => {
   ollama.hang = false;
 });
 
-test('a runner given no voice flag is unchanged', async () => {
+test('a runner with no mode offers everything', async () => {
   const runner = new ToolRunner({ tools: [cardTool], audit: { record: async () => undefined } as never, events: () => ({ append: () => undefined }) as never, approvals: rt.approvals });
   assert.equal((await runner.toolsFor('cloud')).length, 1);
-  assert.equal((await runner.toolsFor('cloud', true)).length, 1);
+  assert.equal((await runner.toolsFor('cloud', 'voice')).length, 1);
+  assert.equal((await runner.toolsFor('cloud', 'worker')).length, 1);
 });

@@ -268,7 +268,7 @@ export function writeTools(deps: WriteToolDeps): ToolDef[] {
       const graph = writable();
       await ensureTag(graph);
       const prepared = await prepare(args, ctx, graph);
-      const boxes = (await deps.autoApprove?.()) ?? null;
+      const boxes = ctx.auto ?? (await deps.autoApprove?.()) ?? null;
       const mode = boxes ? 'none' : (deps.autoApply ?? 'none');
       const clean = prepared.approval.warnings.length === 0;
       // Additions skip the card only when it would show no warnings (links, images, new pages, hidden refs).

@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { newToken, tokenEquals } from '../auth.ts';
 import type { Locality } from '../chats/store.ts';
 import type { ToolDef } from '../tools/registry.ts';
-import { voiceAllows } from '../tools/runner.ts';
+import { modeAllows } from '../tools/runner.ts';
+import type { TurnMode } from '../providers/types.ts';
+import type { AutoApprove } from '../settings.ts';
 import type { ToolRunner } from '../tools/runner.ts';
 import { APPS_CHAT_ID } from './clients.ts';
 
@@ -49,8 +51,10 @@ export type McpSession = {
   chatId: string;
   turnId: string;
   locality: Locality;
-  /** A spoken turn: see voiceAllows. */
-  voice?: boolean;
+  /** See modeAllows. */
+  mode?: TurnMode;
+  /** This turn's Auto-approve boxes, if not the ones in the settings. */
+  auto?: AutoApprove;
 };
 
 /** A connected app. Not tied to a chat or a turn. */
@@ -61,8 +65,8 @@ export type McpCaller = McpSession | McpClient;
 export class McpSessions {
   #sessions = new Set<McpSession>();
 
-  create(chatId: string, turnId: string, locality: Locality, voice = false): McpSession {
-    const s: McpSession = { token: newToken(), chatId, turnId, locality, ...(voice ? { voice: true } : {}) };
+  create(chatId: string, turnId: string, locality: Locality, mode?: TurnMode, auto?: AutoApprove): McpSession {
+    const s: McpSession = { token: newToken(), chatId, turnId, locality, ...(mode ? { mode } : {}), ...(auto ? { auto } : {}) };
     this.#sessions.add(s);
     return s;
   }
@@ -119,8 +123,8 @@ export class McpEndpoint {
     this.#appTurnIdleMs = opts.appTurnIdleMs ?? APP_TURN_IDLE_MS;
   }
 
-  toolNames(voice = false): string[] {
-    return this.#runner.tools.filter((t) => !voice || voiceAllows(t)).map((t) => t.name);
+  toolNames(mode?: TurnMode): string[] {
+    return this.#runner.tools.filter((t) => modeAllows(mode, t)).map((t) => t.name);
   }
 
   /** The connected app this token belongs to, if any. Checks every app to keep timing uniform. */
@@ -136,7 +140,7 @@ export class McpEndpoint {
   #toolsFor(caller: McpCaller): ToolDef[] {
     const tools = this.#runner.tools;
     if ('client' in caller) return tools.filter((t) => !APP_HIDDEN_TOOLS.has(t.name));
-    return caller.voice ? tools.filter(voiceAllows) : tools;
+    return tools.filter((t) => modeAllows(caller.mode, t));
   }
 
   async handle(body: unknown, session: McpCaller): Promise<McpReply> {

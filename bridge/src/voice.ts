@@ -2,6 +2,7 @@ import { messageText } from './chats/store.ts';
 import type { ChatStore } from './chats/store.ts';
 import { TurnError } from './chats/turns.ts';
 import type { TurnRunner } from './chats/turns.ts';
+import { pickModel } from './providers/types.ts';
 import type { Provider } from './providers/types.ts';
 import { SettingsError } from './settings.ts';
 import type { ModelChoice, Settings } from './settings.ts';
@@ -9,7 +10,7 @@ import type { ModelChoice, Settings } from './settings.ts';
 /**
  * What you say to the voice helper. It all goes to one chat, on the model chosen in Settings, so
  * you can follow up on the last thing you said and the panel can show it. Voice can ask and add,
- * never change or delete (see voiceAllows), and every change it proposes gets a card.
+ * never change or delete (see modeAllows), and every change it proposes gets a card.
  */
 
 /** The one chat that holds what you say (the same id is in plugin/src/types.ts). */
@@ -37,27 +38,15 @@ export class Voice {
     this.#settings = opts.settings;
   }
 
-  /** The echo provider is for testing the plumbing, not for talking to. */
-  async #resolve(want: ModelChoice | undefined): Promise<{ provider: Provider; model: string } | null> {
-    for (const provider of this.#turns.providers()) {
-      if (provider.id === 'echo' && !want) continue;
-      if (want && provider.id !== want.provider) continue;
-      const models = await provider.models();
-      const model = want ? models.find((m) => m.id === want.model) : models[0];
-      if (model) return { provider, model: model.id };
-    }
-    return null;
-  }
-
   async target(): Promise<{ provider: Provider; model: string } | null> {
-    return this.#resolve(await this.#settings.voice());
+    return pickModel(this.#turns.providers(), await this.#settings.voice());
   }
 
   async set(raw: unknown): Promise<ModelChoice> {
     const t = raw as Partial<ModelChoice> | null;
     if (typeof t?.provider !== 'string' || typeof t.model !== 'string') throw new SettingsError('"voice" needs a provider and a model');
     const value = { provider: t.provider, model: t.model };
-    if (!(await this.#resolve(value))) throw new SettingsError(`${value.provider} ${value.model} isn't available`);
+    if (!(await pickModel(this.#turns.providers(), value))) throw new SettingsError(`${value.provider} ${value.model} isn't available`);
     await this.#settings.setVoice(value);
     return value;
   }
@@ -66,7 +55,7 @@ export class Voice {
   async say(text: string): Promise<{ turnId: string; reply: string; stopReason: string }> {
     const target = await this.target();
     if (!target) throw new TurnError(503, 'The model chosen for voice is not available. Pick another one in Settings.');
-    const { turnId, done } = await this.#turns.start(VOICE_CHAT_ID, { text, providerId: target.provider.id, model: target.model, effort: 'auto', contextUuids: [], voice: true });
+    const { turnId, done } = await this.#turns.start(VOICE_CHAT_ID, { text, providerId: target.provider.id, model: target.model, effort: 'auto', contextUuids: [], mode: 'voice' });
     await done;
     const reply = (await this.#store.messages(VOICE_CHAT_ID)).findLast((m) => m.role === 'assistant' && m.meta?.turnId === turnId);
     return { turnId, reply: reply ? messageText(reply) : '', stopReason: reply?.meta?.stopReason ?? 'error' };

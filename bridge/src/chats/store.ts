@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { appendFile, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { writeFileAtomic } from '../config.ts';
+import type { AutoApprove } from '../settings.ts';
 
 /**
  * Provider-neutral transcripts. One `<id>.meta.json` plus one `<id>.jsonl`
@@ -28,8 +29,12 @@ export type MessageMeta = {
   contextUuids?: string[];
   /** Web search was on for this message. */
   web?: boolean;
-  /** You said this to the voice helper. */
-  voice?: boolean;
+  /** What to show for a message whose text is a prompt built for the model, such as an @ai request. */
+  display?: string;
+  /** Claude really answered in fast mode, which is more than asking for it. */
+  fast?: boolean;
+  /** Came from the voice helper, or from an @ai request in your notes. */
+  mode?: 'voice' | 'worker';
 };
 
 export type StoredMessage = {
@@ -66,6 +71,28 @@ export function audience(messages: StoredMessage[]): (m: StoredMessage) => { loc
   };
 }
 
+/** How long a chat gets before Claude summarizes it. Claude Code takes "auto" (no flag here) or 100k to 1M. */
+export const COMPACT_SIZES = ['200k', '500k', '1M'] as const;
+export const MAX_CHAT_INSTRUCTIONS = 4000;
+
+/**
+ * Claude's settings for one chat. These are all it gets to choose: its tools and permissions stay
+ * as the bridge sets them, so it can only reach your notes through the bridge.
+ */
+export type ChatOptions = {
+  /** Another Claude model, for when the chosen one is overloaded. */
+  fallback?: string;
+  compact?: (typeof COMPACT_SIZES)[number];
+  /** Added after the built-in rules, for this chat only. */
+  instructions?: string;
+  /** Remembered with the chat. Each message still asks for it itself. */
+  web?: boolean;
+  /** Claude Code's fast mode, for Opus only. It's paid from usage credits, never from the plan. */
+  fast?: boolean;
+  /** This chat's own Auto-approve boxes, in place of the ones in the settings. */
+  auto?: AutoApprove;
+};
+
 /** What you decided about sharing this chat with one provider, in messages from the start. */
 export type ChatShare = {
   /** You were asked when the chat had this many messages. */
@@ -88,6 +115,9 @@ export type ChatMeta = {
   aiCreated?: string[];
   /** Per provider id. */
   shares?: Record<string, ChatShare>;
+  options?: ChatOptions;
+  /** The page this chat was saved to, and how many messages are on it. */
+  saved?: { page: string; upTo: number };
 };
 
 const ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -196,6 +226,11 @@ export class ChatStore {
 }
 
 /** Concatenates the text parts of a message. */
+/** A message as you'd read it, which for an @ai request isn't the prompt the model got. */
+export function shownText(m: StoredMessage): string {
+  return m.meta?.display ?? messageText(m);
+}
+
 export function messageText(m: StoredMessage): string {
   return m.parts
     .filter((p): p is { type: 'text'; text: string } => p.type === 'text')

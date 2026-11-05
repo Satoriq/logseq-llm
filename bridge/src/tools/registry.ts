@@ -1,5 +1,6 @@
 import type { ApprovalRequest, ApprovalView, Decision, Outcome } from '../approvals.ts';
 import type { Locality } from '../chats/store.ts';
+import type { AutoApprove } from '../settings.ts';
 
 /** Provider-neutral tool definition. The same set goes to claude (MCP), the APIs and Ollama. */
 export type ToolKind = 'read' | 'write' | 'editor';
@@ -14,6 +15,8 @@ export type ToolContext = {
   turnId?: string;
   /** The connected app asking, if any (for the audit log). */
   client?: string;
+  /** Auto-approve boxes for this turn, in place of the ones in the settings. */
+  auto?: AutoApprove;
   /** Shows an approval card and waits for Apply/Reject. Write tools refuse to run without it. */
   approve?: ApproveFn;
   /** Reports how an approval ended (shown on the card). */

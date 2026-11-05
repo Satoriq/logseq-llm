@@ -9,7 +9,7 @@ import { log } from '../log.ts';
 import { MCP_SERVER_NAME } from '../mcp/endpoint.ts';
 import type { McpSessions } from '../mcp/endpoint.ts';
 import { CONSULT_PROMPT } from './types.ts';
-import type { ConsultRequest, Effort, ModelInfo, Provider, TurnInfo, TurnRequest, TurnResult } from './types.ts';
+import type { ConsultRequest, Effort, ModelInfo, Provider, TurnInfo, TurnMode, TurnRequest, TurnResult } from './types.ts';
 
 /**
  * Claude through the user's own, unmodified `claude` binary (Pro plan), headless.
@@ -40,7 +40,7 @@ export type ClaudeCliOptions = {
   /** Base URL of this bridge, known after listen(). */
   bridgeUrl: () => string;
   sessions: McpSessions;
-  toolNames: (voice?: boolean) => string[];
+  toolNames: (mode?: TurnMode) => string[];
   store: ChatStore;
   /** Built-in prompt, your instructions and the memory page, read fresh for every turn. */
   systemPrompt: (turn: TurnInfo) => Promise<string>;
@@ -217,7 +217,7 @@ export class ClaudeCliProvider implements Provider {
 
     const last = req.messages.at(-1);
     const contextUuids = last?.meta?.contextUuids ?? [];
-    const turn = { chatId: req.chatId, turnId: req.turnId, locality: this.locality, ...(req.voice ? { voice: true } : {}) };
+    const turn = { chatId: req.chatId, turnId: req.turnId, locality: this.locality, ...(req.mode ? { mode: req.mode } : {}), ...(req.options?.auto ? { auto: req.options.auto } : {}) };
     const context = contextUuids.length > 0 ? await o.renderContext(contextUuids, turn) : '';
     const prompt =
       `${todayLine(new Date(), web)}\n\n` +
@@ -225,11 +225,11 @@ export class ClaudeCliProvider implements Provider {
       (context ? `The user has this open in Logseq (filtered by their privacy settings):\n<context>\n${context}\n</context>\n\n` : '') +
       (last ? messageText(last) : '');
 
-    const mcp = o.sessions.create(req.chatId, req.turnId, 'cloud', req.voice === true);
+    const mcp = o.sessions.create(req.chatId, req.turnId, 'cloud', req.mode, req.options?.auto);
     const mcpConfigPath = join(o.runDir, `mcp-${req.turnId}.json`);
     const systemPromptFile = join(o.runDir, `system-${req.turnId}.md`);
     await writeFile(systemPromptFile, await o.systemPrompt(turn), { mode: 0o600 });
-    const toolNames = o.toolNames(req.voice === true);
+    const toolNames = o.toolNames(req.mode);
     const expectedTools = new Set(toolNames.map((n) => `mcp__${MCP_SERVER_NAME}__${n}`));
     if (web) expectedTools.add(WEB_TOOL);
     await writeFile(

@@ -6,6 +6,8 @@ import type { EventLog } from '../events.ts';
 import { GraphError } from '../graph/reader.ts';
 import { log } from '../log.ts';
 import { clientLabel } from '../mcp/clients.ts';
+import type { TurnMode } from '../providers/types.ts';
+import type { AutoApprove } from '../settings.ts';
 import { ToolInputError } from './registry.ts';
 import type { ToolDef } from './registry.ts';
 
@@ -27,15 +29,21 @@ export type ToolCaller = {
   /** A connected app: no tool steps (it has no reply to show them in), and its name on cards and in the audit log. */
   client?: string;
   signal?: AbortSignal;
-  /** The request was spoken: see voiceAllows, and every change gets a card. */
-  voice?: boolean;
+  /** See modeAllows. A spoken change always gets a card. */
+  mode?: TurnMode;
+  /** Auto-approve boxes for this turn, if not the ones in the settings. */
+  auto?: AutoApprove;
 };
 
-/** What a spoken request may do: read, and add. A new write tool stays out until it's listed here. */
+/** What a spoken request may add. A new write tool stays out until it's listed here. */
 const VOICE_WRITES = new Set(['insert_blocks', 'create_task', 'create_page']);
+/** An @ai request can also edit and delete, as you may want it to refactor a page. Your memory isn't for it. */
+const WORKER_WRITES = new Set([...VOICE_WRITES, 'update_blocks', 'remove_blocks']);
 
-export function voiceAllows(tool: ToolDef): boolean {
-  return tool.kind === 'read' || VOICE_WRITES.has(tool.name);
+/** A spoken request can read and add. An @ai request can change notes too. Each change gets its card, unless your @ai boxes say otherwise. */
+export function modeAllows(mode: TurnMode | undefined, tool: ToolDef): boolean {
+  if (mode === undefined) return true;
+  return tool.kind === 'read' || (mode === 'voice' ? VOICE_WRITES : WORKER_WRITES).has(tool.name);
 }
 
 export type ToolResult = { text: string; isError: boolean };
@@ -60,11 +68,10 @@ export class ToolRunner {
   }
 
   /** What a model at this locality can call. */
-  async toolsFor(locality: Locality, voice = false): Promise<ToolDef[]> {
+  async toolsFor(locality: Locality, mode?: TurnMode): Promise<ToolDef[]> {
     const extra: ToolDef[] = [];
     if (locality === 'local') for (const t of this.#localOnly) if (await t.available()) extra.push(t);
-    const all = [...this.tools, ...extra];
-    return voice ? all.filter(voiceAllows) : all;
+    return [...this.tools, ...extra].filter((t) => modeAllows(mode, t));
   }
 
   /** Ends "Apply all" for a turn with no end of its own. */
@@ -74,7 +81,7 @@ export class ToolRunner {
 
   /** A call from a provider's own tool loop: a model can name anything and send anything. */
   async call(name: string, raw: unknown, caller: ToolCaller): Promise<ToolResult> {
-    const tool = (caller.locality === 'local' ? [...this.tools, ...this.#localOnly] : this.tools).find((t) => t.name === name && (!caller.voice || voiceAllows(t)));
+    const tool = (caller.locality === 'local' ? [...this.tools, ...this.#localOnly] : this.tools).find((t) => t.name === name && modeAllows(caller.mode, t));
     if (!tool) return { text: `there is no tool called "${name}". Use one of the tools you were given.`, isError: true };
     let args = raw ?? {};
     if (typeof args === 'string') {
@@ -110,12 +117,13 @@ export class ToolRunner {
         turnId,
         ...(client ? { client } : {}),
         ...(caller.signal ? { signal: caller.signal } : {}),
+        ...(caller.auto ? { auto: caller.auto } : {}),
         ...(approvals
           ? {
               approve: (req) => {
                 step('tool.waiting', { callId, label: 'waiting for your approval' });
                 // Spoken words can be misheard, so these always get a card, whatever the settings say.
-                const asked = caller.voice ? { ...req, auto: false, alwaysAsk: true } : req;
+                const asked = caller.mode === 'voice' ? { ...req, auto: false, alwaysAsk: true } : req;
                 return approvals.request(chatId, turnId, client ? { ...asked, title: `${clientLabel(client)}: ${asked.title}` } : asked);
               },
               resolved: (view, outcome, detail) => approvals.resolved(view, outcome, detail),
