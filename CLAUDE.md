@@ -21,7 +21,7 @@ and the next steps. [`docs/PLAN.md`](docs/PLAN.md) holds the full plan and the d
 ## Working on it
 
 - Bridge tests: `cd bridge && node --test "test/**/*.test.ts"` (no dependencies; TypeScript runs directly).
-- Plugin: `cd plugin && npm run build`; type check with `node node_modules/typescript/bin/tsc --noEmit -p tsconfig.json`; tests (tabs and splits) with `node --test "test/**/*.test.ts"`.
+- Plugin: `cd plugin && npm run build`; type check with `node node_modules/typescript/bin/tsc --noEmit -p tsconfig.json`; tests with `node --test "test/**/*.test.ts"`.
 - Voice helper: `voice/build.sh` (Apple's command line tools only); `--transcribe <file>` tests speech with no microphone.
 - After a change: bump `BRIDGE_VERSION` (`bridge/src/config.ts`) / `PANEL_VERSION` (`plugin/src/version.ts`),
   add a TESTING.md section and a PLAN.md decisions-log row.

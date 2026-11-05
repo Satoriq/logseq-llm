@@ -675,14 +675,14 @@ to config.json; `"off"` sends not even the names.
 Update: `git pull`, `npm run build` in `plugin/`, restart the bridge, and switch the
 plugin off and on. The status line should show `panel 0.5.1 · bridge 0.7.0`.
 
-1. Click **✎** in the panel header. The chat is replaced by "Your instructions".
+1. Click **Global prompt** in the sidebar. It replaces the chat.
 2. Write, for example: *"Answer in Ukrainian, short. When you summarize a page, use
    bullet points."* Save with the button or ⌘S. It says "Saved. Used from your
    next message."
 3. Close (or Esc), then ask something in any chat, an existing one too. The reply
    should follow your instructions.
-4. "Built-in rules" at the bottom shows the fixed part. It always comes first, and
-   your text can't switch off privacy or approvals.
+4. "Built-in rules" at the bottom always come first, and you can edit them (see below). Neither
+   they nor your text can switch off privacy or approvals.
 5. To check what's stored:
 
 ```bash
@@ -690,6 +690,15 @@ cat "$HOME/Library/Application Support/logseq-ai/instructions.md"
 ```
 
 Clearing the text and saving deletes the file.
+
+**The built-in rules.** Open the gear under the box, then **Built-in rules**. It's the same page,
+with the rules open.
+
+1. Add a line such as *Always end with the word MANGO.* and click **Save rules**. The title now says
+   *(edited)*, and your next message follows it, in any chat and with any model.
+2. **Back to the default** puts back the rules that came with this version.
+3. Whatever you write, a #private note still doesn't reach a cloud model, and changes still need
+   their card: those are in the code, not in the rules.
 
 ### 4g. Web search
 
@@ -703,12 +712,12 @@ Expected: a `tool:   searching the web: …` line, an answer with a version and 
 link, and `check-claude: OK`.
 
 In the panel (Claude selected):
-1. There's a grey **🌐** next to Send. It's off.
+1. Click **+** in the box: the **Web search** switch is off.
 2. Ask *"What's new in the latest Logseq release?"* Claude says it can't search
    right now and answers from memory, saying so.
-3. Click 🌐 (it turns colored) and ask again. The reply shows
+3. Turn the switch on (a blue **Web** mark appears) and ask again. The reply shows
    `✓ searching the web: "…"`, its header says `🌐 web`, and it names its links.
-   🌐 stays on for the next messages until you click it off.
+   It stays on in this chat until you turn it off.
 
 Claude can only search; it can't open web pages. The audit log records that a
 search happened, but not what was searched. To remove the button completely, add
@@ -782,10 +791,10 @@ Run these from the `bridge` folder.
 node --test "test/**/*.test.ts"
 ```
 
-Expected: `pass 191`, `fail 0`.
+Expected: `pass 262`, `fail 0`.
 
-2. Load the new build, then switch the plugin off and on. The status line should show
-   `panel 0.12.0 · bridge 0.17.0`.
+2. Load the new build, then switch the plugin off and on. The status line, at the bottom of the
+   sidebar, should show `panel 0.22.0 · bridge 0.23.0`.
 
 ```bash
 cd ../plugin && npm run build && cd ../bridge && node bin/logseq-ai-bridge.ts agent restart
@@ -972,7 +981,7 @@ A local model can ask a cloud model one question. Only that text leaves your Mac
 1. In ⚙, **Consult a cloud model** shows Off and your cloud models. Claude's first model is the
    default.
 2. In an Ollama tab, ask *"Ask the cloud model what the tallest mountain is, then tell me."*
-3. A card appears, titled "Ask Claude Sonnet (latest)?", with **No** and **Yes**. **Show the
+3. A card appears, titled "Ask Claude Sonnet 5.5?", with **No** and **Yes**. **Show the
    question** opens the exact text if you want to read it. There's no Apply all, and no
    auto-approve setting skips this card.
 4. Press **Yes**. The card ends as "answered" and the local model uses the answer.
@@ -1004,6 +1013,11 @@ Each tab is its own chat with its own model, and several can run at once.
 Pressing Esc during a drag cancels it. Closing a tab during a reply doesn't stop the
 reply, but a change that needs a card can't be approved until you open that chat again.
 
+**Switching is quiet.** With two splits, click between tabs in one of them. Only that chat changes:
+the other split doesn't move or flicker, and a chat comes back as you left it, unless something
+happened in it meanwhile. Only the tab you're in has a background; the open tab of the other split
+just has brighter text. Click into the other split and the background moves there.
+
 ### 4r. Voice
 
 A small menu bar app. Speech becomes text on your Mac, and the audio is never saved. It needs only
@@ -1015,7 +1029,7 @@ Apple's command line tools, which are already installed. English only.
 voice/build.sh
 ```
 
-2. Switch the plugin off and on. The status line should read `panel 0.12.0 · bridge 0.17.0`.
+2. Switch the plugin off and on. The status line should read `panel 0.22.0 · bridge 0.23.0`.
 3. Start it:
 
 ```bash
@@ -1023,19 +1037,19 @@ open "voice/build/Logseq AI Voice.app"
 ```
 
    A microphone icon appears in the menu bar. Click it: the first line says how to talk, or that
-   ⌥Space is taken by another app.
-4. **Ask something.** Hold ⌥Space and say *"What's on my AI Test page?"*, then let go. The first
+   ⌘⇧H is taken by another app.
+4. **Ask something.** Hold ⌘⇧H and say *"What's on my AI Test page?"*, then let go. The first
    time, macOS asks for the microphone: press Allow, then try again. You hear a sound at the start
    and the end, and the icon shows three dots while it works.
 5. The panel opens on a **Voice** tab with what you said and the reply. It opens by itself even if
    the panel was closed.
 6. **Add something.** Say *"Add a note to today's journal: call the dentist on Friday."* A card
    appears, even with auto-approve on, and with no Apply all. Press **⌘↩** or click Apply.
-7. **Tap instead of hold:** tap ⌥Space, talk, and tap it again.
+7. **Tap instead of hold:** tap ⌘⇧H, talk, and tap it again.
 8. **Only adding:** say *"Delete the dentist note."* It answers that it can't from voice, and no
    delete card appears.
 9. **Reply aloud:** in the icon's menu, turn on **Read replies aloud** and ask something.
-10. **Choose the model:** ⚙ → **Voice** lists your models. A local one keeps everything on this Mac,
+10. **Choose the model:** the plugin settings list your models under **Voice**. A local one keeps everything on this Mac,
     but it's much slower.
 11. Quit from the icon's menu.
 
@@ -1047,12 +1061,120 @@ file through the same code and prints what it heard:
 say -o /tmp/test.aiff "This is a test" && "voice/build/Logseq AI Voice.app/Contents/MacOS/LogseqAIVoice" --transcribe /tmp/test.aiff
 ```
 
+### 4s. The new look
+
+T3 Code's colours and motion, laid out like Claude Code in VS Code, in Logseq's light or dark theme.
+
+1. Run `npm run build` in `plugin/` if you pulled this, then switch the plugin off and on.
+2. A new chat is empty, with the box at the bottom, and it starts on **Opus 5.5**.
+3. Ask something that reads your notes. What you wrote sits in a full-width box with its time above
+   it, and stays at the top while you scroll the answer. A long one fades out; click it to open it.
+4. The answer is a line of dots: a coloured dot and a bold verb for each thing it did (**Read** page
+   "AI Test"), then the reply. A blue dot pulses while something runs, and a green one means done.
+5. Several steps fold to *Worked for 12s · 4 steps*; click to open them. Under the reply: the model
+   and how long it took, and a copy button when you hover.
+6. A change that needs you has an amber dot, with what it would do in a box under it. Once it's
+   settled it's one line. An automatic change is one line from the start; click it to see it.
+   With several in one answer, only the latest shows and the rest fold into *7 changes*, which
+   opens on a click. One waiting for you always shows. When the answer ends, only that line stays.
+7. Under the box: the page sent as context, the **model**, **Effort: Auto**, and a gear for the plugin
+   settings and the built-in rules.
+8. Click the model: one list, with versions, under its provider. **Effort** lists what that model
+   offers. Both change this chat only.
+9. The gear in the sidebar opens Logseq's settings page for this plugin. **Default model** sets what
+   new chats start on, and **Answer @ai** and **Voice** are there too. Opus 5.5 is first in every list.
+10. **+** → the **Web search** switch: the switch and the blue **Web** mark always agree.
+11. The icon at the top left opens the sidebar: **New**, **Search**, **Global prompt**, your chats,
+    and ⚙ with the versions at the bottom. It slides over narrow panels and sits beside wide ones.
+12. Switch Logseq between light and dark: the panel follows.
+
+### 4w. Your Claude limit and Fast mode
+
+1. When you're near a limit, a banner joins the top of the box, for example *93% of your 5-hour
+   Claude limit used · resets 3:30 AM*. **View usage** opens claude.ai, and × hides it until the news
+   changes. It never appears inside a reply.
+2. **Fast mode costs real money.** It's paid from usage credits, even with plan usage left, at
+   $8/$40 per million tokens, and the first message pays that rate for the whole chat so far.
+3. With **Opus 5.5** picked, click the lightning button next to Send. The chat says what it costs,
+   once: turning it off takes the note away, and on again brings back just one. It's for this chat
+   only, and new chats always start with it off.
+4. With no usage credits, the chat says it won't help, and each reply shows Claude's note
+   *Fast mode disabled · Out of usage credits* and runs at normal speed and normal cost.
+5. A reply that really ran fast has a lightning mark in the line under it.
+6. Pick another model: the button goes away, and nothing fast is sent.
+
+### 4x. Keyboard
+
+These work while the focus is in the panel, including after a click on the messages.
+
+1. Open a few tabs. **⌘E** goes one tab to the right, **⌘Q** one to the left, across splits too.
+2. **⌘W** closes the tab, and the keyboard stays in the panel.
+3. **Try ⌘Q with care the first time.** It's macOS's Quit. The panel takes it while it has the focus,
+   but this hasn't been tried in Logseq itself, and if it fails Logseq quits. Your notes are saved
+   as you type. Outside the panel, ⌘Q still quits.
+4. To change one, open the plugin settings and write it under **Keyboard**, like `Cmd+Shift+J` or
+   `Alt+1`. It works at once. Text that isn't a shortcut leaves the default in place.
+
+### 4v. Settings for a chat
+
+1. Click the gear right of **+**. **Chat settings** opens. **Own rules for changes** gives this chat its
+   own Approve all boxes instead of the ones in the plugin settings. With Claude there's also a
+   backup model, when to compact the chat, and instructions for this chat.
+2. Set **Instructions for this chat** to *End every reply with the word BANANA.* and pick a backup
+   model, then click **Apply to this chat**.
+3. Send a message: the reply ends with BANANA.
+4. Open a new tab and the gear: it has none of that. Only that chat changed.
+5. Set something else and click **Make default**: it applies here, and every new tab starts with it.
+   Reopen the first chat from the sidebar: it keeps its own settings.
+6. Pick a local model: only the rules for changes show.
+
+Tools and permissions aren't in the list, on purpose: Claude can only reach your notes through the
+bridge, and no setting changes that.
+
+### 4t. Save a chat to a page
+
+1. In a chat with a few messages, click **+** in the box → **Save chat to a page**.
+2. A card shows the page name and asks first. Click **Apply**.
+3. In AI Sandbox, open `AI chat: <title> (<date>)`: one block per message, and the page has
+   `#AIChat` and `#ai`.
+4. Send another message, then save again: only the new one is added, to the same page.
+5. Save once more with nothing new: the chat says so, and there's no card.
+6. **Private:** do the same in a chat with a local model. The card warns that the page gets
+   `#private`. Ask Claude about that page in a new chat: it can't find it.
+
+### 4u. @ai in your notes
+
+Write a request in a note and it's answered there. It only runs while Logseq is open.
+
+1. The plugin settings have a section for this: **Model**, **Web search**, and its own **Approve all**
+   boxes, all off at first. **Off** as the model stops it. With Claude, your request and the notes
+   it reads go to the cloud.
+2. **A question:** write `@ai what is this page about?` in a block or a comment (`/Add comment`), then
+   leave the block. The panel opens with an **Inbox** at the bottom showing *Working…*, then a draft.
+3. **Apply** saves it after your note: as a comment under a comment, as a child under a block. Open
+   chat shows the same request in one line, with Apply and Reject above the box.
+4. **A change:** write `@ai delete the block about pears`. A card appears in the Inbox, with nothing
+   else open. Apply it: the block goes, and the request leaves the Inbox. The reply stays in the chat.
+5. **The boxes:** tick **Approve all writes** under @ai, and a new block or a reply goes in with no
+   card. A delete still asks until you tick that one too. These are separate from the boxes for
+   chats. Anything containing @ai can start this, including text you paste.
+6. **Web search:** turn it on, and ask for something current. It needs a model that can search.
+7. **Reject** a draft: nothing is written, and the same text isn't answered again. Change the
+   text and it runs again.
+8. **Private:** with Claude as the model, write `@ai hello #private`. The Inbox says a cloud model
+   can't read it, and nothing is sent. Pick a local model, then press **Run**.
+9. **While nothing was listening:** turn the plugin off, write an @ai request, then turn it on
+   again. The request waits in the Inbox with **Run** and **Dismiss**. It looks back 7 days.
+10. Click **Inbox** to fold it. The count stays, and it remembers.
+
+An address like `me@ai.dev` doesn't count, and neither does anything the AI wrote.
+
 ### Which build is running?
 
-The panel's status line shows `● Connected · panel 0.12.0 · bridge 0.17.0`. If
-it shows no version numbers, Logseq still runs an old plugin build. Run
+The status line at the bottom of the sidebar shows `Connected · panel 0.22.0 · bridge 0.23.0`.
+If it shows no version numbers, Logseq still runs an old plugin build. Run
 `npm run build` in `plugin/`, then switch the plugin off and on. Approval cards
-need panel ≥ 0.2.0; batched edits need 0.3.0; Apply all, Abort and folding need 0.4.0; the ✎ instructions editor needs 0.5.0 and bridge 0.7.0; 🌐 web search needs 0.6.0 and bridge 0.8.0; the memory link needs 0.7.0 (memory itself is bridge 0.9.0); cards from connected apps need 0.8.0 and bridge 0.11.0; ⚙ settings need 0.9.0 and bridge 0.13.0; noticing a restarted bridge needs 0.10.0 and bridge 0.14.0.
+need panel ≥ 0.2.0; batched edits need 0.3.0; Apply all, Abort and folding need 0.4.0; the ✎ instructions editor needs 0.5.0 and bridge 0.7.0; 🌐 web search needs 0.6.0 and bridge 0.8.0; the memory link needs 0.7.0 (memory itself is bridge 0.9.0); cards from connected apps need 0.8.0 and bridge 0.11.0; ⚙ settings need 0.9.0 and bridge 0.13.0; noticing a restarted bridge needs 0.10.0 and bridge 0.14.0; saving chats and the Inbox need 0.13.0 and bridge 0.18.0; editing the built-in rules needs 0.20.0 and bridge 0.22.0; the settings of a chat need 0.14.0 and bridge 0.19.0; the usage banner and Fast mode need 0.16.0 and bridge 0.20.0.
 
 If a write needs your approval and no up-to-date panel is open on that chat,
 the bridge doesn't wait. It tells Claude right away that nothing was changed,

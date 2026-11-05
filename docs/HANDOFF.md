@@ -86,13 +86,15 @@ providers · 5 Ollama + escalation · 6 save chat · 7 D worker · 8 voice.
 | Tabs and splits, each with its own model | ✅ built; real headless browser with real drags; **not yet tried in Logseq** (TESTING 4q) |
 | 4 API providers (Claude, OpenAI, Gemini, Grok, DeepSeek, Mistral, OpenRouter) | ✅ built; **tested against fake servers only**, as the user has no keys yet (TESTING 4m) |
 | Real graph | not in scope for now: the user works on the test graph |
-| 6 save chat to graph | **next**, small |
-| 7 D worker (comments / #Tasks, Inbox) | later |
+| 6 save chat to graph | ✅ built; real CLI and AI Sandbox checked; **not yet tried in Logseq** (TESTING 4t) |
+| 7 @ai worker and Inbox | ✅ built and **confirmed in Logseq by the user** (typing @ai, the Inbox, drafts). Changes from @ai: real Claude and AI Sandbox checked; **not yet tried in Logseq** (TESTING 4u) |
 | 8 voice helper | ✅ first version built; real speech → bridge → real Claude → card checked with a sound file; **the hotkey and microphone are not yet tried** (TESTING 4r) |
-| UI polish pass (T3-Code-like) | later |
+| The look of the Claude app (sidebar, composer, own lists), changed after the user's first look | ✅ built; real headless browser in both themes; **not yet re-tried in Logseq** (TESTING 4s) |
+| Claude Code settings per chat | ✅ built; real `claude` with a resumed chat checked; **not yet tried in Logseq** (TESTING 4v) |
+| Usage banner, Fast mode, default model, keyboard | ✅ built; real headless browser; real usage data and one real Fast mode message without credits; **⌘Q in Logseq and Fast mode with credits are not yet tried** (TESTING 4w, 4x) |
 
-**Current versions:** bridge **0.17.0**, panel **0.12.0**. The panel's status line
-shows both, which is how you tell which build is running.
+**Current versions:** bridge **0.23.0**, panel **0.22.0**. The status line at the bottom of the
+sidebar shows both, which is how you tell which build is running.
 
 **Confirmed on the user's Mac:**
 - doctor all green, with Node 26.13.0, Logseq 2.0.2, `claude` 2.1.317 and AI Sandbox
@@ -408,7 +410,7 @@ Data folder layout:
 - **The AI tag is `#ai`** and goes on the top block only.
   - Earlier writes carry `#AI-GENERATED`; the user may remove those.
   - For step 7, note that `ai` and a mention page `[[AI]]` would be the **same page**,
-    so the D worker needs a different mention page and must ignore its own blocks.
+    which is one more reason the trigger is the plain text `@ai`. It ignores anything under `#ai`.
 - **Properties don't bloat context:** names by default, values on request. This is
   handled in the tools, not with a skill: the `claude -p` run has no skills, and other
   providers only see tool definitions.
@@ -416,6 +418,20 @@ Data folder layout:
   Changes always go through a card.
 - **Web search:** search only; page opening stays off.
 - **A plugin can't start programs**, so the bridge starts at login via a LaunchAgent.
+- **`logseq.updateSettings` only posts a message,** so `logseq.settings` is behind for a moment. That made toggles show the old state. `prefs.ts` keeps what you just chose; don't read settings straight after writing them any other way.
+- **Approvals need someone listening on the chat,** or they're refused at once as `no-panel`. An @ai turn has no tab, so the worker holds `uiAttach` itself and the Inbox shows the card.
+- **`prompts/claude-system.md` is only the default.** If `<data>/rules.md` exists it's used instead, so a change to the prompt file won't reach someone who edited their rules. Never put anything that must hold in the prompt: it can be edited away.
+- **A CSS animation runs again whenever its element is put back in the page.** `#render` rebuilds the whole area, so anything with an animation there replays in every split. Use `lsai-new`, which removes itself, and keep `#render` for changes to the layout itself.
+- **Fast mode spends real money** (usage credits, not the plan). Don't test it with a real message without asking, unless the usage data says `out_of_credits`, when it can't charge.
+- **`alwaysThinkingEnabled: false` does nothing** on Opus 5.5, Sonnet 5.5, Haiku 5.5 or Fable, so there's no "thinking off" to offer.
+- **⌘Q is the app menu's Quit.** The panel only keeps it while the focus is inside, which is why `#lsai-panel` has `tabIndex = -1`.
+- **Plugin files that tests import can't import values** from each other without `.ts`, which webpack's setup rejects; `import type` is fine. That's why `prefs.ts` leaves `cleanKeys` to the panel.
+- **Settings in `~/.claude/settings.json` don't reach the panel's Claude:** `--restricted` ignores user, project and local files. A new option has to be passed by the bridge (a flag, or `--settings`), through `parseOptions`.
+- **Claude's model labels are hand-written.** The ids are aliases (`sonnet`...) that move with each release, so check the labels against claude's init message when a new model comes out.
+- **Never put chat or model text through `--blocks-file`.** It reads `key:: value` lines as properties, so `ai-access:: none` would set the real thing, and an unknown name fails the whole call. `--content` keeps text exact. The AI's own `insert_blocks` still uses a file, behind `checkContent`.
+- **Tags must exist before `--update-tags` on a page** (`tag-not-found`); blocks in a blocks file are tagged at the top level only.
+- **`resultRows` only returns objects,** so a query needs `(pull ?b [...])`, not `?u`.
+- **Bridge tests hang inside the sandbox** (local ports); run them outside it. `--test-force-exit` avoids waiting on open handles.
 - **Claude Desktop and Codex connect through a stdio adapter** (`mcp <app>`) that forwards
   to the bridge's `/mcp`. This reverses the earlier "not chosen", at the user's request.
   - Apps count as cloud, have a token each, and get every tool except `remember` and
@@ -540,19 +556,20 @@ bridge/
   src/mcp/clients.ts           connected apps: tokens, connect / disconnect
   src/mcp/stdio.ts             stdio adapter that Claude Desktop and Codex start
   src/approvals.ts             approval queue, auto/grace/abort/apply-all
-  src/chats/{store,turns}.ts   transcripts, who sees what, one turn at a time per chat
+  src/chats/{store,turns,save}.ts   transcripts, who sees what, one turn at a time per chat, saving to a page
   src/providers/{claude-cli,ollama,echo,types}.ts
   src/providers/{api,stream,wire-anthropic,wire-responses,wire-chat}.ts   API providers
   src/graph/{reader,entity}.ts CLI queries → normalized nodes (props, tags, refs)
   src/policy/{rules,policy,redact}.ts  privacy filter
   src/tools/{cli,read,write,consult,properties,registry,runner}.ts
+  src/worker.ts                @ai requests: finding them, the queue, drafts in jobs.json
   src/keychain.ts, settings.ts, instructions.ts, memory.ts, agent.ts, doctor.ts, check-claude.ts, audit.ts, auth.ts, events.ts, log.ts
   test/*.test.ts + fixtures/ (fake-graph.ts = in-memory CLI, fake-claude.mjs = stream-json stand-in)
 plugin/
-  src/main.ts (Logseq wiring, settings) · panel.ts (shell, tabs, dragging) · chatview.ts (one chat)
-  src/layout.ts (tabs and splits as data) · changes.ts (cards) · render.ts (safe Markdown)
+  src/main.ts (Logseq wiring, settings, reporting @ai blocks) · panel.ts (shell, sidebar, tabs, dragging) · chatview.ts (one chat)
+  src/layout.ts (tabs and splits as data) · changes.ts (cards) · inbox.ts (@ai drafts) · menu.ts (lists) · pluginsettings.ts (Logseq's settings page) · chatconfig.ts (a chat's settings) · keys.ts (shortcuts) · usage.ts · prefs.ts · icons.ts · render.ts (safe Markdown)
   src/bridge.ts (client) · host.ts (DOM mount) · types.ts · version.ts · panel.css
-  test/layout.test.ts
+  test/{layout,prefs,keys,usage,pluginsettings}.test.ts
 voice/
   Package.swift · Info.plist · build.sh (→ voice/build/, ad-hoc signed)
   Sources/LogseqAIVoice/{App,Listener,Bridge,main}.swift   hotkey and icon · speech · bridge · test modes
@@ -615,17 +632,13 @@ The real graph is out of scope for now. Next: try the API providers once there a
 1. **Get the Mac results** listed in §3 first, especially 4i and 4j.
 2. **Local model speed and memory.** Ask before pulling anything else. Try
    `gemma4:12b-it-q4_K_M` (this build is `nvfp4`), and a smaller `ollamaContext`.
-3. **Step 6, save chat:** an `#AIChat` page, one block per message.
-4. **Step 7, the D worker:**
-   - It watches comments with `@ai` (the user's choice) and #Tasks assigned to it, fed by
-     `DB.onChanged` → bridge, with UUIDs only.
-   - Its drafts wait as cards in an Inbox (open question Q7, default: every write
-     needs approval).
-   - It must ignore its own blocks. Check how Logseq DB treats `@` first.
+3. **Try 4s to 4x in Logseq.** `DB.onChanged` and `Editor.checkEditing` have only been read in
+   the SDK's types, so 4u is the first real test of that path.
+4. **Codex as a model, not built.** Its CLI is inside ChatGPT.app (`Contents/Resources/codex-cli/bin/codex`), logged in with ChatGPT. `exec --json --ignore-user-config --ephemeral --disable shell_tool` looks like the way to lock it down as `claude -p` is, but that's untested, and `~/.codex/config.toml` points at `kimi-k3:cloud` through Ollama, so which model it uses is the user's call.
+4. **@ai, what's left:** editing a draft before Apply, and a limit on how many chats it creates.
 5. **Voice, what's left:** opening pages by voice (no `open_page` tool exists yet), starting at
    login, Shortcuts support, and a limit on the Voice chat, which keeps growing because all of it
    is one chat.
-6. **UI polish pass** for the panel.
-7. **Ideas parked:**
+6. **Ideas parked:**
    - WebFetch with a per-URL approval card;
    - a committed browser-test harness.
