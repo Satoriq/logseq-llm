@@ -2,7 +2,7 @@ import AppKit
 import AVFoundation
 import Carbon.HIToolbox
 
-/// The menu bar icon and the hotkey. ⌥Space: hold to talk, or tap to start and tap again to stop.
+/// The menu bar icon and the hotkey. ⌘⇧H: hold to talk, or tap to start and tap again to stop.
 /// A Carbon hotkey needs no Accessibility permission.
 final class VoiceApp: NSObject, NSApplicationDelegate {
   private enum State { case idle, listening, working }
@@ -36,8 +36,8 @@ final class VoiceApp: NSObject, NSApplicationDelegate {
     menu.addItem(speakItem)
     menu.addItem(NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
     item.menu = menu
-    show(.idle, "Hold ⌥Space to talk, or tap it to start and stop")
-    if !registerHotKey() { show(.idle, "⌥Space is taken by another app") }
+    show(.idle, "Hold ⌘⇧H to talk, or tap it to start and stop")
+    if !registerHotKey() { show(.idle, "⌘⇧H is taken by another app") }
   }
 
   @objc private func toggleSpeak() {
@@ -66,7 +66,7 @@ final class VoiceApp: NSObject, NSApplicationDelegate {
     }
     InstallEventHandler(GetEventDispatcherTarget(), handler, types.count, &types, me, nil)
     let id = EventHotKeyID(signature: OSType(0x4C53_4149), id: 1) // "LSAI"
-    return RegisterEventHotKey(UInt32(kVK_Space), UInt32(optionKey), id, GetEventDispatcherTarget(), 0, &hotKey) == noErr
+    return RegisterEventHotKey(UInt32(kVK_ANSI_H), UInt32(cmdKey | shiftKey), id, GetEventDispatcherTarget(), 0, &hotKey) == noErr
   }
 
   private func pressed() {
@@ -107,7 +107,7 @@ final class VoiceApp: NSObject, NSApplicationDelegate {
         let text = try await listener.stopMicrophone()
         guard !text.isEmpty else { return show(.idle, "Didn't catch that") }
         let reply = try await Bridge.load().say(text)
-        show(.idle, "Hold ⌥Space to talk, or tap it to start and stop")
+        show(.idle, "Hold ⌘⇧H to talk, or tap it to start and stop")
         if speaks, !reply.isEmpty { voice.speak(AVSpeechUtterance(string: reply)) }
       } catch {
         fail(error)
