@@ -27,6 +27,7 @@ import { API_PRESETS, ApiProvider } from './providers/api.ts';
 import { OllamaProvider } from './providers/ollama.ts';
 import { autoApproveFrom, Settings } from './settings.ts';
 import { Voice, VOICE_CHAT_ID, voicePrompt } from './voice.ts';
+import { INBOX_CHAT_ID, Worker, workerPrompt } from './worker.ts';
 import type { AutoApprove } from './settings.ts';
 import { EchoProvider } from './providers/echo.ts';
 import { LogseqCli } from './tools/cli.ts';
@@ -120,6 +121,7 @@ export async function createRuntime(opts: { config: BridgeConfig; paths: DataPat
   const approvals = new Approvals({ events });
   await store.ensure(APPS_CHAT_ID, 'Connected apps');
   await store.ensure(VOICE_CHAT_ID, 'Voice');
+  await store.ensure(INBOX_CHAT_ID, 'Inbox');
   // Its own file, so the voice helper never holds the panel's token.
   await writeFileAtomic(paths.voiceToken, tokens.voice);
   const consult = new Consult({ settings, providers: () => turns?.providers() ?? [] });
@@ -155,6 +157,7 @@ export async function createRuntime(opts: { config: BridgeConfig; paths: DataPat
   };
   const systemPrompt = async (turn: TurnInfo): Promise<string> => {
     const prompt = await basePrompt(turn);
+    if (turn.mode === 'worker') return `${prompt}\n\n${workerPrompt()}`;
     if (turn.mode !== 'voice') return prompt;
     const now = new Date();
     const journal = await graph.reader.journalByDay(now.getFullYear() * 10000 + (now.getMonth() + 1) * 100 + now.getDate()).catch(() => null);
@@ -189,6 +192,24 @@ export async function createRuntime(opts: { config: BridgeConfig; paths: DataPat
   const voice = new Voice({ store, turns, settings });
   const writable = config.graph !== null && config.writeGraphs.includes(config.graph);
   const { actions } = graph;
+  const worker =
+    actions && getBlock
+      ? new Worker({
+          file: paths.jobs,
+          store,
+          turns,
+          settings,
+          audit,
+          reader: graph.reader,
+          policy: graph.policy,
+          ensureGraph: () => graph.guard.ensure(),
+          read: (uuid, locality) => getBlock.run({ uuid, depth: 2 }, { locality }),
+          actions,
+          approvals,
+          writable,
+          aiTag: config.aiTag,
+        })
+      : undefined;
   const save = actions
     ? (chat: ChatMeta): Promise<number> => {
         const turnId = randomUUID();
@@ -205,7 +226,7 @@ export async function createRuntime(opts: { config: BridgeConfig; paths: DataPat
         });
       }
     : undefined;
-  const server = createBridgeServer({ port, allowedOrigins: config.allowedOrigins, tokens, store, turns, mcp, approvals, instructions, settings, consult, voice, ...(save ? { saveChat: save } : {}), writable, audit, memoryPage: graph.memory?.title ?? null });
+  const server = createBridgeServer({ port, allowedOrigins: config.allowedOrigins, tokens, store, turns, mcp, approvals, instructions, settings, consult, voice, ...(worker ? { worker } : {}), ...(save ? { saveChat: save } : {}), writable, audit, memoryPage: graph.memory?.title ?? null });
   return {
     server,
     turns,

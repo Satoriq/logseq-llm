@@ -89,6 +89,8 @@ export type DataPaths = {
   /** Your own instructions for the AI (edited in the panel). */
   instructions: string;
   settings: string;
+  /** @ai requests and their drafts. */
+  jobs: string;
 };
 
 export function defaultDataDir(): string {
@@ -117,6 +119,7 @@ export function dataPaths(root: string): DataPaths {
     doctor: join(root, 'doctor'),
     instructions: join(root, 'instructions.md'),
     settings: join(root, 'settings.json'),
+    jobs: join(root, 'jobs.json'),
   };
 }
 

@@ -213,6 +213,17 @@ export class GraphReader {
     return this.#nodes(rows, props)[0] ?? null;
   }
 
+  /** Blocks with this text in them, changed since then. For a scan, so it asks for no more than ids. */
+  async changedWith(text: string, since: number): Promise<string[]> {
+    const r = await this.#run({
+      command: ['query'],
+      graph: this.graph,
+      options: { query: '[:find (pull ?b [:block/uuid]) :in $ ?text ?since :where [?b :block/title ?t] [(clojure.string/includes? ?t ?text)] [?b :block/updated-at ?at] [(>= ?at ?since)]]', inputs: `[${ednString(text)} ${since}]` },
+    });
+    if (!r.ok) throw new GraphError('cli', r.stderr.trim().split('\n')[0] ?? 'query failed');
+    return resultRows(r.json).map((row) => String(row['block/uuid'])).filter(isUuid);
+  }
+
   async searchBlocks(text: string): Promise<number[]> {
     return this.#itemIds(['search', 'block'], { content: text });
   }

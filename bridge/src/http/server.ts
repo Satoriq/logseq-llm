@@ -16,6 +16,8 @@ import { cleanAutoApprove, SettingsError } from '../settings.ts';
 import type { Consult } from '../tools/consult.ts';
 import { MAX_UTTERANCE, VOICE_CHAT_ID } from '../voice.ts';
 import type { Voice } from '../voice.ts';
+import { INBOX_CHAT_ID } from '../worker.ts';
+import type { Worker } from '../worker.ts';
 import type { Settings } from '../settings.ts';
 import type { Approvals } from '../approvals.ts';
 import type { AuditLog } from '../audit.ts';
@@ -48,6 +50,8 @@ export type ServerDeps = {
   consult?: Consult;
   /** What you say to the voice helper. Optional so tests can omit it. */
   voice?: Voice;
+  /** @ai requests in your notes. Optional so tests can omit it. */
+  worker?: Worker;
   /** Starts saving a chat to a page and returns how many messages are new. Optional so tests can omit it. */
   saveChat?: (chat: ChatMeta) => Promise<number>;
   /** The AI can write to the configured graph at all. */
@@ -61,6 +65,7 @@ const MAX_BODY = 1024 * 1024;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SSE_HEARTBEAT_MS = 15000;
 const MAX_LONG_POLL_S = 25;
+const MAX_GRAPH_EVENTS = 200;
 
 class HttpError extends Error {
   readonly status: number;
@@ -301,7 +306,16 @@ export function createBridgeServer(deps: ServerDeps): Server {
       if (method === 'POST') {
         const body = await readJson(req);
         try {
-          if (body.voice !== undefined && deps.voice) {
+          if (body.workerAuto !== undefined) {
+            const v = await st.setWorkerAuto(body.workerAuto);
+            void deps.audit?.record({ kind: 'settings', chatId: 'bridge', tool: 'workerAuto', outcome: `writes=${v.writes} edits=${v.edits} deletes=${v.deletes}` });
+          } else if (body.workerWeb !== undefined) {
+            const on = await st.setWorkerWeb(body.workerWeb);
+            void deps.audit?.record({ kind: 'settings', chatId: 'bridge', tool: 'workerWeb', outcome: on ? 'on' : 'off' });
+          } else if (body.worker !== undefined && deps.worker) {
+            const t = await deps.worker.set(body.worker);
+            void deps.audit?.record({ kind: 'settings', chatId: 'bridge', tool: 'worker', outcome: t ? `${t.provider} ${t.model}` : 'off' });
+          } else if (body.voice !== undefined && deps.voice) {
             const t = await deps.voice.set(body.voice);
             void deps.audit?.record({ kind: 'settings', chatId: 'bridge', tool: 'voice', outcome: `${t.provider} ${t.model}` });
           } else if (body.consult !== undefined && deps.consult) {
@@ -318,12 +332,16 @@ export function createBridgeServer(deps: ServerDeps): Server {
       }
       const target = await deps.consult?.target();
       const spoken = await deps.voice?.target();
+      const answering = await deps.worker?.target();
       send(res, 200, {
         graph: st.graph,
         writable: deps.writable === true,
         autoApprove: await st.autoApprove(),
         consult: target ? { provider: target.provider.id, model: target.model } : null,
         voice: spoken ? { provider: spoken.provider.id, model: spoken.model } : null,
+        worker: answering ? { provider: answering.provider.id, model: answering.model } : null,
+        workerAuto: await st.workerAuto(),
+        workerWeb: await st.workerWeb(),
       }, cors);
       return;
     }
@@ -357,6 +375,38 @@ export function createBridgeServer(deps: ServerDeps): Server {
       return;
     }
 
+    if (a === 'graph-events' && parts.length === 2 && method === 'POST') {
+      requireScope(scope, 'plugin');
+      if (!deps.worker) throw new HttpError(404, 'not found');
+      const body = await readJson(req);
+      const uuids = body.uuids ?? [];
+      if (!Array.isArray(uuids) || uuids.length > MAX_GRAPH_EVENTS || !uuids.every((u) => typeof u === 'string' && UUID_RE.test(u))) {
+        throw new HttpError(400, `"uuids" must be a list of at most ${MAX_GRAPH_EVENTS} block ids`);
+      }
+      // A request can take a while, and whoever reported it doesn't wait for the answer.
+      void deps.worker.changed(uuids as string[]);
+      if (body.scan === true) void deps.worker.scan().catch((err: unknown) => log.warn('could not scan for @ai requests', { error: (err as Error).message }));
+      send(res, 202, { ok: true }, cors);
+      return;
+    }
+
+    if (a === 'inbox') {
+      requireScope(scope, 'plugin');
+      if (!deps.worker) throw new HttpError(404, 'not found');
+      if (parts.length === 2 && method === 'GET') {
+        send(res, 200, { jobs: await deps.worker.inbox() }, cors);
+        return;
+      }
+      if (parts.length === 3 && method === 'POST') {
+        if (id === undefined || !UUID_RE.test(id)) throw new HttpError(404, 'that request is no longer in the Inbox');
+        const { decision } = await readJson(req);
+        if (decision !== 'apply' && decision !== 'reject' && decision !== 'run') throw new HttpError(400, '"decision" must be "apply", "reject" or "run"');
+        await deps.worker.decide(id.toLowerCase(), decision);
+        send(res, 200, { jobs: await deps.worker.inbox() }, cors);
+        return;
+      }
+    }
+
     if (a === 'approvals' && parts.length === 3 && method === 'POST') {
       requireScope(scope, 'plugin');
       if (id === undefined || !UUID_RE.test(id)) throw new HttpError(404, 'approval not found');
@@ -376,7 +426,7 @@ export function createBridgeServer(deps: ServerDeps): Server {
       if (parts.length === 2) {
         if (method === 'GET') {
           // The voice chat joins the list once you've said something.
-          const shown = (await deps.store.list()).filter((c) => c.id !== APPS_CHAT_ID && (c.id !== VOICE_CHAT_ID || c.updatedAt > c.createdAt));
+          const shown = (await deps.store.list()).filter((c) => c.id !== APPS_CHAT_ID && c.id !== INBOX_CHAT_ID && (c.id !== VOICE_CHAT_ID || c.updatedAt > c.createdAt));
           send(res, 200, { chats: shown }, cors);
           return;
         }

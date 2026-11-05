@@ -111,6 +111,9 @@ export function sampleEntities(): E[] {
     { id: 240, uuid: u(240), title: 'https://example.com', page: 243, parent: 238, order: 'b1', createdFromProperty: 234 },
     { id: 242, uuid: u(242), title: 'see [[Secret Project]]', page: 243, parent: 238, order: 'b2', createdFromProperty: 241, refs: [236] },
     { id: 244, uuid: u(244), title: 'Plain sibling', page: 243, parent: 243, order: 'a1' },
+    // Logseq's own comment classes.
+    { id: 250, uuid: u(250), title: 'Comment', ident: 'logseq.class/Comment' },
+    { id: 251, uuid: u(251), title: 'Comments', ident: 'logseq.class/Comments' },
   ];
 }
 
@@ -329,6 +332,12 @@ export class FakeLogseq {
         const uuids = [...inputs.matchAll(/#uuid "([^"]+)"/g)].map((m) => m[1]);
         return this.#rows(all.filter((e) => uuids.includes(e.uuid)).map((e) => e.id), true);
       }
+      if (q.includes('clojure.string/includes?')) {
+        const m = /^\["(.*)" (\d+)\]$/.exec(inputs);
+        assert.ok(m, `unexpected inputs ${inputs}`);
+        const hits = all.filter((e) => e.title.includes(m[1] as string) && (e.updated ?? 0) >= Number(m[2]));
+        return this.#ok({ result: hits.map((e) => [{ 'block/uuid': e.uuid }]) });
+      }
       if (q.includes(':find ?b :in $ ?p')) {
         const p = JSON.parse(inputs)[0] as number;
         return this.#ok({ result: all.filter((e) => e.refs?.includes(p)).map((e) => [e.id]) });
@@ -372,6 +381,13 @@ export class FakeLogseq {
           stack.push({ depth, id: e.id });
         }
         return this.#ok({ result: ids });
+      }
+      if (cmd === 'upsert block' && o['target-uuid'] && o.content !== undefined) {
+        const target = all.find((e) => e.uuid === o['target-uuid']);
+        if (!target) return { ok: false, exitCode: 1, json: { status: 'error', error: { code: 'not-found', message: 'target not found' } }, stdout: '', stderr: '', durationMs: 1 };
+        const parent = o.pos === 'sibling' ? (target.parent as number) : target.id;
+        const e = this.#new({ title: String(o.content), page: target.page ?? target.id, parent, order: `z${this.#nextId}`, tags });
+        return this.#ok({ result: [e.id] });
       }
       if (cmd === 'upsert block' && o['target-page'] && o.content !== undefined && !o['blocks-file']) {
         const pageE = this.#pageByTitle(String(o['target-page']));
