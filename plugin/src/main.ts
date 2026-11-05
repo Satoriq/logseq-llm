@@ -6,8 +6,12 @@ import { mountPanel } from './host';
 import type { Mount } from './host';
 import css from './panel.css';
 import { Panel } from './panel';
-import { APPS_CHAT_ID, VOICE_CHAT_ID } from './types';
-import type { BridgeEvent, Effort, EditorPort, PanelSide, Prefs } from './types';
+import { globalSchema, labelFor, OFF, settingsChanges } from './pluginsettings';
+import type { GlobalSettings } from './pluginsettings';
+import { prefStore } from './prefs';
+import type { StoredPrefs } from './prefs';
+import { APPS_CHAT_ID, INBOX_CHAT_ID, VOICE_CHAT_ID } from './types';
+import type { BridgeEvent, EditorPort, PanelSide, ProviderInfo } from './types';
 
 /** Plugin entry: settings, toolbar button, commands, and the panel inside Logseq's DOM. */
 
@@ -16,6 +20,10 @@ const SIDES: PanelSide[] = ['right', 'left', 'top', 'bottom'];
 const MAX_APP_EVENTS = 300;
 /** A card younger than this opens the panel. Older ones come from the backlog. */
 const FRESH_CARD_MS = 30_000;
+/** @ai as a word, like mentionsAi in bridge/src/worker.ts. The bridge decides; this only keeps other edits from being reported. */
+const MENTION_RE = /(^|[\s([{"'])@ai(?![\w@.-]*\w)/i;
+/** How long after a change to look, and to look again while you're still in that block. */
+const REPORT_WAIT_MS = 1500;
 
 const SETTINGS: SettingSchemaDesc[] = [
   {
@@ -56,14 +64,7 @@ type Settings = {
   panelSide?: string;
   panelSize?: number;
   panelOpen?: boolean;
-  prefProvider?: string;
-  prefModel?: string;
-  prefEffort?: string;
-  prefChatId?: string;
-  prefIncludePage?: boolean;
-  prefWeb?: boolean;
-  prefLayout?: string;
-};
+} & StoredPrefs & GlobalSettings;
 
 const CONNECTION_KEYS = ['bridgeUrl', 'bridgeToken'] as const;
 
@@ -115,15 +116,20 @@ function parse(text: string): unknown {
   }
 }
 
-function blockTitle(b: BlockEntity | null | undefined): string {
+function blockText(b: BlockEntity | null | undefined): string {
   const anyB = b as (BlockEntity & { title?: string }) | null | undefined;
-  return String(anyB?.title ?? anyB?.content ?? '').split('\n')[0] ?? '';
+  return String(anyB?.title ?? anyB?.content ?? '');
+}
+
+function blockTitle(b: BlockEntity | null | undefined): string {
+  return blockText(b).split('\n')[0] ?? '';
 }
 
 const editor: EditorPort = {
   openPage: (title) => logseq.App.pushState('page', { name: title }),
   openBlock: (uuid) => logseq.App.pushState('page', { name: uuid }),
   openExternal: (url) => void logseq.App.openExternalLink(url),
+  openPluginSettings: () => logseq.showSettingsUI(),
   currentPage: async () => {
     const p = (await logseq.Editor.getCurrentPage()) as (Record<string, unknown> & { uuid?: string }) | null;
     if (!p?.uuid) return null;
@@ -135,7 +141,7 @@ const editor: EditorPort = {
 };
 
 export async function main(): Promise<void> {
-  logseq.useSettingsSchema(SETTINGS);
+  logseq.useSettingsSchema([...SETTINGS, ...globalSchema([])]);
   const doc = parent.document; // Logseq's page (the plugin iframe itself stays hidden)
   logseq.provideStyle({ key: 'lsai-panel', style: css });
 
@@ -172,30 +178,86 @@ export async function main(): Promise<void> {
     stopVoice = bridgeClient()?.subscribe(VOICE_CHAT_ID, 0, onVoiceEvent, () => undefined) ?? null;
   };
 
-  const prefs = {
-    get: (): Prefs => {
-      const s = settings();
-      return {
-        ...(s.prefProvider ? { provider: s.prefProvider } : {}),
-        ...(s.prefModel ? { model: s.prefModel } : {}),
-        ...(s.prefEffort ? { effort: s.prefEffort as Effort } : {}),
-        ...(s.prefChatId ? { chatId: s.prefChatId } : {}),
-        includePage: s.prefIncludePage !== false,
-        web: s.prefWeb === true,
-        ...(s.prefLayout ? { layout: s.prefLayout } : {}),
+  // Drafts for what you wrote with @ai. A new one opens the panel; following them all the time
+  // also means the list is right when you open it.
+  let stopInbox: (() => void) | null = null;
+  const onInboxEvent = (ev: BridgeEvent): void => {
+    if (ev.type !== 'inbox.changed') return;
+    void panel?.inboxChanged();
+    if ((ev.data.state === 'draft' || ev.data.state === 'waiting') && Date.now() - ev.ts < FRESH_CARD_MS) void open();
+  };
+  const watchInbox = (): void => {
+    stopInbox?.();
+    const b = bridgeClient();
+    stopInbox = b?.subscribe(INBOX_CHAT_ID, 0, onInboxEvent, () => undefined) ?? null;
+    // What you wrote while nothing was listening. It waits in the Inbox for your Run.
+    void b?.graphEvents({ scan: true }).catch(() => undefined);
+  };
+
+  // Blocks with @ai in them, by id. One you're still typing in waits, so a half-written request isn't sent.
+  const changed = new Set<string>();
+  let reportTimer: ReturnType<typeof setTimeout> | undefined;
+  const report = async (): Promise<void> => {
+    const editing = await logseq.Editor.checkEditing().catch(() => false);
+    const ready = [...changed].filter((u) => u !== editing);
+    for (const u of ready) changed.delete(u);
+    if (ready.length > 0) void bridgeClient()?.graphEvents({ uuids: ready }).catch(() => undefined);
+    if (changed.size > 0) reportTimer = setTimeout(() => void report(), REPORT_WAIT_MS);
+  };
+  logseq.DB.onChanged(({ blocks }) => {
+    for (const b of blocks) if (b.uuid && MENTION_RE.test(blockText(b))) changed.add(b.uuid);
+    if (changed.size === 0) return;
+    clearTimeout(reportTimer);
+    reportTimer = setTimeout(() => void report(), REPORT_WAIT_MS);
+  });
+
+  const prefs = prefStore(settings, (patch) => logseq.updateSettings(patch));
+
+  // The settings page lists the models the bridge has, and shows what's in force: for @ai and
+  // voice that's what the bridge holds. What it last showed tells your choices from its own.
+  let models: ProviderInfo[] = [];
+  let shown: GlobalSettings = {};
+  const showSettings = async (): Promise<void> => {
+    const b = bridgeClient();
+    if (!b) return;
+    try {
+      const [providers, state] = await Promise.all([b.providers(), b.settings()]);
+      models = providers;
+      logseq.useSettingsSchema([...SETTINGS, ...globalSchema(providers)]);
+      const label = (pick: { provider: string; model: string } | null | undefined): string | undefined => labelFor(providers, pick) ?? undefined;
+      const p = prefs.get();
+      shown = {
+        ...(label(p) ? { defaultModel: label(p) as string } : {}),
+        workerModel: state.worker ? (label(state.worker) ?? OFF) : OFF,
+        consultModel: state.consult ? (label(state.consult) ?? OFF) : OFF,
+        ...(label(state.voice) ? { voiceModel: label(state.voice) as string } : {}),
+        workerWeb: state.workerWeb === true,
+        autoWrites: state.autoApprove.writes,
+        autoEdits: state.autoApprove.edits,
+        autoDeletes: state.autoApprove.deletes,
+        workerAutoWrites: state.workerAuto?.writes === true,
+        workerAutoEdits: state.workerAuto?.edits === true,
+        workerAutoDeletes: state.workerAuto?.deletes === true,
       };
-    },
-    set: (p: Partial<Prefs>): void => {
-      const patch: Settings = {};
-      if (p.provider !== undefined) patch.prefProvider = p.provider;
-      if (p.model !== undefined) patch.prefModel = p.model;
-      if (p.effort !== undefined) patch.prefEffort = p.effort;
-      if (p.chatId !== undefined) patch.prefChatId = p.chatId;
-      if (p.includePage !== undefined) patch.prefIncludePage = p.includePage;
-      if (p.web !== undefined) patch.prefWeb = p.web;
-      if (p.layout !== undefined) patch.prefLayout = p.layout;
-      logseq.updateSettings(patch);
-    },
+      logseq.updateSettings(shown);
+    } catch {
+      // The bridge isn't up: the page keeps what it has until it is.
+    }
+  };
+  const applySettings = (next: Settings): void => {
+    const changes = settingsChanges(next, shown, models);
+    for (const k of Object.keys(shown) as (keyof GlobalSettings)[]) if (next[k] !== undefined) Object.assign(shown, { [k]: next[k] });
+    if (changes.defaultModel) {
+      prefs.set(changes.defaultModel);
+      panel?.defaultsChanged();
+    }
+    const b = bridgeClient();
+    if (changes.worker !== undefined) void b?.saveWorker(changes.worker).catch(() => undefined);
+    if (changes.voice) void b?.saveVoice(changes.voice).catch(() => undefined);
+    if (changes.consult !== undefined) void b?.saveConsult(changes.consult).catch(() => undefined);
+    if (changes.workerWeb !== undefined) void b?.saveWorkerWeb(changes.workerWeb).catch(() => undefined);
+    if (changes.auto) void b?.saveAutoApprove(changes.auto).catch(() => undefined);
+    if (changes.workerAuto) void b?.saveWorkerAuto(changes.workerAuto).catch(() => undefined);
   };
 
   const open = async (): Promise<Panel> => {
@@ -226,6 +288,8 @@ export async function main(): Promise<void> {
     mount = null;
     watchApps();
     watchVoice();
+    watchInbox();
+    void showSettings();
     if (wasOpen) await open();
   };
 
@@ -264,6 +328,7 @@ export async function main(): Promise<void> {
     panel?.setCurrentPage(await editor.currentPage().catch(() => null));
   });
   logseq.onSettingsChanged((next: Settings, prev: Settings) => {
+    applySettings(next);
     // A new URL/token needs a new connection; side/size only move the panel (no chat reload).
     if (CONNECTION_KEYS.some((k) => next?.[k] !== prev?.[k])) void rebuild();
     else if (next?.panelSide !== prev?.panelSide || next?.panelSize !== prev?.panelSize) mount?.setSide(side(), size());
@@ -271,6 +336,8 @@ export async function main(): Promise<void> {
   logseq.beforeunload(async () => {
     stopApps?.();
     stopVoice?.();
+    stopInbox?.();
+    clearTimeout(reportTimer);
     panel?.destroy();
     mount?.destroy();
     logseq.provideStyle({ key: 'lsai-panel', style: '' });
@@ -278,6 +345,8 @@ export async function main(): Promise<void> {
 
   watchApps();
   watchVoice();
+  watchInbox();
+  void showSettings();
   if (settings().panelOpen) await open();
   console.info('[logseq-ai] ready; plugin origin =', globalThis.location.origin);
 }

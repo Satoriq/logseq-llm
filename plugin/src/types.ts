@@ -1,3 +1,5 @@
+import type { KeyAction } from './keys';
+
 /** Shapes shared with the bridge's HTTP API (see bridge/src/http/server.ts). */
 
 /** The one chat that holds cards from connected apps (same id as in bridge/src/mcp/clients.ts). */
@@ -93,7 +95,7 @@ export type Job = {
 export type ShareState = { ask: boolean; unseen: number; local: boolean };
 
 /** Remembered between sessions. `chatId` is from before tabs; `layout` is the tabs and splits, as JSON. */
-export type Prefs = { provider?: string; model?: string; effort?: Effort; chatId?: string; includePage?: boolean; web?: boolean; layout?: string };
+export type Prefs = { provider: string; model: string; chatId?: string; includePage?: boolean; options?: ChatOptions; layout?: string; keys?: Partial<Record<KeyAction, string>>; inboxClosed?: boolean };
 
 /** Your own instructions for the AI, kept by the bridge. `rules` are the built-in ones in force, which you can edit. */
 export type InstructionsState = { text: string; updatedAt: number | null; maxChars: number; builtIn: string; rules: string; rulesEdited: boolean; maxRules: number; memoryPage?: string | null };
@@ -105,6 +107,8 @@ export type EditorPort = {
   openPage: (title: string) => void;
   openBlock: (uuid: string) => void;
   openExternal: (url: string) => void;
+  /** Logseq's settings page for this plugin. */
+  openPluginSettings: () => void;
   /** What the main view shows: a page, or a block you zoomed into. */
   currentPage: () => Promise<{ uuid: string; title: string; kind: 'page' | 'block' } | null>;
 };

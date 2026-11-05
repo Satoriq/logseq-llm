@@ -3,10 +3,12 @@
  * split shares its space between two children. No DOM here, so it's tested on its own.
  */
 
+import type { ChatOptions } from './types';
+
 export type Zone = 'left' | 'right' | 'top' | 'bottom' | 'center';
 
 /** One chat in one place. Its model is its own, so each tab can use a different one. */
-export type Tab = { id: string; chatId: string | null; provider?: string; model?: string; effort?: string };
+export type Tab = { id: string; chatId: string | null; provider?: string; model?: string; effort?: string; options?: ChatOptions };
 export type Group = { kind: 'group'; id: string; tabs: Tab[]; active: string };
 /** `ratio` is the first child's share of the space. */
 export type Split = { kind: 'split'; dir: 'row' | 'col'; ratio: number; a: LayoutNode; b: LayoutNode };
@@ -124,6 +126,8 @@ function cleanTab(v: unknown, seen: Set<string>): Tab | null {
     ...(text(t.provider) ? { provider: t.provider } : {}),
     ...(text(t.model) ? { model: t.model } : {}),
     ...(text(t.effort) ? { effort: t.effort } : {}),
+    // The bridge checks these with every message, so damage here can't do more than be refused.
+    ...(t.options !== null && typeof t.options === 'object' && !Array.isArray(t.options) ? { options: t.options } : {}),
   };
 }
 

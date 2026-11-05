@@ -1,3 +1,4 @@
+import { icon } from './icons';
 import type { BridgeClient } from './bridge';
 import type { ApprovalView, BridgeEvent } from './types';
 
@@ -21,7 +22,6 @@ type Card = {
   view: ApprovalView;
   root: HTMLElement;
   state: HTMLElement;
-  icon: HTMLElement;
   status: HTMLElement;
   actions: HTMLElement;
   group: Group;
@@ -69,18 +69,33 @@ export class ChangeCards {
     return this.#h('pre', `lsai-card-pre ${cls}`, text);
   }
 
+  /** "- a\n  - b" as the outline it stands for, rather than as Markdown source. */
+  #outline(text: string, cls: string): HTMLElement {
+    const box = this.#h('div', `lsai-outline ${cls}`);
+    for (const line of text.split('\n')) {
+      const m = /^(\s*)-\s+(.*)$/.exec(line);
+      const row = this.#h('div', 'lsai-outline-row', m ? m[2] : line.trimStart());
+      row.style.paddingLeft = `${Math.floor((m?.[1]?.length ?? line.length - line.trimStart().length) / 2) * 14}px`;
+      box.appendChild(row);
+    }
+    return box;
+  }
+
   #group(container: HTMLElement): Group {
     let g = this.#groups.get(container);
     if (g && g.root.isConnected) return g;
     const root = this.#h('div', 'lsai-changes');
-    const head = this.#button('lsai-changes-head', '', 'Show or hide these changes', () => root.classList.toggle('lsai-collapsed'));
+    const head = this.#button('lsai-changes-head', '', 'Show or hide these changes', () => {
+      const open = root.classList.toggle('lsai-open');
+      root.classList.toggle('lsai-collapsed', !open && made.cards.every((c) => c.outcome !== null));
+    });
     head.hidden = true;
     const body = this.#h('div', 'lsai-changes-body');
     root.append(head, body);
     container.appendChild(root);
-    g = { root, head, body, cards: [] };
-    this.#groups.set(container, g);
-    return g;
+    const made: Group = { root, head, body, cards: [] };
+    this.#groups.set(container, made);
+    return made;
   }
 
   #updateGroup(g: Group): void {
@@ -90,10 +105,15 @@ export class ChangeCards {
     const ok = g.cards.filter((c) => c.outcome === 'applied').length;
     const bad = g.cards.filter((c) => c.outcome !== null && c.outcome !== 'applied').length;
     const open = n - ok - bad;
-    g.head.textContent = `${n} changes${ok ? ` · ✓ ${ok}` : ''}${bad ? ` · ✗ ${bad}` : ''}${open ? ` · ${open} in progress` : ''}`;
+    // Only the latest shows, and anything still waiting for you: the rest are in the count.
+    g.cards.forEach((c, i) => c.root.classList.toggle('lsai-older', c.outcome !== null && i < n - 1));
+    g.head.replaceChildren(this.#doc.createTextNode(`${n} changes${ok && (bad || open) ? ` · ${ok} applied` : ''}${bad ? ` · ${bad} not applied` : ''}${open ? ` · ${open} in progress` : ''}`), icon(this.#doc, 'chevron', 14));
+    // A new change can arrive in that moment, and it mustn't be folded away with the rest.
+    clearTimeout(g.timer);
     if (open === 0) {
-      clearTimeout(g.timer);
-      g.timer = setTimeout(() => g.root.classList.add('lsai-collapsed'), COLLAPSE_MS);
+      g.timer = setTimeout(() => {
+        if (!g.root.classList.contains('lsai-open')) g.root.classList.add('lsai-collapsed');
+      }, COLLAPSE_MS);
     } else {
       g.root.classList.remove('lsai-collapsed');
     }
@@ -103,18 +123,22 @@ export class ChangeCards {
   show(a: ApprovalView, container: HTMLElement): void {
     if (this.#cards.has(a.id)) return;
     const group = this.#group(container);
-    const root = this.#h('div', `lsai-card${a.auto ? ' lsai-card-auto' : ''}`);
+    // An automatic change has nothing to decide, so it starts as one line.
+    const root = this.#h('div', `lsai-card${a.auto ? ' lsai-card-auto lsai-collapsed' : ''}`);
+    const top = this.#h('div', 'lsai-card-top');
     const head = this.#button('lsai-card-head', '', 'Show or hide details', () => root.classList.toggle('lsai-collapsed'));
-    const icon = this.#h('span', 'lsai-card-icon', a.auto ? '⏳' : '?');
-    const title = this.#h('span', 'lsai-card-title', a.title);
+    const [verb = '', ...rest] = a.title.split(' ');
+    const title = this.#h('span', 'lsai-card-title');
+    title.append(this.#h('b', 'lsai-step-verb', verb), this.#doc.createTextNode(` ${rest.join(' ')}`));
     const state = this.#h('span', 'lsai-card-state', a.auto ? 'applying…' : 'waiting for you');
-    head.append(icon, title, state);
+    head.append(title, state, icon(this.#doc, 'chevron', 14));
+    top.appendChild(head);
 
     const body = this.#h('div', 'lsai-card-body');
-    // Auto cards keep the preview folded ("Preview"); manual cards show it, since you decide on it.
-    const folded = a.auto === true || isConsult(a);
+    // A question to the cloud stays folded, as it can be long; you decide on the answer, not the wording.
+    const folded = isConsult(a);
     const preview: HTMLElement = folded ? this.#h('details', 'lsai-card-more') : body;
-    if (folded) preview.appendChild(this.#h('summary', undefined, isConsult(a) ? 'Show the question' : 'Preview'));
+    if (folded) preview.appendChild(this.#h('summary', undefined, 'Show the question'));
     preview.appendChild(this.#h('div', 'lsai-card-target', a.target));
     const b = a.body;
     const pairs = b.kind === 'diffs' ? b.items : b.kind === 'diff' ? [{ before: b.before, after: b.after }] : null;
@@ -126,8 +150,10 @@ export class ChangeCards {
         box.appendChild(pair);
       }
       preview.appendChild(box);
-    } else if (b.kind === 'blocks' || b.kind === 'remove' || b.kind === 'text') {
-      preview.appendChild(this.#pre(b.kind === 'remove' ? 'lsai-remove' : '', b.text));
+    } else if (b.kind === 'blocks' || b.kind === 'remove') {
+      preview.appendChild(this.#outline(b.text, b.kind === 'remove' ? 'lsai-remove' : ''));
+    } else if (b.kind === 'text') {
+      preview.appendChild(this.#pre('', b.text));
     }
     if (a.warnings.length > 0) {
       const ul = this.#h('ul', 'lsai-warnings');
@@ -137,11 +163,11 @@ export class ChangeCards {
     if (folded) body.appendChild(preview);
     const actions = this.#h('div', 'lsai-card-actions');
     const status = this.#h('div', 'lsai-card-status');
-    body.append(actions, status);
-    root.append(head, body);
+    body.append(status, actions);
+    root.append(top, body);
     group.body.appendChild(root);
 
-    const card: Card = { view: a, root, state, icon, status, actions, group, outcome: null };
+    const card: Card = { view: a, root, state, status, actions, group, outcome: null };
     this.#cards.set(a.id, card);
     group.cards.push(card);
 
@@ -149,6 +175,8 @@ export class ChangeCards {
       // Auto: details folded away, progress in the head line, Abort while it can still help.
       const abort = this.#button('lsai-reject', 'Abort', 'Stop this change', () => void this.#send(card, 'abort'));
       actions.appendChild(abort);
+      // On the line itself: the card is folded, and this is all there is to do.
+      top.appendChild(actions);
       const grace = a.graceMs ?? 0;
       if (grace > 0) {
         let left = Math.ceil(grace / 1000);
@@ -166,12 +194,11 @@ export class ChangeCards {
     } else {
       const note = this.#h('input', 'lsai-note');
       note.type = 'text';
-      note.placeholder = 'Note for the AI if you reject (optional)';
+      note.placeholder = 'Note if you reject';
       const reject = this.#button('lsai-reject', 'Reject', 'Do not make this change', () => void this.#send(card, 'reject', note.value.trim()));
       const all = this.#button('lsai-apply-all', 'Apply all', this.#applyAllHint, () => void this.#send(card, 'apply-all'));
-      const apply = this.#button('lsai-apply', a.tool === 'remove_blocks' ? 'Delete' : 'Apply', 'Make this change in your graph', () => void this.#send(card, 'apply'));
+      const apply = this.#button('lsai-apply', a.tool === 'remove_blocks' ? 'Delete' : 'Apply', 'Make this change in your graph (⌘↩)', () => void this.#send(card, 'apply'));
       actions.append(note, reject, ...(a.alwaysAsk ? [] : [all]), apply);
-      status.textContent = 'Nothing is written until you click Apply or press ⌘↩.';
     }
     this.#updateGroup(group);
     this.#onChange();
@@ -217,10 +244,9 @@ export class ChangeCards {
         const outcome = String(ev.data.outcome);
         const detail = String(ev.data.detail ?? '');
         c.outcome = outcome;
-        c.icon.textContent = outcome === 'applied' ? '✓' : '✗';
         c.state.textContent =
           outcome === 'applied'
-            ? c.view.auto ? 'auto-applied' : isConsult(c.view) ? 'answered' : 'applied'
+            ? isConsult(c.view) ? 'answered' : 'applied'
             : outcome === 'aborted'
               ? `aborted${detail && detail !== 'aborted' ? ` (${detail})` : ''}`
               : outcome === 'failed'
@@ -228,7 +254,7 @@ export class ChangeCards {
                 : isConsult(c.view) ? 'not sent' : 'not applied';
         c.status.textContent = outcome === 'failed' ? `Failed: ${detail}` : outcome === 'applied' && !c.view.auto ? `Done: ${detail}` : '';
         c.actions.replaceChildren();
-        c.root.classList.add(`lsai-card-${outcome}`);
+        c.root.classList.add(`lsai-card-${outcome}`, 'lsai-done');
         // Finished: fold to one line after a moment (click it to open again).
         setTimeout(() => c.root.classList.add('lsai-collapsed'), COLLAPSE_MS);
         this.#updateGroup(c.group);

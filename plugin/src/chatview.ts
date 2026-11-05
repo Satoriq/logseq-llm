@@ -1,9 +1,16 @@
 import type { BridgeClient, ConnState } from './bridge';
 import { ChangeCards, COLLAPSE_MS } from './changes';
+import { openChatConfig } from './chatconfig';
+import { icon } from './icons';
+import type { IconName } from './icons';
+import { effortRows, EFFORT_LABEL, modelRows, openMenu, picker } from './menu';
+import { shortLabel } from './pluginsettings';
+import type { MenuRow, ModelChoice, Picker } from './menu';
 import type { Tab } from './layout';
 import { renderMarkdown } from './render';
+import type { Usage } from './usage';
 import { VOICE_CHAT_ID } from './types';
-import type { BridgeEvent, ChatMeta, EditorPort, Effort, Prefs, ProviderInfo, ShareState, StoredMessage } from './types';
+import type { AutoApprove, BridgeEvent, ChatMeta, ChatOptions, ChatState, EditorPort, Effort, Job, ModelInfo, Prefs, ProviderInfo, ShareState, StoredMessage } from './types';
 
 /**
  * One chat, in one tab: its own model pickers, messages, composer and event stream, so several
@@ -24,39 +31,66 @@ export type ViewDeps = {
   onChatCreated: (chat: ChatMeta) => void;
   onConn: (s: ConnState) => void;
   onError: (err: unknown) => void;
-  /** A shared preference changed here (page chip, web search), so the other views follow. */
+  /** What claude said about your plan's limit. */
+  onUsage: (u: Usage) => void;
+  /** False when there are no usage credits, as far as is known. */
+  credits: () => boolean;
+  /** A shared preference changed here (page chip), so the other views follow. */
   onPrefs: () => void;
   onBridgeRestart: () => void;
-};
-
-const EFFORT_LABEL: Record<Effort, string> = {
-  auto: 'Auto effort',
-  off: 'Off',
-  low: 'Low',
-  medium: 'Medium',
-  high: 'High',
-  xhigh: 'Extra high',
-  max: 'Max',
+  /** The built-in rules, on the Global prompt page. */
+  openRules: () => void;
 };
 
 type Live = {
   turnId: string | undefined;
   root: HTMLElement;
   body: HTMLElement;
-  /** Tool steps: a group that folds to "N steps · ✓ N" once the reply is done. */
+  /** Tool steps: a group that folds to "Worked for 12s · 4 steps" once the reply is done. */
   steps: HTMLElement;
   stepsHead: HTMLButtonElement;
   stepsBody: HTMLElement;
   /** You opened or closed the steps yourself: don't fold them for you. */
   stepsTouched: boolean;
-  dots: HTMLElement;
+  /** Changes go here, so a reply reads after what it did. */
+  slot: HTMLElement;
+  /** "Working for 12s" while there's nothing else to look at. */
+  status: HTMLElement;
+  /** What's happening, or null to say nothing. */
+  word: string | null;
+  timed: boolean;
+  startedAt: number;
+  timer: ReturnType<typeof setInterval> | undefined;
+  foot: HTMLElement;
+  label: string;
   text: string;
-  stepRows: Map<string, HTMLElement>;
+  stepRows: Map<string, { row: HTMLElement; text: HTMLElement; rest: string }>;
 };
 
-/** "Claude (Pro, claude CLI)" → "Claude". */
-export function shortLabel(p: ProviderInfo): string {
-  return p.label.replace(/\s*\([^)]*\)/g, '');
+/** A change shows as its own line, so a step for it would only say the same thing twice. */
+function showsAsChange(name: string): boolean {
+  return /^(insert|update|remove|create|remember|forget)/.test(name);
+}
+
+const STEP_VERBS: Record<string, string> = { reading: 'Read', searching: 'Search', listing: 'List', finding: 'Find', asking: 'Ask', proposing: 'Propose', saving: 'Save', updating: 'Update', removing: 'Remove' };
+
+/** 'reading page "X"' → Read, page "X": what kind of step, then what it was about. */
+export function stepWords(label: string): { verb: string; rest: string } {
+  const [first = '', ...rest] = label.split(' ');
+  return { verb: STEP_VERBS[first] ?? `${first.charAt(0).toUpperCase()}${first.slice(1)}`, rest: rest.join(' ') };
+}
+
+const USAGE_PAGE = 'https://claude.ai/settings/usage';
+
+function seconds(ms: number): string {
+  const s = Math.max(1, Math.round(ms / 1000));
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
+}
+
+/** What goes with a message. Only Claude has the rest: its backup model means nothing to anyone else. */
+function sentOptions({ web: _web, ...rest }: ChatOptions, provider: string): Omit<ChatOptions, 'web'> | null {
+  if (provider === 'claude') return rest;
+  return rest.auto ? { auto: rest.auto } : null;
 }
 
 export class ChatView {
@@ -65,19 +99,31 @@ export class ChatView {
   #d: ViewDeps;
   #doc: Document;
   #els!: {
-    provider: HTMLSelectElement;
-    model: HTMLSelectElement;
-    effort: HTMLSelectElement;
+    model: Picker;
+    effort: Picker;
     log: HTMLElement;
+    draft: HTMLElement;
+    banner: HTMLElement;
     share: HTMLElement;
     chips: HTMLElement;
+    page: HTMLElement;
     web: HTMLButtonElement;
+    fast: HTMLButtonElement;
+    config: HTMLButtonElement;
     input: HTMLTextAreaElement;
     send: HTMLButtonElement;
     stop: HTMLButtonElement;
   };
+  #choice: ModelChoice | null = null;
+  #effort: Effort = 'auto';
+  /** The provider last picked, to tell when a pick changed it. */
+  #providerShown = '';
   #title: string;
   #epoch: string | null = null;
+  /** The last event drawn here, to tell if a chat changed while it was out of view. */
+  #seq = -1;
+  /** Only the latest load counts: an older one may answer after it. */
+  #loading = 0;
   #unsub: (() => void) | null = null;
   #live: Live | null = null;
   #busy = false;
@@ -88,6 +134,10 @@ export class ChatView {
   #pinned = new Map<string, string>();
   #changes: ChangeCards;
   #destroyed = false;
+  /** The @ai draft this chat holds, if it's still waiting. */
+  #draftId: string | null = null;
+  /** What Fast mode costs, said once: turning it on again moves this, not adds to it. */
+  #fastNote: HTMLElement | null = null;
   /** The share question is open: nothing can be sent until it's answered. */
   #asking = false;
   /** A share check that had to wait for the reply to end. */
@@ -143,42 +193,33 @@ export class ChatView {
     return b;
   }
 
+  #iconButton(cls: string, name: IconName, title: string, onClick: () => void): HTMLButtonElement {
+    const b = this.#button(cls, '', title, onClick);
+    b.setAttribute('aria-label', title);
+    b.appendChild(icon(this.#doc, name));
+    return b;
+  }
+
   #build(): void {
-    const head = this.#h('div', 'lsai-row lsai-view-head');
-    const provider = this.#h('select', 'lsai-select lsai-provider');
-    const model = this.#h('select', 'lsai-select');
-    const effort = this.#h('select', 'lsai-select');
-    provider.title = 'Provider';
-    model.title = 'Model';
-    effort.title = 'Effort';
-    provider.addEventListener('change', () => {
-      this.#d.prefs.set({ provider: provider.value });
-      this.tab.provider = provider.value;
-      this.#fillModels();
-      this.#picked();
-      void this.#checkShare();
-    });
-    model.addEventListener('change', () => {
-      this.#d.prefs.set({ model: model.value });
-      this.#fillEfforts();
-      this.#picked();
-    });
-    effort.addEventListener('change', () => {
-      this.#d.prefs.set({ effort: effort.value as Effort });
-      this.#picked();
-    });
-    head.append(provider, model, effort);
+    const model = picker(this.#doc, 'lsai-pill lsai-model', 'Model', () => modelRows(this.#d.providers(), this.#choice, (c) => this.#setModel(c)));
+    const effort = picker(this.#doc, 'lsai-pill lsai-effort', 'Effort', () => effortRows(this.#modelInfo(), this.#effort, (e) => this.#setEffort(e)), 'Effort: ');
 
     const log = this.#h('div', 'lsai-log');
     log.setAttribute('aria-live', 'polite');
 
     const foot = this.#h('div', 'lsai-foot');
+    const draft = this.#h('div', 'lsai-draft');
+    draft.hidden = true;
+    const banner = this.#h('div', 'lsai-banner');
+    banner.hidden = true;
     const share = this.#h('div', 'lsai-share');
     share.hidden = true;
+    const composer = this.#h('div', 'lsai-composer');
     const chips = this.#h('div', 'lsai-chips');
     const input = this.#h('textarea', 'lsai-input');
-    input.rows = 3;
-    input.placeholder = 'Ask about your notes…';
+    input.rows = 2;
+    input.placeholder = 'How can I help you today?';
+    input.addEventListener('input', () => this.#updateSend());
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
         e.preventDefault();
@@ -188,75 +229,175 @@ export class ChatView {
       }
     });
     const actions = this.#h('div', 'lsai-actions');
-    const hint = this.#h('span', 'lsai-hint', 'Enter to send · Shift+Enter for a new line');
-    const web = this.#button('lsai-icon lsai-web', '🌐', '', () => {
-      this.#d.prefs.set({ web: !web.classList.contains('lsai-on') });
-      this.#d.onPrefs();
-    });
+    const plus = this.#iconButton('lsai-round lsai-plus', 'plus', 'Web search and saving this chat', () => openMenu(plus, this.#plusRows()));
+    const config = this.#iconButton('lsai-round lsai-chat-config', 'settings', 'Settings for this chat', () => void this.#openConfig());
+    const web = this.#iconButton('lsai-pill lsai-web', 'globe', 'Web search is on: Claude may search the internet for your messages. Click to turn off.', () => this.#setWeb(false));
+    web.appendChild(this.#h('span', undefined, 'Web'));
     web.hidden = true;
-    const send = this.#button('lsai-send', 'Send', 'Send (Enter)', () => void this.send());
-    const stop = this.#button('lsai-stop', 'Stop', 'Stop the reply', () => void this.#stop());
+    const gap = this.#h('span', 'lsai-gap');
+    const fast = this.#iconButton('lsai-round lsai-fast', 'bolt', 'Fast mode: up to 2.5× faster, paid from your usage credits at higher rates, not from your plan', () => this.#setFast(this.#options().fast !== true));
+    fast.setAttribute('aria-pressed', 'false');
+    const send = this.#iconButton('lsai-send', 'up', 'Send (Enter). Shift+Enter makes a new line.', () => void this.send());
+    const stop = this.#iconButton('lsai-stop', 'stop', 'Stop the reply', () => void this.#stop());
     stop.hidden = true;
-    actions.append(hint, web, stop, send);
-    foot.append(share, chips, input, actions);
+    actions.append(plus, config, web, gap, fast, stop, send);
+    composer.append(chips, input, actions);
+
+    const under = this.#h('div', 'lsai-under');
+    const page = this.#h('div', 'lsai-under-page');
+    const settings = this.#iconButton('lsai-icon lsai-open-settings', 'settings', 'Settings', () =>
+      openMenu(settings, [
+        { kind: 'item', label: 'Plugin settings', value: 'plugin', name: 'settings', title: 'Models, changes, @ai and the keyboard', pick: () => this.#d.editor.openPluginSettings() },
+        { kind: 'item', label: 'Built-in rules', value: 'rules', name: 'pencil', title: 'What the AI is told first in every chat', pick: () => this.#d.openRules() },
+      ]),
+    );
+    under.append(page, this.#h('span', 'lsai-gap'), model.root, effort.root, settings);
+    foot.append(draft, share, banner, composer, under);
 
     this.root.addEventListener('pointerdown', () => this.#d.onFocus());
     this.root.addEventListener('focusin', () => this.#d.onFocus());
-    this.root.append(head, log, foot);
-    this.#els = { provider, model, effort, log, share, chips, web, input, send, stop };
+    this.root.append(log, foot);
+    this.#els = { model, effort, log, draft, banner, share, chips, page, web, fast, config, input, send, stop };
     this.#renderChips();
+    this.#updateSend();
+  }
+
+  // ---------- the + menu and this chat's settings ----------
+
+  #plusRows(): MenuRow[] {
+    const rows: MenuRow[] = [];
+    if (this.#canSearch()) {
+      rows.push({ kind: 'item', label: 'Web search', name: 'globe', toggle: true, on: this.#options().web === true, title: 'Lets Claude search the internet for your messages', pick: () => this.#setWeb(this.#options().web !== true) });
+    }
+    rows.push({ kind: 'item', label: 'Save chat to a page', name: 'save', title: 'Puts this chat in your notes, one block per message. A card asks first.', disabled: !this.tab.chatId || this.#busy, pick: () => void this.#save() });
+    return rows;
+  }
+
+  /** What this chat has set, or the defaults until it has. */
+  #options(): ChatOptions {
+    return this.tab.options ?? this.#d.prefs.get().options ?? {};
+  }
+
+  #setWeb(on: boolean): void {
+    this.tab.options = { ...this.#options(), web: on };
+    this.#updateWeb();
+    this.#d.onChange();
+  }
+
+  /** It spends real money, so turning it on says so. It's never a default. */
+  #setFast(on: boolean): void {
+    this.tab.options = { ...this.#options(), fast: on };
+    this.#updateWeb();
+    this.#d.onChange();
+    this.#fastNote?.remove();
+    this.#fastNote = null;
+    if (!on) return;
+    const text = this.#d.credits()
+      ? 'Fast mode is on for this chat. It\'s paid from your usage credits at higher rates, even with plan usage left, and the next message pays that rate for the whole chat so far.'
+      : "Fast mode is on, but you have no usage credits, so replies stay at normal speed.";
+    this.#fastNote = this.#h('div', 'lsai-notice', text);
+    this.#els.log.appendChild(this.#fastNote);
+    this.#scroll(true);
+  }
+
+  async #openConfig(): Promise<void> {
+    const host = this.root.closest<HTMLElement>('#lsai-panel');
+    if (!host || !this.#choice) return;
+    // Where the chat's own boxes start from: what it follows now.
+    const global = (await this.#d.bridge?.settings().catch(() => null))?.autoApprove;
+    const none: AutoApprove = { writes: false, edits: false, deletes: false };
+    const apply = (c: ChatOptions): void => {
+      this.tab.options = c;
+      this.#d.onChange();
+    };
+    openChatConfig({
+      doc: this.#doc,
+      host,
+      claude: this.#providerId() === 'claude',
+      models: this.#d.providers().find((p) => p.id === this.#providerId())?.models ?? [],
+      model: this.#modelId(),
+      value: this.#options(),
+      globalAuto: global ?? none,
+      apply,
+      makeDefault: (c) => {
+        apply(c);
+        // Web search and fast mode aren't in that window, and this chat's own boxes are its own.
+        const { web: _thisChat, fast: _neverDefault, auto: _chatOnly, ...rest } = c;
+        const { web } = this.#d.prefs.get().options ?? {};
+        this.#d.prefs.set({ options: { ...rest, ...(web !== undefined ? { web } : {}) } });
+      },
+    });
+  }
+
+  async #save(): Promise<void> {
+    const b = this.#d.bridge;
+    const id = this.tab.chatId;
+    if (!b || !id) return;
+    try {
+      const { messages } = await b.saveChat(id);
+      if (messages === 0) this.#els.log.appendChild(this.#h('div', 'lsai-notice', 'Nothing new to save.'));
+    } catch (err) {
+      this.#els.log.appendChild(this.#h('div', 'lsai-error', `Could not save: ${(err as Error).message}`));
+    }
+    this.#scroll(true);
   }
 
   /** Remembered per tab, and as the starting point for new tabs. */
   #picked(): void {
-    const { provider, model, effort } = this.#els;
-    this.tab.provider = provider.value;
-    this.tab.model = model.value;
-    this.tab.effort = effort.value;
+    this.tab.provider = this.#providerId();
+    this.tab.model = this.#modelId();
+    this.tab.effort = this.#effort;
     this.#d.onChange();
   }
 
   // ---------- lifecycle ----------
 
-  /** Loads the chat, or shows the empty state. */
-  async load(): Promise<void> {
+  /** Draws the chat. What's there stays until the new state has arrived, so it never flashes empty. */
+  async load(ready?: ChatState): Promise<void> {
     this.#release();
+    const run = ++this.#loading;
     const id = this.tab.chatId;
+    const b = this.#d.bridge;
+    if (!id || !b) {
+      this.#els.log.replaceChildren();
+      this.#changes.clear();
+      this.#setBusy(false);
+      return;
+    }
+    let state = ready;
+    if (!state) {
+      try {
+        state = await b.chat(id);
+      } catch (err) {
+        this.#d.onError(err);
+        return;
+      }
+    }
+    if (this.#destroyed || run !== this.#loading || this.tab.chatId !== id) return;
     this.#els.log.replaceChildren();
     this.#changes.clear();
     this.#setBusy(false);
-    if (!id) {
-      this.#els.log.appendChild(this.#h('div', 'lsai-empty', 'Ask anything about your notes. The page you are on is sent as context; #private blocks never leave your Mac.'));
-      return;
-    }
-    const b = this.#d.bridge;
-    if (!b) return;
-    let state;
-    try {
-      state = await b.chat(id);
-    } catch (err) {
-      this.#d.onError(err);
-      return;
-    }
-    if (this.#destroyed || this.tab.chatId !== id) return;
     this.#title = state.chat.title;
     // A chat opened from the list continues on the model it last used.
     if (!this.tab.provider && state.chat.provider) {
       this.tab.provider = state.chat.provider;
       if (state.chat.model) this.tab.model = state.chat.model;
       if (state.chat.effort) this.tab.effort = state.chat.effort;
+      if (state.chat.options) this.tab.options = state.chat.options;
       this.fillProviders();
     }
     this.#epoch = state.epoch;
+    this.#seq = state.lastSeq;
     this.#els.log.replaceChildren();
-    for (const m of state.messages) this.#renderStored(m);
+    state.messages.forEach((m, i) => this.#renderStored(m, state.messages[i - 1]));
     if (state.busy) {
       // Reopened while a reply is running: keep Stop available and say what it's waiting for.
       this.#setBusy(true);
       const waiting = (state.approvals ?? []).length > 0;
-      this.#ensureLive(undefined).dots.textContent = waiting ? 'Waiting for your approval (see the card below)…' : 'A reply is in progress…';
+      // A card says that for itself.
+      this.#say(this.#ensureLive(undefined), waiting ? null : 'Working');
     }
-    for (const a of state.approvals ?? []) this.#changes.show(a, this.#live?.root ?? this.#els.log);
+    for (const a of state.approvals ?? []) this.#changes.show(a, this.#live?.slot ?? this.#els.log);
     this.#scroll(true);
     if (id === VOICE_CHAT_ID) this.#changes.focusWaiting();
     this.#unsub = b.subscribe(id, state.lastSeq, (ev) => this.#onEvent(id, ev), (s) => this.#d.onConn(s));
@@ -264,10 +405,29 @@ export class ChatView {
     void this.#checkShare();
   }
 
+  /** Back in view. The chat is still drawn here, so unless something happened meanwhile only the stream starts again. */
+  async #resume(): Promise<void> {
+    const b = this.#d.bridge;
+    const id = this.tab.chatId;
+    if (!b || !id) return;
+    const run = ++this.#loading;
+    let state: ChatState;
+    try {
+      state = await b.chat(id);
+    } catch (err) {
+      this.#d.onError(err);
+      return;
+    }
+    if (this.#destroyed || run !== this.#loading || this.tab.chatId !== id || !this.#visible) return;
+    if (state.busy || state.epoch !== this.#epoch || state.lastSeq !== this.#seq) return this.load(state);
+    this.#unsub = b.subscribe(id, state.lastSeq, (ev) => this.#onEvent(id, ev), (s) => this.#d.onConn(s));
+  }
+
   /** Puts a chat into this tab. */
   async openChat(chatId: string, title: string): Promise<void> {
     this.tab.chatId = chatId;
     delete this.tab.provider;
+    delete this.tab.options;
     this.#title = title;
     await this.load();
   }
@@ -275,6 +435,7 @@ export class ChatView {
   #release(): void {
     this.#unsub?.();
     this.#unsub = null;
+    clearInterval(this.#live?.timer);
     this.#live = null;
   }
 
@@ -284,7 +445,7 @@ export class ChatView {
     this.root.hidden = !visible;
     if (visible) {
       this.#attention = false;
-      if (!this.#unsub) void this.load();
+      if (!this.#unsub) void this.#resume();
       else this.#scroll(true);
     } else if (!this.#busy) {
       this.#release();
@@ -304,6 +465,7 @@ export class ChatView {
 
   destroy(): void {
     this.#destroyed = true;
+    clearInterval(this.#live?.timer);
     this.#unsub?.();
     this.#changes.clear();
   }
@@ -331,7 +493,35 @@ export class ChatView {
     this.#renderChips();
   }
 
-  /** The page chip and web search are one choice for all tabs. */
+  /** An @ai reply that isn't in your notes yet: it can be applied from here too. */
+  setDraft(job: Job | null, decide: (d: 'apply' | 'reject') => Promise<void>): void {
+    if ((job?.id ?? null) === this.#draftId) return;
+    this.#draftId = job?.id ?? null;
+    const { draft } = this.#els;
+    draft.hidden = job === null;
+    if (!job) return draft.replaceChildren();
+    const text = this.#h('span', 'lsai-draft-text', "This reply isn't in your notes yet.");
+    const answer = (d: 'apply' | 'reject'): void => {
+      for (const b of buttons) b.disabled = true;
+      decide(d).catch((err: unknown) => {
+        text.textContent = (err as Error).message;
+        for (const b of buttons) b.disabled = false;
+      });
+    };
+    const buttons = [this.#button('lsai-reject', 'Reject', 'Throw this draft away', () => answer('reject')), this.#button('lsai-apply', 'Apply', 'Save this as a reply to your note', () => answer('apply'))];
+    draft.replaceChildren(text, ...buttons);
+  }
+
+  /** News about your plan, above the box. */
+  setBanner(text: string | null, close: () => void): void {
+    const { banner } = this.#els;
+    banner.hidden = text === null;
+    if (text === null) return banner.replaceChildren();
+    const view = this.#button('lsai-linkbtn', 'View usage', 'Open your usage on claude.ai', () => this.#d.editor.openExternal(USAGE_PAGE));
+    banner.replaceChildren(this.#h('span', 'lsai-banner-text', text), view, this.#iconButton('lsai-icon lsai-banner-close', 'close', 'Hide this until it changes', close));
+  }
+
+  /** The page chip is one choice for all tabs. */
   refreshPrefs(): void {
     this.#renderChips();
     this.#updateWeb();
@@ -339,56 +529,72 @@ export class ChatView {
 
   // ---------- pickers ----------
 
-  #option(select: HTMLSelectElement, value: string, label: string): void {
-    const o = this.#h('option', undefined, label);
-    o.value = value;
-    select.appendChild(o);
-  }
-
+  /** This tab's model, or the default until it has one. */
   fillProviders(): void {
-    const { provider } = this.#els;
     const list = this.#d.providers();
-    provider.replaceChildren();
-    for (const p of list) {
-      // "Claude (Pro, claude CLI)" → "Claude · cloud"; the full label is the tooltip.
-      this.#option(provider, p.id, `${shortLabel(p)} · ${p.locality}`);
-      const o = provider.lastElementChild as HTMLOptionElement | null;
-      if (o) o.title = p.label;
-    }
-    const want = this.tab.provider ?? this.#d.prefs.get().provider;
-    provider.value = list.some((p) => p.id === want) ? (want as string) : (list[0]?.id ?? '');
-    this.#fillModels();
+    const prefs = this.#d.prefs.get();
+    const provider = list.find((p) => p.id === (this.tab.provider ?? prefs.provider)) ?? list[0];
+    const pick = provider?.models.find((m) => m.id === (this.tab.model ?? prefs.model)) ?? provider?.models[0];
+    this.#choice = provider && pick ? { provider: provider.id, model: pick.id } : null;
+    this.#providerShown = provider?.id ?? '';
+    this.#showModel();
   }
 
-  /** 🌐 shows only for providers that can search; on/off is remembered. */
-  #updateWeb(): void {
-    const { web, provider } = this.#els;
-    const can = this.#d.providers().find((x) => x.id === provider.value)?.webSearch === true;
-    const on = can && this.#d.prefs.get().web === true;
-    web.hidden = !can;
-    web.classList.toggle('lsai-on', on);
-    web.setAttribute('aria-pressed', String(on));
-    web.title = on ? 'Web search is on: Claude may search the internet for your messages. Click to turn off.' : 'Web search is off. Click to let Claude search the internet.';
+  #setModel(c: ModelChoice): void {
+    this.#choice = c;
+    this.tab.provider = c.provider;
+    this.tab.model = c.model;
+    this.#showModel();
+    this.#picked();
+    if (c.provider !== this.#providerShown) void this.#checkShare();
+    this.#providerShown = c.provider;
   }
 
-  #fillModels(): void {
+  #setEffort(e: Effort): void {
+    this.tab.effort = e;
+    this.#showModel();
+    this.#picked();
+  }
+
+  #showModel(): void {
+    const info = this.#modelInfo();
+    this.#els.model.set(info?.label ?? '', this.#choice ? `${this.#choice.provider}/${this.#choice.model}` : '');
+    const offered = info?.efforts ?? ['auto'];
+    const want = this.tab.effort as Effort | undefined;
+    this.#effort = offered.includes(want as Effort) ? (want as Effort) : (offered[0] ?? 'auto');
+    this.#els.effort.set(EFFORT_LABEL[this.#effort], this.#effort);
     this.#updateWeb();
-    const { provider, model } = this.#els;
-    const p = this.#d.providers().find((x) => x.id === provider.value);
-    model.replaceChildren();
-    for (const m of p?.models ?? []) this.#option(model, m.id, m.label);
-    const want = this.tab.model ?? this.#d.prefs.get().model;
-    model.value = p?.models.some((m) => m.id === want) ? (want as string) : (p?.models[0]?.id ?? '');
-    this.#fillEfforts();
   }
 
-  #fillEfforts(): void {
-    const { provider, model, effort } = this.#els;
-    const m = this.#d.providers().find((x) => x.id === provider.value)?.models.find((x) => x.id === model.value);
-    effort.replaceChildren();
-    for (const e of m?.efforts ?? ['auto']) this.#option(effort, e, EFFORT_LABEL[e]);
-    const want = (this.tab.effort ?? this.#d.prefs.get().effort) as Effort | undefined;
-    effort.value = m?.efforts.includes(want as Effort) ? (want as string) : (m?.efforts[0] ?? 'auto');
+  #providerId(): string {
+    return this.#choice?.provider ?? '';
+  }
+
+  #modelId(): string {
+    return this.#choice?.model ?? '';
+  }
+
+  #modelInfo(): ModelInfo | undefined {
+    return this.#d.providers().find((x) => x.id === this.#providerId())?.models.find((x) => x.id === this.#modelId());
+  }
+
+  #canSearch(): boolean {
+    return this.#d.providers().find((x) => x.id === this.#providerId())?.webSearch === true;
+  }
+
+  /** The Web mark shows while it's on, for a provider that can search. */
+  #updateWeb(): void {
+    this.#els.web.hidden = !(this.#canSearch() && this.#options().web === true);
+    const { fast } = this.#els;
+    fast.hidden = !this.#canFast();
+    const on = this.#canFast() && this.#options().fast === true;
+    fast.classList.toggle('lsai-on', on);
+    fast.setAttribute('aria-pressed', String(on));
+  }
+
+  /** The one model with a fast mode, as in bridge/src/providers/claude-cli.ts. */
+  #canFast(): boolean {
+    return this.#providerId() === 'claude' && this.#modelId() === 'opus';
   }
 
   // ---------- sharing a chat with a new model ----------
@@ -397,7 +603,7 @@ export class ChatView {
   async #checkShare(): Promise<void> {
     const b = this.#d.bridge;
     const id = this.tab.chatId;
-    const provider = this.#els.provider.value;
+    const provider = this.#providerId();
     const check = ++this.#shareCheck;
     this.#closeShare();
     if (!b || !id || !provider) return;
@@ -436,7 +642,7 @@ export class ChatView {
     };
     const buttons = [
       this.#button('lsai-btn2', 'No', `Keep the earlier messages from ${name}`, () => void answer(false)),
-      this.#button('lsai-send', 'Yes', `Send the earlier messages to ${name}`, () => void answer(true)),
+      this.#button('lsai-primary', 'Yes', `Send the earlier messages to ${name}`, () => void answer(true)),
     ];
     const row = this.#h('div', 'lsai-actions');
     row.append(...buttons);
@@ -458,19 +664,20 @@ export class ChatView {
   #renderChips(): void {
     const c = this.#els.chips;
     c.replaceChildren();
+    this.#els.page.replaceChildren();
     const includePage = this.#d.prefs.get().includePage !== false;
     if (this.#page) {
       const what = this.#page.kind === 'block' ? 'zoomed-in block' : 'page';
-      const label = `${this.#page.kind === 'block' ? '▦' : '📄'} ${this.#page.title.slice(0, 50) || what}`;
-      const b = this.#button(`lsai-ctx${includePage ? ' lsai-on' : ''}`, label, includePage ? `This ${what} is sent as context (click to stop)` : `Click to send this ${what} as context`, () => {
+      const b = this.#iconButton(`lsai-pill lsai-ctx${includePage ? ' lsai-on' : ''}`, 'page', includePage ? `This ${what} is sent as context (click to stop)` : `Click to send this ${what} as context`, () => {
         this.#d.prefs.set({ includePage: !includePage });
         this.#d.onPrefs();
       });
+      b.appendChild(this.#h('span', undefined, this.#page.title.slice(0, 50) || what));
       b.setAttribute('aria-pressed', String(includePage));
-      c.appendChild(b);
+      this.#els.page.appendChild(b);
     }
     for (const [uuid, title] of this.#pinned) {
-      const b = this.#button('lsai-ctx lsai-on', `▦ ${title.slice(0, 40) || 'block'}  ×`, 'Pinned block (click to remove)', () => {
+      const b = this.#button('lsai-pinned', `▦ ${title.slice(0, 40) || 'block'}  ×`, 'Pinned block (click to remove)', () => {
         this.#pinned.delete(uuid);
         this.#renderChips();
       });
@@ -480,19 +687,52 @@ export class ChatView {
 
   // ---------- messages ----------
 
-  #renderStored(m: StoredMessage): void {
+  /** "Opus 5.5", or "gemma4:12b · local": the local ones are worth saying. */
+  #modelLabel(provider: string | undefined, model: string | undefined): string {
+    const p = this.#d.providers().find((x) => x.id === provider);
+    const label = p?.models.find((x) => x.id === model)?.label ?? model ?? provider ?? '';
+    return p?.locality === 'local' ? `${label} · local` : label;
+  }
+
+  /** The quiet line under a reply. */
+  #fillFoot(foot: HTMLElement, parts: string[], text: string, fast: boolean): void {
+    foot.replaceChildren();
+    if (fast) foot.appendChild(icon(this.#doc, 'bolt', 12));
+    foot.appendChild(this.#h('span', undefined, parts.filter(Boolean).join(' · ')));
+    if (text === '') return;
+    const copy = this.#iconButton('lsai-copy', 'copy', 'Copy this reply', () => {
+      void this.#doc.defaultView?.navigator.clipboard?.writeText(text).then(() => {
+        copy.replaceChildren(icon(this.#doc, 'check', 13));
+        setTimeout(() => copy.replaceChildren(icon(this.#doc, 'copy', 13)), 1200);
+      });
+    });
+    copy.replaceChildren(icon(this.#doc, 'copy', 13));
+    foot.appendChild(copy);
+  }
+
+  /** What you wrote: a box that stays in view while you read the answer to it. A long one opens on a click. */
+  #renderUser(text: string, ts: number, fresh = false): void {
+    const time = this.#h('div', 'lsai-time', new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
+    // Only what you just sent rises in, and only once: an animation runs again whenever an element is put back.
+    const box = this.#h('div', `lsai-msg lsai-user${fresh ? ' lsai-new' : ''}`, text);
+    box.addEventListener('animationend', () => box.classList.remove('lsai-new'), { once: true });
+    box.addEventListener('click', () => {
+      if (box.classList.contains('lsai-long') && !this.#doc.getSelection()?.toString()) box.classList.toggle('lsai-open');
+    });
+    this.#els.log.append(time, box);
+    box.classList.toggle('lsai-long', box.scrollHeight > box.clientHeight + 2);
+  }
+
+  #renderStored(m: StoredMessage, before: StoredMessage | undefined): void {
     const text = m.parts.filter((p): p is { type: 'text'; text: string } => p.type === 'text').map((p) => p.text).join('');
-    if (m.role === 'user') {
-      this.#els.log.appendChild(this.#h('div', 'lsai-msg lsai-user', text));
-      return;
-    }
+    if (m.role === 'user') return this.#renderUser(m.meta?.display ?? text, m.ts);
     const box = this.#h('div', 'lsai-msg lsai-assistant');
-    const meta = [m.meta?.provider, m.meta?.model].filter(Boolean).join(' · ');
-    if (meta) box.appendChild(this.#h('div', 'lsai-meta', meta));
     const body = this.#h('div', 'lsai-body');
     body.appendChild(renderMarkdown({ doc: this.#doc, editor: this.#d.editor }, text));
-    box.appendChild(body);
-    if (m.meta?.stopReason && m.meta.stopReason !== 'end') box.appendChild(this.#h('div', 'lsai-meta', `(${m.meta.stopReason})`));
+    const foot = this.#h('div', 'lsai-reply-foot');
+    const stopped = m.meta?.stopReason && m.meta.stopReason !== 'end' ? m.meta.stopReason : '';
+    this.#fillFoot(foot, [this.#modelLabel(m.meta?.provider, m.meta?.model), before?.role === 'user' ? seconds(m.ts - before.ts) : '', stopped], text, m.meta?.fast === true);
+    box.append(body, foot);
     this.#els.log.appendChild(box);
   }
 
@@ -502,8 +742,9 @@ export class ChatView {
     const b = this.#d.bridge;
     const text = this.#els.input.value.trim();
     if (!b || !text || this.#busy || this.#asking) return;
-    const { provider, model, effort } = this.#els;
-    if (!provider.value || !model.value) return;
+    const provider = this.#providerId();
+    const model = this.#modelId();
+    if (!provider || !model) return;
     this.#setBusy(true);
     try {
       if (!this.tab.chatId) {
@@ -515,20 +756,23 @@ export class ChatView {
         this.#unsub = b.subscribe(chat.id, 0, (ev) => this.#onEvent(chat.id, ev), (s) => this.#d.onConn(s));
       }
       const includePage = this.#d.prefs.get().includePage !== false;
-      this.#els.log.appendChild(this.#h('div', 'lsai-msg lsai-user', text));
+      this.#renderUser(text, Date.now(), true);
       this.#scroll(true);
       this.#els.input.value = '';
+      this.#updateSend();
       this.#picked();
+      const options = sentOptions(this.#options(), provider);
       await b.send(this.tab.chatId, {
         text,
-        provider: provider.value,
-        model: model.value,
-        effort: effort.value as Effort,
+        provider,
+        model,
+        effort: this.#effort,
         context: {
           ...(includePage && this.#page ? { pageUuid: this.#page.uuid } : {}),
           blockUuids: [...this.#pinned.keys()],
         },
-        ...(!this.#els.web.hidden && this.#els.web.classList.contains('lsai-on') ? { web: true } : {}),
+        ...(!this.#els.web.hidden ? { web: true } : {}),
+        ...(options ? { options } : {}),
       });
     } catch (err) {
       this.#setBusy(false);
@@ -548,11 +792,12 @@ export class ChatView {
       this.#d.onChange();
     }
     this.#els.stop.hidden = !busy;
+    this.#els.send.hidden = busy;
     this.#updateSend();
   }
 
   #updateSend(): void {
-    this.#els.send.disabled = this.#busy || this.#asking;
+    this.#els.send.disabled = this.#busy || this.#asking || this.#els.input.value.trim() === '';
   }
 
   // ---------- streaming ----------
@@ -562,8 +807,10 @@ export class ChatView {
       if (turnId !== undefined) this.#live.turnId = turnId;
       return this.#live;
     }
-    const root = this.#h('div', 'lsai-msg lsai-assistant lsai-streaming');
-    const meta = this.#h('div', 'lsai-meta', [this.#els.provider.value, this.#els.model.value].filter(Boolean).join(' · '));
+    const root = this.#h('div', 'lsai-msg lsai-assistant lsai-streaming lsai-new');
+    root.addEventListener('animationend', (e) => {
+      if (e.target === root) root.classList.remove('lsai-new');
+    });
     const steps = this.#h('div', 'lsai-steps');
     const stepsBody = this.#h('div', 'lsai-steps-body');
     const stepsHead = this.#button('lsai-steps-head', '', 'Show or hide the steps', () => {
@@ -572,25 +819,42 @@ export class ChatView {
     });
     stepsHead.hidden = true;
     steps.append(stepsHead, stepsBody);
+    const slot = this.#h('div', 'lsai-slot');
     const body = this.#h('div', 'lsai-body lsai-plain');
-    const dots = this.#h('div', 'lsai-dots', '…');
-    root.append(meta, steps, body, dots);
+    const status = this.#h('div', 'lsai-live');
+    const foot = this.#h('div', 'lsai-reply-foot');
+    root.append(steps, slot, body, status, foot);
     this.#els.log.appendChild(root);
-    const live: Live = { turnId, root, body, steps, stepsHead, stepsBody, stepsTouched: false, dots, text: '', stepRows: new Map() };
+    const live: Live = {
+      turnId, root, body, steps, stepsHead, stepsBody, stepsTouched: false, slot, status, word: 'Working', timed: true,
+      startedAt: Date.now(), timer: undefined, foot, label: this.#modelLabel(this.#providerId(), this.#modelId()), text: '', stepRows: new Map(),
+    };
+    live.timer = setInterval(() => this.#paintStatus(live), 1000);
+    this.#paintStatus(live);
     this.#live = live;
     return live;
   }
 
-  /** Two or more steps get a head line, "10 steps · ✓ 9 · ✗ 1", that opens and closes them. */
-  #updateSteps(live: Live): void {
-    const rows = [...live.stepsBody.children];
+  #paintStatus(live: Live): void {
+    live.status.hidden = live.word === null;
+    live.status.textContent = live.word === null ? '' : live.timed ? `${live.word} for ${seconds(Date.now() - live.startedAt)}` : live.word;
+  }
+
+  #say(live: Live, word: string | null, timed = true): void {
+    live.word = word;
+    live.timed = timed;
+    this.#paintStatus(live);
+  }
+
+  /** Two or more steps get a head line that opens and closes them. */
+  #updateSteps(live: Live, done = false): void {
+    const rows = [...live.stepsBody.children].filter((r) => !r.classList.contains('lsai-as-change'));
     const n = rows.length;
     live.stepsHead.hidden = n < 2;
     if (n < 2) return;
-    const ok = rows.filter((r) => r.classList.contains('lsai-ok')).length;
     const bad = rows.filter((r) => r.classList.contains('lsai-fail')).length;
-    const open = n - ok - bad;
-    live.stepsHead.textContent = `${n} steps${ok ? ` · ✓ ${ok}` : ''}${bad ? ` · ✗ ${bad}` : ''}${open ? ` · ${open} running` : ''}`;
+    const label = this.#h('span', undefined, `${done ? `Worked for ${seconds(Date.now() - live.startedAt)} · ` : ''}${n} steps${bad ? ` · ${bad} failed` : ''}`);
+    live.stepsHead.replaceChildren(label, icon(this.#doc, 'chevron', 14));
   }
 
   #onEvent(chatId: string, ev: BridgeEvent): void {
@@ -606,13 +870,15 @@ export class ChatView {
       return;
     }
     this.#epoch = ev.epoch || this.#epoch;
+    if (ev.seq > 0) this.#seq = ev.seq;
     const near = this.#nearBottom();
     if (ev.type === 'approval.request' && ev.data.auto !== true && !this.#visible) {
       this.#attention = true;
       this.#d.onChange();
     }
-    if (this.#changes.onEvent(ev, () => this.#ensureLive(ev.turnId).root)) {
-      if (ev.type === 'approval.resolved' && this.#live) this.#live.dots.textContent = '…';
+    // Saving a chat is no reply, so its card goes in the chat itself.
+    if (this.#changes.onEvent(ev, () => (ev.data.tool === 'save_chat' ? this.#els.log : this.#ensureLive(ev.turnId).slot))) {
+      if (ev.type === 'approval.resolved' && this.#live) this.#say(this.#live, 'Working');
       // You were talking, so your hands may be anywhere: ⌘↩ answers it.
       if (ev.type === 'approval.request' && chatId === VOICE_CHAT_ID && this.#visible) this.#changes.focusWaiting();
       this.#scroll(near);
@@ -622,60 +888,65 @@ export class ChatView {
       case 'turn.start': {
         this.#setBusy(true);
         const live = this.#ensureLive(ev.turnId);
-        const meta = live.root.querySelector('.lsai-meta');
-        if (meta) meta.textContent = [ev.data.provider, ev.data.model, ev.data.locality === 'cloud' ? 'cloud' : 'local', ev.data.web === true ? '🌐 web' : ''].filter(Boolean).join(' · ');
+        live.label = [this.#modelLabel(String(ev.data.provider), String(ev.data.model)), ev.data.web === true ? 'web' : ''].filter(Boolean).join(' · ');
         break;
       }
       case 'text.delta': {
         const live = this.#ensureLive(ev.turnId);
         live.text += String(ev.data.text ?? '');
         live.body.textContent = live.text; // plain text while streaming; Markdown at the end
-        live.dots.hidden = true;
+        this.#say(live, null);
         break;
       }
       case 'thinking.delta': {
         const live = this.#ensureLive(ev.turnId);
-        if (!live.text) live.dots.textContent = 'Thinking…';
+        if (!live.text) this.#say(live, 'Thinking');
         break;
       }
       case 'tool.start': {
         const live = this.#ensureLive(ev.turnId);
-        const row = this.#h('div', 'lsai-step', `⋯ ${String(ev.data.label ?? ev.data.name ?? 'working')}`);
+        const { verb, rest } = stepWords(String(ev.data.label ?? ev.data.name ?? 'working'));
+        const row = this.#h('div', `lsai-step lsai-running${showsAsChange(String(ev.data.name ?? '')) ? ' lsai-as-change' : ''}`);
+        const text = this.#h('span', 'lsai-step-text', rest);
+        row.append(this.#h('b', 'lsai-step-verb', verb), text);
         live.stepsBody.appendChild(row);
-        live.stepRows.set(String(ev.data.callId), row);
+        live.stepRows.set(String(ev.data.callId), { row, text, rest });
         this.#updateSteps(live);
-        live.dots.hidden = false;
-        live.dots.textContent = '…';
+        this.#say(live, 'Working');
         break;
       }
       case 'tool.end': {
         const live = this.#ensureLive(ev.turnId);
-        const row = live.stepRows.get(String(ev.data.callId));
-        if (row) {
-          const label = (row.textContent ?? '').replace(/^⋯ /, '');
+        const step = live.stepRows.get(String(ev.data.callId));
+        if (step) {
           const hidden = Number(ev.data.hiddenCount ?? 0);
-          row.textContent = ev.data.ok
-            ? `✓ ${label}${hidden > 0 ? ` · ${hidden} hidden by your privacy settings` : ''}`
-            : `✗ ${label}: ${String(ev.data.summary ?? 'failed')}`;
-          row.classList.add(ev.data.ok ? 'lsai-ok' : 'lsai-fail');
+          step.text.textContent = ev.data.ok ? `${step.rest}${hidden > 0 ? ` · ${hidden} hidden by your privacy settings` : ''}` : `${step.rest}: ${String(ev.data.summary ?? 'failed')}`;
+          step.row.classList.remove('lsai-running');
+          step.row.classList.add(ev.data.ok ? 'lsai-ok' : 'lsai-fail');
+          // One that failed before it got to a card has no other place to say so.
+          if (!ev.data.ok) step.row.classList.remove('lsai-as-change');
           this.#updateSteps(live);
         }
         break;
       }
       case 'tool.waiting': {
-        const live = this.#ensureLive(ev.turnId);
-        live.dots.hidden = false;
-        live.dots.textContent = 'Waiting for your approval…';
+        // The card says that for itself.
+        this.#say(this.#ensureLive(ev.turnId), null);
         break;
       }
+      case 'plan.usage':
+        this.#d.onUsage(ev.data as unknown as Usage);
+        break;
       case 'notice': {
-        const target = this.#live?.root ?? this.#els.log;
-        target.appendChild(this.#h('div', 'lsai-notice', String(ev.data.message ?? '')));
+        const el = this.#h('div', 'lsai-notice', String(ev.data.message ?? ''));
+        if (this.#live) this.#live.root.insertBefore(el, this.#live.foot);
+        else this.#els.log.appendChild(el);
         break;
       }
       case 'error': {
-        const target = this.#live?.root ?? this.#els.log;
-        target.appendChild(this.#h('div', 'lsai-error', String(ev.data.message ?? 'error')));
+        const el = this.#h('div', 'lsai-error', String(ev.data.message ?? 'error'));
+        if (this.#live) this.#live.root.insertBefore(el, this.#live.foot);
+        else this.#els.log.appendChild(el);
         break;
       }
       case 'turn.end': {
@@ -683,16 +954,18 @@ export class ChatView {
         if (live) {
           live.body.classList.remove('lsai-plain');
           live.body.replaceChildren(renderMarkdown({ doc: this.#doc, editor: this.#d.editor }, live.text));
-          live.dots.remove();
+          clearInterval(live.timer);
+          live.status.remove();
           live.root.classList.remove('lsai-streaming');
           // Like change groups: once the reply is done, several steps fold to their head line.
-          if (live.stepRows.size >= 2 && !live.stepsTouched) {
+          this.#updateSteps(live, true);
+          if (!live.stepsHead.hidden && !live.stepsTouched) {
             setTimeout(() => {
               if (!live.stepsTouched) live.steps.classList.add('lsai-collapsed');
             }, COLLAPSE_MS);
           }
           const reason = String(ev.data.stopReason ?? 'end');
-          if (reason !== 'end') live.root.appendChild(this.#h('div', 'lsai-meta', `(${reason})`));
+          this.#fillFoot(live.foot, [live.label, seconds(Date.now() - live.startedAt), reason === 'end' ? '' : reason], live.text, ev.data.fast === true);
         }
         this.#live = null;
         this.#attention = false;

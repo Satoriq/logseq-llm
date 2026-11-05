@@ -1,16 +1,22 @@
 import { BridgeError } from './bridge';
 import type { BridgeClient, ConnState } from './bridge';
 import { ChangeCards } from './changes';
-import { ChatView, shortLabel } from './chatview';
+import { ChatView } from './chatview';
 import type { ViewDeps } from './chatview';
+import { icon } from './icons';
+import type { IconName } from './icons';
+import { Inbox } from './inbox';
+import { actionFor, cleanKeys } from './keys';
+import type { MenuRow } from './menu';
 import { activate, addTab, allTabs, clampRatio, closeTab, groupOf, groups, moveTab, newGroup, parseLayout, setRatio, zoneAt } from './layout';
 import type { Group, LayoutNode, Split, Tab, Zone } from './layout';
+import { usageText } from './usage';
+import type { Usage } from './usage';
 import { PANEL_VERSION } from './version';
-import type { AutoApprove, BridgeEvent, ChatMeta, EditorPort, ModelChoice, Prefs, ProviderInfo, SettingsState } from './types';
+import type { BridgeEvent, ChatMeta, EditorPort, Prefs, ProviderInfo } from './types';
 
 /**
- * The panel's shell: the top bar, settings, your instructions, and the tabs and splits. Each tab
- * is a ChatView (chatview.ts). Built with createElement/textContent only (see render.ts for the
+ * The panel's shell: the top bar, the sidebar with your chats, your instructions, the Inbox, and the tabs and splits. Each tab is a ChatView (chatview.ts). Built with createElement/textContent only (see render.ts for the
  * rules). It depends on nothing Logseq-specific except the EditorPort, so it can be tested in a
  * plain browser page.
  */
@@ -28,6 +34,8 @@ export type PanelDeps = {
 const APP_CARD_KEPT_MS = 8000;
 /** A press on a tab turns into a drag after this many pixels. */
 const DRAG_START_PX = 6;
+/** From this width the sidebar sits next to the chats instead of over them (see panel.css). */
+const SIDE_STAYS_PX = 640;
 
 type Drop = { groupId: string; zone: Zone; index?: number; rect: DOMRect };
 
@@ -41,7 +49,10 @@ export class Panel {
   #doc: Document;
   #els!: {
     status: HTMLElement;
-    chatSelect: HTMLSelectElement;
+    alert: HTMLElement;
+    side: HTMLElement;
+    chatList: HTMLElement;
+    search: HTMLInputElement;
     setup: HTMLElement;
     area: HTMLElement;
     apps: HTMLElement;
@@ -50,6 +61,10 @@ export class Panel {
   #providers: ProviderInfo[] = [];
   #bridgeVersion = '?';
   #chats: ChatMeta[] = [];
+  #inbox: Inbox;
+  #usage: Usage | null = null;
+  /** The banner you closed: it comes back when there's something new to say. */
+  #usageClosed = '';
   #layout: LayoutNode | null = null;
   #views = new Map<string, ChatView>();
   /** The tab you were last in: new tabs and pinned blocks go there. */
@@ -60,10 +75,8 @@ export class Panel {
   #page: { uuid: string; title: string; kind: 'page' | 'block' } | null = null;
   /** Cards from connected apps, in their own place: they belong to no chat. */
   #appChanges: ChangeCards;
-  /** Closes the open settings window, if any. */
-  #closeSettings: (() => void) | null = null;
   /** The open instructions editor, if any. */
-  #instr: { root: HTMLElement; close: (force?: boolean) => void } | null = null;
+  #instr: { root: HTMLElement; close: (force?: boolean) => void; showRules: () => void } | null = null;
 
   constructor(root: HTMLElement, deps: PanelDeps) {
     this.root = root;
@@ -76,6 +89,17 @@ export class Panel {
         this.#els.apps.scrollTop = this.#els.apps.scrollHeight;
       },
       applyAllHint: 'Apply this and any further changes from this app, until it goes quiet for 2 minutes (10 minutes at most)',
+    });
+    this.#inbox = new Inbox({
+      doc: deps.doc,
+      bridge: () => this.#d.bridge,
+      editor: deps.editor,
+      openChat: (id) => void this.showChat(id),
+      onChange: () => {
+        for (const v of this.#views.values()) this.#paintDraft(v);
+      },
+      closed: () => deps.prefs.get().inboxClosed === true,
+      setClosed: (closed) => deps.prefs.set({ inboxClosed: closed }),
     });
     this.#build();
   }
@@ -100,30 +124,64 @@ export class Panel {
     return b;
   }
 
+  #iconButton(cls: string, name: IconName, title: string, onClick: () => void): HTMLButtonElement {
+    const b = this.#button(cls, '', title, onClick);
+    b.setAttribute('aria-label', title);
+    b.appendChild(icon(this.#doc, name, 18));
+    return b;
+  }
+
+  /** A row in the sidebar. */
+  #nav(name: IconName, label: string, title: string, onClick: () => void): HTMLButtonElement {
+    const b = this.#button('lsai-nav', '', title, onClick);
+    b.append(icon(this.#doc, name, 18), this.#h('span', undefined, label));
+    return b;
+  }
+
   #build(): void {
     const head = this.#h('div', 'lsai-head');
-    const row1 = this.#h('div', 'lsai-row');
-    const chatSelect = this.#h('select', 'lsai-select lsai-chat');
-    chatSelect.title = 'Open a chat in a tab';
-    chatSelect.addEventListener('change', () => {
-      const id = chatSelect.value;
-      chatSelect.value = '';
-      if (id) void this.#openChat(id);
-    });
-    const instrBtn = this.#button('lsai-icon', '✎', 'Your instructions for the AI', () => void this.#toggleInstructions());
-    row1.append(
-      chatSelect,
-      instrBtn,
-      this.#button('lsai-icon', '⚙', 'Settings', () => void this.#openSettings()),
-      this.#button('lsai-icon', '×', 'Close the panel', () => this.#d.onClose()),
+    const alert = this.#h('div', 'lsai-status lsai-alert');
+    head.append(
+      this.#iconButton('lsai-icon lsai-side-toggle', 'sidebar', 'Show or hide your chats', () => this.#toggleSide()),
+      alert,
+      this.#iconButton('lsai-icon lsai-close', 'close', 'Close the panel', () => this.#d.onClose()),
     );
+
+    const side = this.#h('div', 'lsai-side');
+    side.hidden = true;
+    const newChat = this.#nav('plus', 'New', 'New chat in a new tab', () => {
+      if (this.#layout) this.#newTab(this.#focusGroup(this.#layout).id);
+      this.#closeSide();
+    });
+    newChat.classList.add('lsai-nav-new');
+    const searchRow = this.#h('label', 'lsai-nav lsai-search');
+    const search = this.#h('input', 'lsai-search-input');
+    search.type = 'search';
+    search.placeholder = 'Search';
+    search.setAttribute('aria-label', 'Search your chats');
+    search.addEventListener('input', () => this.#fillChats());
+    searchRow.append(icon(this.#doc, 'search', 18), search);
+    const instrBtn = this.#nav('customize', 'Global prompt', 'What the AI should know in every chat', () => {
+      void this.#toggleInstructions();
+      this.#closeSide();
+    });
+    const chatList = this.#h('div', 'lsai-side-list');
+    const sideFoot = this.#h('div', 'lsai-side-foot');
     const status = this.#h('div', 'lsai-status', 'Connecting…');
-    head.append(row1, status);
+    sideFoot.append(status, this.#iconButton('lsai-icon', 'settings', 'Plugin settings: models and keyboard', () => this.#d.editor.openPluginSettings()));
+    side.append(newChat, searchRow, instrBtn, this.#h('div', 'lsai-side-title', 'Chats'), chatList, sideFoot);
+    const scrim = this.#h('div', 'lsai-scrim');
+    scrim.addEventListener('click', () => this.#closeSide());
 
     const setup = this.#h('div', 'lsai-setup-wrap');
     setup.hidden = true;
     const area = this.#h('div', 'lsai-area');
     const apps = this.#h('div', 'lsai-apps');
+
+    // A click anywhere in here keeps the focus here, or the shortcuts below would miss it. For ⌘Q
+    // that matters: what the panel doesn't take, the app menu does, and it quits Logseq.
+    this.root.tabIndex = -1;
+    this.root.addEventListener('keydown', (e) => this.#shortcut(e), true);
 
     // ⌘↩ answers a waiting card, before the chat input takes it for Send.
     this.root.addEventListener(
@@ -141,189 +199,70 @@ export class Panel {
       this.root.addEventListener(type, (e) => e.stopPropagation());
     }
 
-    this.root.append(head, setup, area, apps);
-    this.#els = { status, chatSelect, setup, area, apps, instrBtn };
+    const main = this.#h('div', 'lsai-main');
+    main.append(head, setup, area, this.#inbox.root, apps);
+    this.root.append(side, scrim, main);
+    this.#els = { status, alert, side, chatList, search, setup, area, apps, instrBtn };
   }
 
-  // ---------- settings ----------
-
-  async #openSettings(): Promise<void> {
-    if (this.#closeSettings) return;
-    const opener = this.#doc.activeElement as HTMLElement | null;
-    const wrap = this.#h('div', 'lsai-modal-wrap');
-    const box = this.#h('div', 'lsai-modal');
-    box.setAttribute('role', 'dialog');
-    box.setAttribute('aria-modal', 'true');
-    box.setAttribute('aria-label', 'Settings');
-    box.tabIndex = -1;
-    const close = (): void => {
-      wrap.remove();
-      this.#closeSettings = null;
-      opener?.focus();
-    };
-    const head = this.#h('div', 'lsai-modal-head');
-    head.append(this.#h('strong', undefined, 'Settings'), this.#button('lsai-icon', '×', 'Close settings', close));
-    const body = this.#h('div', 'lsai-modal-body', 'Loading…');
-    box.append(head, body);
-    wrap.appendChild(box);
-    wrap.addEventListener('click', (e) => {
-      if (e.target === wrap) close();
+  #paintDraft(view: ChatView): void {
+    const job = this.#inbox.draftFor(view.tab.chatId);
+    view.setDraft(job, async (d) => {
+      if (job) await this.#inbox.decide(job, d);
     });
-    wrap.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        close();
-      }
-    });
-    this.#closeSettings = close;
-    this.root.appendChild(wrap);
-    box.focus();
-
-    const b = this.#d.bridge;
-    try {
-      if (!b) throw new Error('The bridge is not set up yet.');
-      const state = await b.settings();
-      if (this.#closeSettings === close) this.#fillSettings(body, state);
-    } catch (err) {
-      body.textContent = `Could not load the settings: ${(err as Error).message}`;
-    }
   }
 
-  #fillSettings(body: HTMLElement, state: SettingsState): void {
-    const b = this.#d.bridge;
-    const message = this.#h('div', 'lsai-hint');
-    const rows: { key: keyof AutoApprove; label: string; hint: string }[] = [
-      { key: 'writes', label: 'Approve all writes', hint: 'New blocks, tasks and pages' },
-      { key: 'edits', label: 'Approve all edits', hint: 'Changes to existing blocks' },
-      { key: 'deletes', label: 'Approve all deletes', hint: 'Removing blocks' },
-    ];
-    let current = state.autoApprove;
-    const boxes = new Map<keyof AutoApprove, HTMLInputElement>();
-    const show = (): void => {
-      for (const [key, input] of boxes) input.checked = current[key];
-    };
-    const save = async (): Promise<void> => {
-      const next = { ...current };
-      for (const [key, input] of boxes) {
-        next[key] = input.checked;
-        input.disabled = true;
-      }
-      message.className = 'lsai-hint';
-      message.textContent = 'Saving…';
-      try {
-        current = (await (b as BridgeClient).saveAutoApprove(next)).autoApprove;
-        message.textContent = 'Saved. Used from the next change.';
-      } catch (err) {
-        message.className = 'lsai-hint lsai-bad';
-        message.textContent = `Not saved: ${(err as Error).message}`;
-      }
-      show();
-      for (const input of boxes.values()) input.disabled = false;
-    };
-
-    const section = this.#h('div', 'lsai-setting');
-    section.appendChild(this.#h('div', 'lsai-setting-title', 'Auto-approve'));
-    section.appendChild(this.#h('div', 'lsai-hint', `Skip the card for these changes in ${state.graph ? `"${state.graph}"` : 'this graph'}.`));
-    for (const row of rows) {
-      const label = this.#h('label', 'lsai-check');
-      const input = this.#h('input');
-      input.type = 'checkbox';
-      input.disabled = !state.writable;
-      input.addEventListener('change', () => void save());
-      boxes.set(row.key, input);
-      const text = this.#h('span');
-      text.append(this.#h('span', undefined, row.label), this.#h('span', 'lsai-hint', row.hint));
-      label.append(input, text);
-      section.appendChild(label);
-    }
-    section.appendChild(
-      this.#h(
-        'div',
-        'lsai-hint',
-        state.writable
-          ? 'Also covers Claude Desktop and Codex. A change with a warning (web link, new page, hidden link) and any memory change still ask. Edits and deletes wait 2 seconds, so you can Abort.'
-          : "The AI can't write to this graph, so these have no effect.",
-      ),
-    );
-    section.appendChild(message);
-    show();
-    body.replaceChildren(section);
-    const b2 = b as BridgeClient;
-    if (state.consult !== undefined) {
-      body.appendChild(
-        this.#modelSetting({
-          title: 'Consult a cloud model',
-          hint: 'A local model can ask this model one question. You answer Yes or No, and only the question is sent.',
-          label: 'Consult model',
-          saved: state.consult,
-          off: true,
-          offers: (p) => p.locality === 'cloud' && p.consult === true,
-          save: async (t) => (await b2.saveConsult(t)).consult ?? null,
-        }),
-      );
-    }
-    if (state.voice !== undefined) {
-      body.appendChild(
-        this.#modelSetting({
-          title: 'Voice',
-          hint: 'What you say to the voice helper goes to this model. A local model keeps it on this Mac.',
-          label: 'Voice model',
-          saved: state.voice,
-          off: false,
-          offers: (p) => p.id !== 'echo',
-          save: async (t) => (await b2.saveVoice(t as ModelChoice)).voice ?? null,
-        }),
-      );
-    }
+  /** By the percent: closing it at 93% shouldn't hide 99%. */
+  #usageKey(u: Usage): string {
+    return `${u.status} ${u.window ?? ''} ${Math.floor((u.used ?? 0) * 20)}`;
   }
 
-  /** A setting that picks a model. */
-  #modelSetting(o: { title: string; hint: string; label: string; saved: ModelChoice | null; off: boolean; offers: (p: ProviderInfo) => boolean; save: (t: ModelChoice | null) => Promise<ModelChoice | null> }): HTMLElement {
-    const section = this.#h('div', 'lsai-setting');
-    section.appendChild(this.#h('div', 'lsai-setting-title', o.title));
-    section.appendChild(this.#h('div', 'lsai-hint', o.hint));
-    const select = this.#h('select', 'lsai-select');
-    select.title = o.label;
-    const targets = new Map<string, ModelChoice | null>([['off', null]]);
-    const add = (value: string, label: string): void => {
-      const o = this.#h('option', undefined, label);
-      o.value = value;
-      select.appendChild(o);
-    };
-    if (o.off) add('off', 'Off');
-    for (const p of this.#providers) {
-      if (!o.offers(p)) continue;
-      for (const m of p.models) {
-        const value = `${p.id}/${m.id}`;
-        targets.set(value, { provider: p.id, model: m.id });
-        add(value, `${shortLabel(p)} · ${m.label}`);
-      }
-    }
-    const value = (t: ModelChoice | null): string => (t ? `${t.provider}/${t.model}` : 'off');
-    let current = o.saved;
-    select.value = value(current);
-    const message = this.#h('div', 'lsai-hint');
-    select.addEventListener('change', () => {
-      void (async () => {
-        select.disabled = true;
-        message.className = 'lsai-hint';
-        message.textContent = 'Saving…';
-        try {
-          current = await o.save(targets.get(select.value) ?? null);
-          message.textContent = 'Saved. Used from the next message.';
-        } catch (err) {
-          message.className = 'lsai-hint lsai-bad';
-          message.textContent = `Not saved: ${(err as Error).message}`;
-        }
-        select.value = value(current);
-        select.disabled = false;
-      })();
+  /** Your plan's limit: above the box, in every tab, rather than a line in every reply. */
+  #paintUsage(view: ChatView): void {
+    const u = this.#usage;
+    const closed = !u || this.#usageKey(u) === this.#usageClosed;
+    view.setBanner(closed ? null : usageText(u), () => {
+      if (u) this.#usageClosed = this.#usageKey(u);
+      for (const v of this.#views.values()) this.#paintUsage(v);
     });
-    section.append(select, message);
-    return section;
+  }
+
+  #shortcut(e: KeyboardEvent): void {
+    const target = e.target as HTMLElement;
+    const action = actionFor(e, cleanKeys(this.#d.prefs.get().keys));
+    if (!action) return;
+    e.preventDefault();
+    e.stopPropagation();
+    // Claimed either way, so ⌘Q in a settings window doesn't quit Logseq, but that's no time to change tabs.
+    const layout = this.#layout;
+    if (!layout || target.closest('.lsai-modal-wrap') || this.#instr) return;
+    if (action === 'closeTab') {
+      if (this.#focusTab) this.#closeTab(this.#focusTab);
+      this.focus();
+      return;
+    }
+    const tabs = allTabs(layout);
+    const at = tabs.findIndex((t) => t.id === this.#focusTab);
+    const next = tabs[(at + (action === 'nextTab' ? 1 : tabs.length - 1)) % tabs.length];
+    if (next) this.#showTab(next.id);
+  }
+
+  #toggleSide(): void {
+    this.#els.side.hidden = !this.#els.side.hidden;
+    if (!this.#els.side.hidden) this.#els.search.focus();
+  }
+
+  /** Beside a wide panel it can stay; over a narrow one it would cover what you just opened. */
+  #closeSide(): void {
+    if (this.root.getBoundingClientRect().width < SIDE_STAYS_PX) this.#els.side.hidden = true;
   }
 
   // ---------- your instructions ----------
+
+  async #openRules(): Promise<void> {
+    if (!this.#instr) await this.#toggleInstructions();
+    this.#instr?.showRules();
+  }
 
   /** Opens the editor in place of the chat, or closes it. */
   async #toggleInstructions(): Promise<void> {
@@ -334,7 +273,7 @@ export class Panel {
     const b = this.#d.bridge;
     const root = this.#h('div', 'lsai-instr');
     const title = this.#h('div', 'lsai-instr-head');
-    title.append(this.#h('strong', undefined, 'Your instructions'), this.#h('span', 'lsai-hint', 'kept on this Mac · every chat'));
+    title.append(this.#h('strong', undefined, 'Global prompt'), this.#h('span', 'lsai-hint', 'kept on this Mac · every chat'));
     const help = this.#h(
       'div',
       'lsai-instr-help',
@@ -351,12 +290,25 @@ export class Panel {
       '- Put summaries at the top of a page, as bullet points.\n- Ask before rewriting more than a few blocks.';
     const count = this.#h('span', 'lsai-hint');
     const builtIn = this.#h('details', 'lsai-instr-builtin');
-    builtIn.appendChild(this.#h('summary', undefined, 'Built-in rules (always on, come first)'));
-    const builtInText = this.#h('pre', 'lsai-card-pre');
-    builtIn.appendChild(builtInText);
+    const rulesTitle = this.#h('summary', undefined, 'Built-in rules');
+    const rulesHelp = this.#h(
+      'div',
+      'lsai-instr-help',
+      'What the AI is told first in every chat. Privacy filtering, approvals and marking notes as data are in the code, so they stay on whatever this says. ' +
+        'The Safety lines are a second layer against notes that try to give the AI orders, so think twice before removing them.',
+    );
+    const rulesText = this.#h('textarea', 'lsai-input lsai-instr-text lsai-rules-text');
+    rulesText.rows = 16;
+    rulesText.spellcheck = false;
+    const rulesState = this.#h('span', 'lsai-hint');
+    const rulesReset = this.#button('lsai-btn2 lsai-rules-reset', 'Back to the default', 'Use the rules that came with this version', () => void doSaveRules(null));
+    const rulesSave = this.#button('lsai-primary lsai-rules-save', 'Save rules', 'Save (⌘S)', () => void doSaveRules(rulesText.value));
+    const rulesActions = this.#h('div', 'lsai-actions');
+    rulesActions.append(rulesState, rulesReset, rulesSave);
+    builtIn.append(rulesTitle, rulesHelp, rulesText, rulesActions);
     const state = this.#h('span', 'lsai-hint');
     const close = this.#button('lsai-btn2', 'Close', 'Close (Esc)', () => done());
-    const save = this.#button('lsai-send', 'Save', 'Save (⌘S or ⌘Enter)', () => void doSave());
+    const save = this.#button('lsai-primary', 'Save', 'Save (⌘S or ⌘Enter)', () => void doSave());
     const actions = this.#h('div', 'lsai-actions');
     actions.append(state, close, save);
     const countRow = this.#h('div', 'lsai-instr-count');
@@ -364,6 +316,9 @@ export class Panel {
     root.append(title, help, memory, text, countRow, actions, builtIn);
 
     let saved = '';
+    let savedRules = '';
+    let rulesEdited = false;
+    let maxRules = 20_000;
     let max = 8000;
     let loaded = false;
     let warnedDirty = false;
@@ -373,8 +328,37 @@ export class Panel {
       count.classList.toggle('lsai-bad', n > max);
       save.disabled = !loaded || n > max || text.value.trim() === saved;
     };
+    const showRules = (rules: string, edited: boolean): void => {
+      savedRules = rules;
+      rulesEdited = edited;
+      rulesText.value = rules;
+      rulesTitle.textContent = `Built-in rules${edited ? ' (edited)' : ''}`;
+    };
+    const refreshRules = (): void => {
+      const now = rulesText.value.trim();
+      rulesSave.disabled = !loaded || now === '' || now.length > maxRules || now === savedRules;
+      rulesReset.disabled = !loaded || !rulesEdited;
+    };
+    const doSaveRules = async (value: string | null): Promise<void> => {
+      if (!b) return;
+      rulesSave.disabled = true;
+      rulesReset.disabled = true;
+      rulesState.className = 'lsai-hint';
+      rulesState.textContent = 'Saving…';
+      try {
+        const r = await b.saveRules(value);
+        showRules(r.rules, r.rulesEdited);
+        rulesState.textContent = r.rulesEdited ? 'Saved. Used from your next message.' : 'Back to the default. Used from your next message.';
+        rulesState.className = 'lsai-hint lsai-good';
+      } catch (err) {
+        rulesState.textContent = `Not saved: ${(err as Error).message}`;
+        rulesState.className = 'lsai-hint lsai-bad';
+      }
+      refreshRules();
+    };
     const done = (force = false): void => {
-      if (!force && loaded && text.value.trim() !== saved && !warnedDirty) {
+      const dirty = text.value.trim() !== saved || rulesText.value.trim() !== savedRules;
+      if (!force && loaded && dirty && !warnedDirty) {
         warnedDirty = true;
         state.textContent = 'Not saved. Close again to discard.';
         state.className = 'lsai-hint lsai-bad';
@@ -409,6 +393,20 @@ export class Panel {
       if (state.textContent?.startsWith('Not saved.')) state.textContent = '';
       refresh();
     });
+    rulesText.addEventListener('input', () => {
+      warnedDirty = false;
+      rulesState.textContent = '';
+      refreshRules();
+    });
+    rulesText.addEventListener('keydown', (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === 's') {
+        e.preventDefault();
+        if (!rulesSave.disabled) void doSaveRules(rulesText.value);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        done();
+      }
+    });
     text.addEventListener('keydown', (e) => {
       if ((e.metaKey || e.ctrlKey) && (e.key === 's' || e.key === 'Enter')) {
         e.preventDefault();
@@ -419,7 +417,15 @@ export class Panel {
       }
     });
 
-    this.#instr = { root, close: done };
+    this.#instr = {
+      root,
+      close: done,
+      showRules: () => {
+        builtIn.open = true;
+        builtIn.scrollIntoView({ block: 'start' });
+        rulesText.focus();
+      },
+    };
     this.#els.instrBtn.classList.add('lsai-on');
     this.#els.area.hidden = true;
     this.#els.area.after(root);
@@ -436,7 +442,8 @@ export class Panel {
       saved = r.text;
       max = r.maxChars;
       text.value = r.text;
-      builtInText.textContent = r.builtIn;
+      maxRules = r.maxRules;
+      showRules(r.rules, r.rulesEdited);
       if (r.memoryPage) {
         const page = r.memoryPage;
         memory.append(
@@ -448,6 +455,7 @@ export class Panel {
       loaded = true;
       text.disabled = false;
       state.textContent = r.updatedAt ? `Last saved ${new Date(r.updatedAt).toLocaleString()}` : '';
+      refreshRules();
       text.focus();
     } catch (err) {
       const old = err instanceof BridgeError && err.status === 404;
@@ -493,13 +501,29 @@ export class Panel {
     this.#layout = layout;
     this.#focusTab = groups(layout)[0]?.active ?? null;
     this.#render();
+    void this.#inbox.refresh();
+  }
+
+  /** The default model changed. A tab that has its own stays as it is. */
+  defaultsChanged(): void {
+    for (const v of this.#views.values()) v.fillProviders();
+  }
+
+  /** The Inbox changed: an answer also means a new chat for the list. */
+  async inboxChanged(): Promise<void> {
+    await this.#started;
+    await this.#inbox.refresh();
+    const chats = await this.#d.bridge?.chats().catch(() => null);
+    if (chats) {
+      this.#chats = chats;
+      this.#fillChats();
+    }
   }
 
   destroy(): void {
     for (const v of this.#views.values()) v.destroy();
     this.#views.clear();
     this.#appChanges.clear();
-    this.#closeSettings?.();
   }
 
   /** An approval event from a connected app (main.ts follows those, even with the panel closed). */
@@ -542,6 +566,7 @@ export class Panel {
   #setup(title: string, lines: string[]): void {
     this.#els.status.textContent = title;
     this.#els.status.className = 'lsai-status lsai-bad';
+    this.#els.alert.textContent = title;
     const box = this.#h('div', 'lsai-setup');
     box.appendChild(this.#h('strong', undefined, title));
     for (const l of lines) box.appendChild(this.#h('div', 'lsai-mono', l));
@@ -581,12 +606,13 @@ export class Panel {
 
   #conn(s: ConnState): void {
     const el = this.#els.status;
+    this.#els.alert.textContent = s.state === 'retrying' ? `Reconnecting… ${s.error ?? ''}` : '';
     if (s.state === 'live') {
       this.#els.setup.hidden = true;
-      el.textContent = `● Connected${s.mode === 'proxy' ? ' (via Logseq)' : ''} · panel ${PANEL_VERSION} · bridge ${this.#bridgeVersion}`;
+      el.textContent = `Connected${s.mode === 'proxy' ? ' (via Logseq)' : ''} · panel ${PANEL_VERSION} · bridge ${this.#bridgeVersion}`;
       el.className = 'lsai-status lsai-good';
     } else if (s.state === 'retrying') {
-      el.textContent = `○ Reconnecting… ${s.error ?? ''}`;
+      el.textContent = `Reconnecting… ${s.error ?? ''}`;
       el.className = 'lsai-status lsai-bad';
     } else {
       el.textContent = 'Connecting…';
@@ -594,18 +620,25 @@ export class Panel {
     }
   }
 
+  /** Your chats in the sidebar. A dot: a reply is running, or something waits for you. */
   #fillChats(): void {
-    const s = this.#els.chatSelect;
-    s.replaceChildren();
-    const first = this.#h('option', undefined, 'Open a chat…');
-    first.value = '';
-    s.appendChild(first);
-    for (const c of this.#chats) {
-      const o = this.#h('option', undefined, c.title);
-      o.value = c.id;
-      s.appendChild(o);
-    }
-    s.value = '';
+    const needle = this.#els.search.value.trim().toLowerCase();
+    const views = [...this.#views.values()];
+    const rows = this.#chats
+      .filter((c) => c.title.toLowerCase().includes(needle))
+      .map((c) => {
+        const view = views.find((v) => v.tab.chatId === c.id);
+        const shown = this.#focused()?.tab.chatId === c.id;
+        const row = this.#nav('chat', c.title, c.title, () => {
+          void this.#openChat(c.id);
+          this.#closeSide();
+        });
+        row.classList.add('lsai-chat-row');
+        if (shown) row.classList.add('lsai-on');
+        if (view?.busy || view?.attention) row.appendChild(this.#h('span', 'lsai-dot'));
+        return row;
+      });
+    this.#els.chatList.replaceChildren(...rows);
   }
 
   // ---------- tabs and splits ----------
@@ -629,7 +662,10 @@ export class Panel {
       providers: () => this.#providers,
       onChange: () => this.#changed(),
       onFocus: () => {
+        if (this.#focusTab === tab.id) return;
         this.#focusTab = tab.id;
+        this.#markFocus();
+        this.#fillChats();
       },
       onChatCreated: (chat) => {
         this.#chats.unshift(chat);
@@ -641,10 +677,18 @@ export class Panel {
         for (const v of this.#views.values()) v.refreshPrefs();
       },
       onBridgeRestart: () => void this.#refreshVersion(),
+      onUsage: (u) => {
+        this.#usage = u;
+        for (const v of this.#views.values()) this.#paintUsage(v);
+      },
+      credits: () => this.#usage?.credits !== false,
+      openRules: () => void this.#openRules(),
     };
     const view = new ChatView(tab, this.#chats.find((c) => c.id === tab.chatId)?.title ?? 'New chat', deps);
     view.setPage(this.#page);
     view.fillProviders();
+    this.#paintUsage(view);
+    this.#paintDraft(view);
     this.#views.set(tab.id, view);
     return view;
   }
@@ -654,20 +698,24 @@ export class Panel {
     strip.setAttribute('role', 'tablist');
     for (const t of g.tabs) {
       const v = this.#view(t);
-      const el = this.#h('div', `lsai-tab${t.id === g.active ? ' lsai-on' : ''}${v.busy ? ' lsai-busy' : ''}${v.attention ? ' lsai-attn' : ''}`);
+      const el = this.#h('div', `lsai-tab${t.id === g.active ? ' lsai-on' : ''}${t.id === this.#focusTab ? ' lsai-focus' : ''}${v.busy ? ' lsai-busy' : ''}${v.attention ? ' lsai-attn' : ''}`);
       el.dataset.tab = t.id;
       el.title = v.attention ? `${v.title} (waiting for your approval)` : v.title;
       el.tabIndex = 0;
       el.setAttribute('role', 'tab');
       el.setAttribute('aria-selected', String(t.id === g.active));
-      el.append(this.#h('span', 'lsai-tab-label', v.title), this.#button('lsai-tab-close', '×', 'Close this tab', () => this.#closeTab(t.id)));
+      const close = this.#button('lsai-tab-close', '', 'Close this tab', () => this.#closeTab(t.id));
+      close.appendChild(icon(this.#doc, 'close', 12));
+      el.append(this.#h('span', 'lsai-tab-label', v.title), close);
       el.addEventListener('pointerdown', (e) => this.#pressTab(e, t));
       el.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && e.target === el) this.#showTab(t.id);
       });
       strip.appendChild(el);
     }
-    strip.appendChild(this.#button('lsai-tab-new', '＋', 'New chat in a new tab', () => this.#newTab(g.id)));
+    const add = this.#button('lsai-tab-new', '', 'New chat in a new tab', () => this.#newTab(g.id));
+    add.appendChild(icon(this.#doc, 'plus', 14));
+    strip.appendChild(add);
     return strip;
   }
 
@@ -737,6 +785,7 @@ export class Panel {
     this.#els.area.replaceChildren(this.#nodeEl(layout));
     for (const v of views) v.restoreScroll();
     typing?.focus();
+    this.#fillChats();
   }
 
   #save(): void {
@@ -746,7 +795,12 @@ export class Panel {
     this.#d.prefs.set({ layout: text });
   }
 
-  /** A tab's title, state or model changed: repaint the rows without touching the chats. */
+  /** Only the tab you're in looks selected: the others show which chat is open in their split, no more. */
+  #markFocus(): void {
+    for (const el of this.#els.area.querySelectorAll<HTMLElement>('.lsai-tab')) el.classList.toggle('lsai-focus', el.dataset.tab === this.#focusTab);
+  }
+
+  /** A tab's title, state or model changed: repaint the rows without touching the chats. A row that reads the same is left alone. */
   #changed(): void {
     const layout = this.#layout;
     if (!layout) return;
@@ -754,9 +808,12 @@ export class Panel {
       const old = this.#strips.get(g.id);
       if (!old) continue;
       const strip = this.#strip(g);
+      if (strip.isEqualNode(old)) continue;
       old.replaceWith(strip);
       this.#strips.set(g.id, strip);
     }
+    for (const v of this.#views.values()) this.#paintDraft(v);
+    this.#fillChats();
     this.#save();
   }
 
@@ -766,10 +823,14 @@ export class Panel {
     this.#save();
   }
 
+  /** Every tab of a split is already in place, so this only changes which one shows. Nothing else is touched. */
   #showTab(id: string): void {
     if (!this.#layout) return;
     this.#focusTab = id;
-    this.#commit(activate(this.#layout, id));
+    const layout = activate(this.#layout, id);
+    this.#layout = layout;
+    for (const g of groups(layout)) for (const t of g.tabs) this.#view(t).setVisible(t.id === g.active);
+    this.#changed();
     this.#views.get(id)?.focus();
   }
 
