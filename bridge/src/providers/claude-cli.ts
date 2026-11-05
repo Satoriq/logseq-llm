@@ -9,7 +9,7 @@ import { log } from '../log.ts';
 import { MCP_SERVER_NAME } from '../mcp/endpoint.ts';
 import type { McpSessions } from '../mcp/endpoint.ts';
 import { CONSULT_PROMPT } from './types.ts';
-import type { ConsultRequest, Effort, ModelInfo, Provider, TurnInfo, TurnMode, TurnRequest, TurnResult } from './types.ts';
+import type { ConsultRequest, Effort, ModelInfo, PlanUsage, Provider, TurnInfo, TurnMode, TurnRequest, TurnResult } from './types.ts';
 
 /**
  * Claude through the user's own, unmodified `claude` binary (Pro plan), headless.
@@ -24,12 +24,35 @@ const CONSULT_TIMEOUT_MS = 5 * 60_000;
 
 const ALL_EFFORTS: Effort[] = ['auto', 'low', 'medium', 'high', 'xhigh', 'max'];
 
+/**
+ * The ids are claude's aliases, which move to each new model. The labels say where they point:
+ * checked against claude 2.1.317 from its init message, so check again when a new model comes out.
+ * The first is what anything with no choice of its own uses.
+ */
 export const CLAUDE_MODELS: ModelInfo[] = [
-  { id: 'sonnet', label: 'Sonnet (latest)', efforts: ALL_EFFORTS },
-  { id: 'opus', label: 'Opus (latest)', efforts: ALL_EFFORTS },
-  { id: 'haiku', label: 'Haiku (latest)', efforts: ALL_EFFORTS },
-  { id: 'fable', label: 'Fable (latest)', efforts: ALL_EFFORTS },
+  { id: 'opus', label: 'Opus 5.5', efforts: ALL_EFFORTS },
+  { id: 'sonnet', label: 'Sonnet 5.5', efforts: ALL_EFFORTS },
+  { id: 'haiku', label: 'Haiku 5.5', efforts: ALL_EFFORTS },
+  { id: 'fable', label: 'Fable 5.1', efforts: ALL_EFFORTS },
 ];
+
+/** The one model here with a fast mode. */
+const FAST_MODEL = 'opus';
+
+type UsageWindow = { status?: unknown; utilization?: unknown; resetsAt?: unknown };
+
+/** A rate_limit_event, as the panel shows it. The window closest to its limit is the one that matters. */
+export function planUsage(info: Record<string, unknown>): PlanUsage {
+  const windows = Object.entries((info.unifiedWindows ?? {}) as Record<string, UsageWindow>).filter(([, w]) => typeof w?.utilization === 'number');
+  const [name, worst] = windows.sort(([, a], [, b]) => (b.utilization as number) - (a.utilization as number))[0] ?? [info.rateLimitType, info as UsageWindow];
+  return {
+    status: String(info.status ?? 'unknown'),
+    ...(typeof name === 'string' ? { window: name } : {}),
+    ...(typeof worst?.utilization === 'number' ? { used: worst.utilization } : {}),
+    ...(typeof worst?.resetsAt === 'number' ? { resetsAt: worst.resetsAt } : {}),
+    ...(info.overageStatus === 'rejected' ? { credits: false } : {}),
+  };
+}
 
 export type ClaudeCliOptions = {
   bin: string;
@@ -66,6 +89,12 @@ export function claudeArgs(o: {
   restricted: boolean;
   /** Turn on claude's WebSearch tool (and only that built-in tool) for this turn. */
   web?: boolean;
+  /** A checked model id: see TurnRunner.start. */
+  fallback?: string | undefined;
+  /** One of COMPACT_SIZES: see the server's parseOptions. */
+  compact?: string | undefined;
+  /** Costs real money, so it only goes with a model that has it: on any other, claude would switch to Opus. */
+  fast?: boolean | undefined;
 }): string[] {
   const args = [
     '-p',
@@ -87,6 +116,9 @@ export function claudeArgs(o: {
     '--system-prompt-snapshot', 'off',
     '--model', o.model,
     ...(o.effort !== 'auto' ? ['--effort', o.effort] : []),
+    ...(o.fallback && o.fallback !== o.model ? ['--fallback-model', o.fallback] : []),
+    ...(o.compact ? ['--autocompact', o.compact] : []),
+    ...(o.fast && o.model === FAST_MODEL ? ['--settings', JSON.stringify({ fastMode: true })] : []),
     ...(o.resume ? ['--resume', o.sessionId] : ['--session-id', o.sessionId]),
   ];
   return args;
@@ -147,7 +179,7 @@ export function todayLine(now = new Date(), web = false): string {
   const p = (n: number): string => String(n).padStart(2, '0');
   const day = now.toLocaleDateString('en-US', { weekday: 'long' });
   const date = `${day} ${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}, ${p(now.getHours())}:${p(now.getMinutes())} local time`;
-  return `(Today is ${date}. Web search: ${web ? 'on for this message' : 'off; the user can turn it on with the 🌐 button'}.)`;
+  return `(Today is ${date}. Web search: ${web ? 'on for this message' : 'off; the user can turn it on in the + menu'}.)`;
 }
 
 export class ClaudeCliProvider implements Provider {
@@ -228,7 +260,8 @@ export class ClaudeCliProvider implements Provider {
     const mcp = o.sessions.create(req.chatId, req.turnId, 'cloud', req.mode, req.options?.auto);
     const mcpConfigPath = join(o.runDir, `mcp-${req.turnId}.json`);
     const systemPromptFile = join(o.runDir, `system-${req.turnId}.md`);
-    await writeFile(systemPromptFile, await o.systemPrompt(turn), { mode: 0o600 });
+    const forThisChat = req.options?.instructions;
+    await writeFile(systemPromptFile, `${await o.systemPrompt(turn)}${forThisChat ? `\n\n# Instructions for this chat\n\n${forThisChat}` : ''}`, { mode: 0o600 });
     const toolNames = o.toolNames(req.mode);
     const expectedTools = new Set(toolNames.map((n) => `mcp__${MCP_SERVER_NAME}__${n}`));
     if (web) expectedTools.add(WEB_TOOL);
@@ -257,6 +290,9 @@ export class ClaudeCliProvider implements Provider {
       resume,
       restricted: o.restricted,
       web,
+      fallback: req.options?.fallback,
+      compact: req.options?.compact,
+      fast: req.options?.fast,
     });
 
     let failure: string | null = null;
@@ -360,8 +396,13 @@ export class ClaudeCliProvider implements Provider {
         return;
       }
       if (ev.type === 'rate_limit_event') {
-        const info = ev.rate_limit_info as { status?: unknown } | undefined;
-        if (info && info.status !== 'allowed') req.emit({ type: 'notice', message: `Claude usage limit: ${String(info.status)}` });
+        const info = ev.rate_limit_info as Record<string, unknown> | undefined;
+        if (info) req.emit({ type: 'plan.usage', ...planUsage(info) });
+        return;
+      }
+      // Claude's own word for something you should know, such as fast mode running out of credits.
+      if (ev.type === 'system' && ev.subtype === 'notification' && typeof ev.text === 'string') {
+        req.emit({ type: 'notice', message: ev.text.slice(0, 300) });
         return;
       }
       if (ev.type === 'result') result = ev;
@@ -412,6 +453,6 @@ export class ClaudeCliProvider implements Provider {
     const usage = r.usage as Record<string, unknown> | undefined;
     const nums: Record<string, number> = {};
     for (const [k, v] of Object.entries(usage ?? {})) if (typeof v === 'number') nums[k] = v;
-    return { stopReason: 'end', usage: nums };
+    return { stopReason: 'end', usage: nums, ...(usage?.speed === 'fast' ? { fast: true } : {}) };
   }
 }

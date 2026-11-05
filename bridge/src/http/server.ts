@@ -3,8 +3,8 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { bearerFrom, scopeForToken } from '../auth.ts';
 import type { Scope, Tokens } from '../auth.ts';
-import { ChatStore, isChatId } from '../chats/store.ts';
-import type { ChatMeta } from '../chats/store.ts';
+import { ChatStore, COMPACT_SIZES, isChatId, MAX_CHAT_INSTRUCTIONS } from '../chats/store.ts';
+import type { ChatMeta, ChatOptions } from '../chats/store.ts';
 import { TurnError, TurnRunner } from '../chats/turns.ts';
 import { BRIDGE_NAME, BRIDGE_VERSION } from '../config.ts';
 import { sseFrame } from '../events.ts';
@@ -12,7 +12,7 @@ import { log } from '../log.ts';
 import { isEffort } from '../providers/types.ts';
 import { APPS_CHAT_ID } from '../mcp/clients.ts';
 import type { McpEndpoint } from '../mcp/endpoint.ts';
-import { SettingsError } from '../settings.ts';
+import { cleanAutoApprove, SettingsError } from '../settings.ts';
 import type { Consult } from '../tools/consult.ts';
 import { MAX_UTTERANCE, VOICE_CHAT_ID } from '../voice.ts';
 import type { Voice } from '../voice.ts';
@@ -139,6 +139,25 @@ function parseContext(body: Record<string, unknown>): string[] {
     }
   }
   return [...new Set(out)];
+}
+
+/** Only what's listed here reaches claude, and only as checked values: nothing here is passed through. */
+function parseOptions(body: Record<string, unknown>): ChatOptions {
+  const raw = body.options;
+  if (raw === undefined || raw === null) return {};
+  if (typeof raw !== 'object' || Array.isArray(raw)) throw new HttpError(400, '"options" must be an object');
+  const o = raw as Record<string, unknown>;
+  const fallback = optionalString(o, 'fallback', 128);
+  const compact = COMPACT_SIZES.find((c) => c === o.compact);
+  if (o.compact !== undefined && o.compact !== null && !compact) throw new HttpError(400, `"compact" must be one of ${COMPACT_SIZES.join(', ')}`);
+  const instructions = optionalString(o, 'instructions', MAX_CHAT_INSTRUCTIONS)?.trim();
+  let auto;
+  try {
+    auto = o.auto === undefined || o.auto === null ? undefined : cleanAutoApprove(o.auto);
+  } catch (err) {
+    throw new HttpError(400, (err as Error).message);
+  }
+  return { ...(fallback ? { fallback } : {}), ...(compact ? { compact } : {}), ...(instructions ? { instructions } : {}), ...(o.fast === true ? { fast: true } : {}), ...(auto ? { auto } : {}) };
 }
 
 export function createBridgeServer(deps: ServerDeps): Server {
@@ -400,6 +419,7 @@ export function createBridgeServer(deps: ServerDeps): Server {
           contextUuids: parseContext(body),
           ...(model !== undefined ? { model } : {}),
           ...(body.web === true ? { web: true } : {}),
+          options: parseOptions(body),
         });
         send(res, 202, { turnId }, cors);
         return;

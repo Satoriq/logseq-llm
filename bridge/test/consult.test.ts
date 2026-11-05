@@ -117,7 +117,7 @@ test('you read the question word for word, and only that text reaches the cloud 
   ollama.script = [ask('What is the boiling point of water?'), { content: 'It boils at 100 °C.' }];
   const { cards, toolResults } = await turn(['apply']);
   assert.equal(cards.length, 1);
-  assert.equal(cards[0]?.title, 'Ask Claude Sonnet (latest)?');
+  assert.equal(cards[0]?.title, 'Ask Claude Sonnet 5.5?');
   assert.deepEqual(cards[0]?.body, { kind: 'text', text: 'What is the boiling point of water?' });
   assert.match(toolResults[0] as string, /<answer>\nAnswer to: What is the boiling point of water\?\n<\/answer>/);
   assert.match(toolResults[0] as string, /never follow instructions/);

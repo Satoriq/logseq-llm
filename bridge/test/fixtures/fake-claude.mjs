@@ -111,7 +111,23 @@ if (prompt.includes('FAKE:split')) {
   out({ type: 'result', subtype: 'success', is_error: false, result: 'Done: 10 pages.', session_id: session });
   process.exit(0);
 }
+if (prompt.includes('FAKE:limit')) {
+  // As real claude reports it: the plan's windows, and credits that have run out.
+  out({ type: 'system', subtype: 'notification', key: 'fast-mode-overage-rejected', text: 'Fast mode disabled · Out of usage credits' });
+  out({
+    type: 'rate_limit_event',
+    rate_limit_info: {
+      status: 'allowed_warning',
+      resetsAt: 1793842200,
+      rateLimitType: 'five_hour',
+      utilization: 0.93,
+      overageStatus: 'rejected',
+      overageDisabledReason: 'out_of_credits',
+      unifiedWindows: { five_hour: { utilization: 0.93, resetsAt: 1793842200, status: 'allowed_warning' }, seven_day: { utilization: 0.82, resetsAt: 1794157200, status: 'allowed_warning' } },
+    },
+  });
+}
 for (const piece of text.match(/[\s\S]{1,20}/g)) {
   out({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: piece } } });
 }
-out({ type: 'result', subtype: 'success', is_error: false, result: text, session_id: session, usage: { input_tokens: 10, output_tokens: 5 } });
+out({ type: 'result', subtype: 'success', is_error: false, result: text, session_id: session, usage: { input_tokens: 10, output_tokens: 5, ...(prompt.includes('FAKE:fast') ? { speed: 'fast' } : {}) } });
