@@ -3,16 +3,16 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import type { ApprovalRequest } from '../src/approvals.ts';
-import { mergeConfig, defaultConfig } from '../src/config.ts';
-import { GraphReader } from '../src/graph/reader.ts';
-import { Policy } from '../src/policy/policy.ts';
-import { parseRules } from '../src/policy/rules.ts';
-import { parseDateTime, parseDay } from '../src/tools/properties.ts';
-import { readTools } from '../src/tools/read.ts';
-import type { PropertyMode } from '../src/tools/read.ts';
-import type { ToolContext, ToolDef } from '../src/tools/registry.ts';
-import { writeTools } from '../src/tools/write.ts';
+import type { ApprovalRequest } from '../src/approvals/approval-queue/index.ts';
+import { mergeConfig, defaultConfig } from '../src/configuration/bridge-configuration/index.ts';
+import { GraphReader } from '../src/graph/graph-reader/index.ts';
+import { Policy } from '../src/policy/privacy-policy/index.ts';
+import { parseRules } from '../src/policy/privacy-rules/index.ts';
+import { parseDateTime, parseDay } from '../src/tools/graph-properties.ts';
+import { readTools } from '../src/tools/graph-read-tools.ts';
+import type { PropertyMode } from '../src/tools/graph-read-tools.ts';
+import type { ToolContext, ToolDef } from '../src/tools/tool-contracts/index.ts';
+import { writeTools } from '../src/tools/graph-write-tools/index.ts';
 import { DEADLINE_MS, FakeLogseq, P, parseEdn } from './fixtures/fake-graph.ts';
 
 const BLOCK = '00000000-0000-4000-8000-000000000238';
@@ -70,9 +70,13 @@ test('properties: every type is read; public built-ins yes, internal ones no', a
 test('reads show property names by default and values when asked; hidden links stay hidden', async () => {
   const { read } = await setup();
   const plain = await read('get_page', { title: 'Props Test' });
-  assert.match(plain, /- Ship the release {2}\(props: Priority, Deadline, rating, done, project, due, website, summary\) {2}\[id:/);
+  assert.match(plain, /- Ship the release {2}\(props: Priority, Deadline, rating, done, project, due, website, summary\)$/m);
+  assert.doesNotMatch(plain, /\[id:/, 'ordinary reads do not spend context on tool handles');
   assert.doesNotMatch(plain, /::/, 'no values unless asked');
   assert.doesNotMatch(plain, /Secret/);
+
+  const withIds = await read('get_page', { title: 'Props Test', include_ids: true });
+  assert.match(withIds, /- Ship the release {2}\(props: Priority, Deadline, rating, done, project, due, website, summary\) {2}\[id:/);
 
   const full = await read('get_page', { title: 'Props Test', properties: true });
   for (const line of [
@@ -194,7 +198,6 @@ test('update_blocks refuses privacy settings, unknown properties and bad values'
   await assert.rejects(run({ set_properties: { 'ai-access': 'cloud-ok' } }), /privacy settings/);
   await assert.rejects(run({ remove_properties: ['ai-access'] }), /privacy settings/);
   await assert.rejects(run({ set_properties: { rating: 3 } }), /privacy settings/, 'properties named in rules are the user\'s');
-  await assert.rejects(run({ add_tags: ['private'] }), /privacy tags/);
   await assert.rejects(run({ set_properties: { nope: 'x' } }), /no property "nope"/);
   await assert.rejects(run({ set_properties: { priority: 'urgent' } }), /one of: Low, Medium, High/);
   await assert.rejects(run({ set_properties: { done: 'maybe' } }), /true or false/);
@@ -207,12 +210,29 @@ test('update_blocks refuses privacy settings, unknown properties and bad values'
   await assert.rejects(run({ remove_properties: ['status'] }), /keeps a status/);
   await assert.rejects(run({ set_properties: { rating: [1, 2] } }), /privacy settings/);
   await assert.rejects(run({ remove_properties: ['nope'] }), /no property "nope"/);
-  assert.equal(s.fake.writes.length, 0);
+  assert.match((await run({ add_tags: ['private'] })).text, /^Applied/, 'a restrictive privacy tag may be added');
+  assert.equal(s.fake.writes.length, 1, 'the one allowed restrictive tag is the only write');
   // A local model sees #private blocks, but may not drop the tag from their text.
   const priv = '00000000-0000-4000-8000-000000000213';
   await assert.rejects(s.tool('update_blocks').run({ edits: [{ uuid: priv, content: 'Private child' }] }, ctx('local').c), /drops #private/);
   await assert.rejects(s.tool('update_blocks').run({ edits: [{ uuid: priv, remove_tags: ['private'] }] }, ctx('local').c), /privacy tags/);
   assert.match((await s.tool('update_blocks').run({ edits: [{ uuid: priv, content: 'Private child, edited #private' }] }, ctx('local').c)).text, /^Applied/);
+});
+
+test('tag, property, and node discovery remain privacy-filtered', async () => {
+  const { read } = await setup();
+  // A tag that is itself a privacy rule is hidden like its notes: a cloud model doesn't learn it
+  // exists (it can still add it when asked, which only tightens privacy; see the test above).
+  assert.doesNotMatch(await read('search_tags', { query: 'priv' }), /tag #private/);
+  const listedTags = await read('list_tags', { limit: 20 });
+  assert.doesNotMatch(listedTags, /tag #private/);
+  assert.match(listedTags, /tag #/, 'other tags are still listed');
+  const properties = await read('search_properties', { query: 'rat' });
+  assert.match(properties, /property rating — number/);
+  assert.doesNotMatch(await read('search_properties', { query: 'ai-access' }), /ai-access/, 'the privacy control itself is never discovered');
+  const nodes = await read('list_nodes', { tags: ['private'], limit: 50 });
+  assert.doesNotMatch(nodes, /This one is secret|Private child/, 'cloud discovery does not leak private tag matches');
+  assert.doesNotMatch(await read('list_nodes', { limit: 100 }), /property ai-access/, 'broad node discovery does not bypass the access-property guard');
 });
 
 test('date parsing helpers', () => {

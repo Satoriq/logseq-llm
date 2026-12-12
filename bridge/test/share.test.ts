@@ -3,11 +3,11 @@ import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { AuditLog } from '../src/audit.ts';
-import { ChatStore, messageText } from '../src/chats/store.ts';
-import type { Locality } from '../src/chats/store.ts';
-import { TurnError, TurnRunner } from '../src/chats/turns.ts';
-import type { Provider, TurnRequest } from '../src/providers/types.ts';
+import { AuditLog } from '../src/observability/audit-log/index.ts';
+import { ChatStore, messageText } from '../src/chats/chat-store/index.ts';
+import type { Locality } from '../src/chats/chat-store/index.ts';
+import { TurnError, TurnRunner } from '../src/chats/turn-runner/index.ts';
+import type { Provider, TurnRequest } from '../src/providers/provider-types.ts';
 
 async function setup() {
   const dir = await mkdtemp(join(tmpdir(), 'lsai-share-'));
@@ -123,4 +123,19 @@ test('an unknown provider is refused, and the audit log holds the answer but no 
   assert.ok(!log.includes('very private'));
   const answers = log.trim().split('\n').map((l) => JSON.parse(l)).filter((l) => l.kind === 'consent');
   assert.deepEqual(answers.map((a) => [a.provider, a.outcome]), [['claude', 'shared 2 messages'], ['gpt', 'not shared']]);
+});
+
+test('a chat carried over from browser-local stays local until you share it with a cloud model', async () => {
+  const { turns, store, seen } = await setup();
+  const imported = await store.create('carried over');
+  for (const [role, text] of [['user', 'what is in my salary notes?'], ['assistant', 'Your #private note says 5,000.']] as const) {
+    await store.append(imported.id, { role, parts: [{ type: 'text', text }], meta: { locality: 'local', provider: 'browser-local' } });
+  }
+  assert.deepEqual(await turns.shareState(imported.id, 'claude'), { ask: true, unseen: 2, local: true });
+  assert.equal((await turns.shareState(imported.id, 'ollama')).ask, false, 'a local Bridge model may see it');
+  await (await turns.start(imported.id, { text: 'go on', providerId: 'claude', model: 'm', effort: 'auto', contextUuids: [] })).done;
+  assert.deepEqual(seen.get('claude'), ['go on'], 'without a yes, Claude sees only what was said to it');
+  await turns.share(imported.id, 'claude', true);
+  await (await turns.start(imported.id, { text: 'and now?', providerId: 'claude', model: 'm', effort: 'auto', contextUuids: [] })).done;
+  assert.equal(seen.get('claude')?.[1], 'Your #private note says 5,000.', 'after yes, the earlier messages go along');
 });

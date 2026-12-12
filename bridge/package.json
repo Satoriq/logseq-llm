@@ -11,7 +11,12 @@
     "start": "node bin/logseq-ai-bridge.ts start",
     "doctor": "node bin/logseq-ai-bridge.ts doctor",
     "token": "node bin/logseq-ai-bridge.ts token",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "node --test \"test/**/*.test.ts\""
+  },
+  "devDependencies": {
+    "@types/node": "26.6.6",
+    "typescript": "5.9.3"
   },
   "license": "MIT"
 }

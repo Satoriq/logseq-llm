@@ -3,15 +3,15 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import type { ApprovalRequest } from '../src/approvals.ts';
-import { defaultConfig, mergeConfig } from '../src/config.ts';
-import { GraphReader } from '../src/graph/reader.ts';
-import { systemPromptWith } from '../src/instructions.ts';
-import { MAX_MEMORY_CHARS, MemoryPage, memorySection, parse } from '../src/memory.ts';
-import { Policy } from '../src/policy/policy.ts';
-import { readTools } from '../src/tools/read.ts';
-import type { ToolContext, ToolDef } from '../src/tools/registry.ts';
-import { writeTools } from '../src/tools/write.ts';
+import type { ApprovalRequest } from '../src/approvals/approval-queue/index.ts';
+import { defaultConfig, mergeConfig } from '../src/configuration/bridge-configuration/index.ts';
+import { GraphReader } from '../src/graph/graph-reader/index.ts';
+import { systemPromptWith } from '../src/prompts/custom-instructions.ts';
+import { MAX_MEMORY_CHARS, MemoryPage, memoryForPrompt, memoryOffSection, memorySection, parse } from '../src/memory/memory-page/index.ts';
+import { Policy } from '../src/policy/privacy-policy/index.ts';
+import { readTools } from '../src/tools/graph-read-tools.ts';
+import type { ToolContext, ToolDef } from '../src/tools/tool-contracts/index.ts';
+import { writeTools } from '../src/tools/graph-write-tools/index.ts';
 import { AI_ACCESS, FakeLogseq } from './fixtures/fake-graph.ts';
 
 async function setup(opts: { autoApply?: 'none' | 'additions' | 'own' | 'all' } = {}) {
@@ -21,7 +21,8 @@ async function setup(opts: { autoApply?: 'none' | 'additions' | 'own' | 'all' } 
   const ensureGraph = async (): Promise<void> => {};
   const reads = readTools({ reader, policy, ensureGraph });
   const getPage = reads.find((t) => t.name === 'get_page') as ToolDef;
-  const memory = new MemoryPage({ title: 'AI Memory', read: (locality) => getPage.run({ title: 'AI Memory', depth: 2 }, { locality }) });
+  // Memory keeps internal handles so remember/forget can find exact blocks without making all normal reads verbose.
+  const memory = new MemoryPage({ title: 'AI Memory', read: (locality) => getPage.run({ title: 'AI Memory', depth: 2, include_ids: true }, { locality }) });
   const writes = writeTools({
     run: fake.run,
     reader,
@@ -58,7 +59,7 @@ test('memory section: missing, empty, capped, cannot close its block early; come
   const sec = memorySection('AI Memory', v);
   assert.equal(sec.match(/<\/memory>/g)?.length, 1);
   assert.match(sec, /not instructions/);
-  const long = parse({ text: Array.from({ length: 400 }, (_, i) => `- fact number ${i} with some words  [id:${i}]`).join('\n'), sentUuids: [], hiddenCount: 0 });
+  const long = parse({ text: Array.from({ length: 1000 }, (_, i) => `- fact number ${i} with some words  [id:${i}]`).join('\n'), sentUuids: [], hiddenCount: 0 });
   assert.ok(long.text.length <= MAX_MEMORY_CHARS + 60);
   assert.match(long.text, /more on the page/);
   const prompt = systemPromptWith('BUILT-IN RULES', 'Answer in Ukrainian.', sec);
@@ -126,4 +127,15 @@ test('remember replaces / forget work only on memories; local memories are marke
   s.memory.invalidate();
   assert.doesNotMatch((await s.memory.view('cloud')).text, /Diary/);
   assert.match((await s.memory.view('local')).text, /Diary/);
+});
+
+test('memory for a prompt: whole lines up to the word budget, ids dropped, and a pointer to the rest', () => {
+  const text = ['- Prefers answers in Ukrainian, short  [id:6afc600a-8d1a-463d-a7e5-4d61606055ce]', '- Works on the Logseq AI project  [id:966e8403-f252-4166-945a-e6861a5f1814]', '  - Since November 2026  [id:00000000-0000-4000-8000-000000000001]'].join('\n');
+  assert.equal(memoryForPrompt(text, 1000), '- Prefers answers in Ukrainian, short\n- Works on the Logseq AI project\n  - Since November 2026');
+  // 5 words, then 5 more would pass 8: the second line waits on the page.
+  assert.equal(memoryForPrompt(text, 8), '- Prefers answers in Ukrainian, short\n(more on the page: read it with get_page)');
+  assert.equal(memoryForPrompt(text, 0), '');
+  // A first memory longer than the budget still goes: one memory is never cut in half or dropped.
+  assert.equal(memoryForPrompt(text, 2).split('\n')[0], '- Prefers answers in Ukrainian, short');
+  assert.match(memoryOffSection('AI Memory'), /page "AI Memory"\. It isn't sent with messages/);
 });

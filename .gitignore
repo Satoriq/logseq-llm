@@ -1,6 +1,11 @@
 node_modules/
 .DS_Store
 plugin/build/
+plugin/bridge/
+plugin/core/
+plugin/release/
+plugin/test-results/
+plugin/playwright-report/
 *.log
 
 voice/.build/

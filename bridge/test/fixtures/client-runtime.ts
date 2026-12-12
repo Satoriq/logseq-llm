@@ -1,18 +1,18 @@
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createRuntime } from '../../src/app.ts';
-import type { Graph, Runtime } from '../../src/app.ts';
-import { loadOrCreateTokens } from '../../src/auth.ts';
-import type { Tokens } from '../../src/auth.ts';
-import { dataPaths, defaultConfig, ensureDataDirs, mergeConfig } from '../../src/config.ts';
-import type { DataPaths } from '../../src/config.ts';
-import { GraphReader } from '../../src/graph/reader.ts';
-import { connectClient, readClientTokens } from '../../src/mcp/clients.ts';
-import { Policy } from '../../src/policy/policy.ts';
-import { LogseqCli } from '../../src/tools/cli.ts';
-import { GraphGuard, readTools } from '../../src/tools/read.ts';
-import type { ToolDef } from '../../src/tools/registry.ts';
+import { createRuntime } from '../../src/application/bridge-runtime/index.ts';
+import type { Graph, Runtime } from '../../src/application/bridge-runtime/index.ts';
+import { loadOrCreateTokens } from '../../src/security/token-authentication/index.ts';
+import type { Tokens } from '../../src/security/token-authentication/index.ts';
+import { dataPaths, defaultConfig, ensureDataDirs, mergeConfig } from '../../src/configuration/bridge-configuration/index.ts';
+import type { DataPaths } from '../../src/configuration/bridge-configuration/index.ts';
+import { GraphReader } from '../../src/graph/graph-reader/index.ts';
+import { connectClient, readClientTokens } from '../../src/mcp/client-connections/index.ts';
+import { Policy } from '../../src/policy/privacy-policy/index.ts';
+import { LogseqCli } from '../../src/tools/logseq-cli/index.ts';
+import { GraphGuard, readTools } from '../../src/tools/graph-read-tools.ts';
+import type { ToolDef } from '../../src/tools/tool-contracts/index.ts';
 import { FakeLogseq } from './fake-graph.ts';
 
 /** Stands in for a write tool: shows a card, then reports the answer the way the real ones do. */

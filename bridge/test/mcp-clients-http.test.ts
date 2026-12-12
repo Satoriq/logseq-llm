@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { request } from 'node:http';
 import { PassThrough } from 'node:stream';
 import { after, before, test } from 'node:test';
-import type { Runtime } from '../src/app.ts';
-import { shutdown } from '../src/http/server.ts';
-import { APPS_CHAT_ID } from '../src/mcp/clients.ts';
-import { BRIDGE_DOWN, NOT_CONNECTED, runStdio } from '../src/mcp/stdio.ts';
+import type { Runtime } from '../src/application/bridge-runtime/index.ts';
+import { shutdown } from '../src/http/bridge-http-server/index.ts';
+import { APPS_CHAT_ID } from '../src/mcp/client-connections/index.ts';
+import { BRIDGE_DOWN, NOT_CONNECTED, runStdio } from '../src/mcp/stdio-adapter/index.ts';
 import { clientRuntime } from './fixtures/client-runtime.ts';
 
 let rt: Runtime;

@@ -3,12 +3,12 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { AuditLog } from '../src/audit.ts';
-import { ChatStore, messageText, transcriptFor } from '../src/chats/store.ts';
-import type { Locality, StoredMessage } from '../src/chats/store.ts';
-import { TurnRunner } from '../src/chats/turns.ts';
-import { handoff } from '../src/providers/claude-cli.ts';
-import type { Provider, TurnRequest } from '../src/providers/types.ts';
+import { AuditLog } from '../src/observability/audit-log/index.ts';
+import { ChatStore, messageText, transcriptFor } from '../src/chats/chat-store/index.ts';
+import type { Locality, StoredMessage } from '../src/chats/chat-store/index.ts';
+import { TurnRunner } from '../src/chats/turn-runner/index.ts';
+import { handoff } from '../src/providers/claude-cli-provider/index.ts';
+import type { Provider, TurnRequest } from '../src/providers/provider-types.ts';
 
 function msg(role: 'user' | 'assistant', text: string, meta: StoredMessage['meta']): StoredMessage {
   return { id: text, role, ts: 0, parts: [{ type: 'text', text }], ...(meta ? { meta } : {}) };
@@ -80,6 +80,43 @@ test('every provider gets the filtered transcript, whatever it does with it', as
   await say('three', 'cloudy');
   assert.deepEqual(seen.get('cloudy'), ['one', 'reply from cloudy', 'three']);
   assert.deepEqual(seen.get('localy'), ['one', 'reply from cloudy', 'two, with a private note']);
+});
+
+test('visible activity survives a fresh store and is deleted with its chat', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'lsai-activity-'));
+  const store = new ChatStore(dir);
+  const provider: Provider = {
+    id: 'localy',
+    label: 'localy',
+    locality: 'local',
+    models: async () => [{ id: 'm', label: 'm', efforts: ['auto'] }],
+    runTurn: async (req: TurnRequest) => {
+      req.emit({ type: 'thinking.delta', text: 'internal stream only' });
+      req.emit({ type: 'tool.start', callId: 'read-1', name: 'read_page', label: 'reading page "Plan"' });
+      req.emit({ type: 'tool.end', callId: 'read-1', ok: true, summary: 'read' });
+      req.emit({ type: 'text.delta', text: 'Saved response text.' });
+      return { stopReason: 'end' };
+    },
+  };
+  const turns = new TurnRunner({ store, providers: [provider], audit: new AuditLog(join(dir, 'audit.jsonl')), epoch: 'activity-epoch' });
+  const chat = await store.create('activity');
+  await (await turns.start(chat.id, { text: 'do it', providerId: 'localy', model: 'm', effort: 'auto', contextUuids: [] })).done;
+
+  const expected = ['turn.start', 'tool.start', 'tool.end', 'turn.trace', 'turn.end'];
+  const activity = await store.activities(chat.id);
+  assert.deepEqual(activity.map((event) => event.type), expected);
+  assert.equal(activity[0]?.epoch, 'activity-epoch');
+  assert.equal(activity.at(-1)?.data.stopReason, 'end');
+  assert.equal(typeof activity.at(-1)?.data.elapsedMs, 'number');
+  const trace = activity.find((event) => event.type === 'turn.trace')?.data.trace;
+  assert.ok(trace);
+  assert.ok(!JSON.stringify(trace).includes('internal stream only'), 'the durable inspector receipt never copies thinking text');
+
+  // A fresh store simulates closing and reopening Logseq/the bridge.
+  const reopened = new ChatStore(dir);
+  assert.deepEqual((await reopened.activities(chat.id)).map((event) => event.type), expected);
+  await reopened.remove(chat.id);
+  assert.deepEqual(await reopened.activities(chat.id), []);
 });
 
 test('handoff: a long chat goes whole, however many messages and however long', () => {

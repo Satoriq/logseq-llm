@@ -3,17 +3,19 @@ import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
-import { AuditLog } from '../src/audit.ts';
-import type { StoredMessage } from '../src/chats/store.ts';
-import { API_PROVIDER_IDS, defaultConfig, mergeConfig } from '../src/config.ts';
-import { EventLog } from '../src/events.ts';
-import { GraphReader } from '../src/graph/reader.ts';
-import { Policy } from '../src/policy/policy.ts';
-import { API_PRESETS, ApiProvider } from '../src/providers/api.ts';
-import type { ApiPreset } from '../src/providers/api.ts';
-import type { Effort, ProviderEvent } from '../src/providers/types.ts';
-import { GraphGuard, readTools } from '../src/tools/read.ts';
-import { ToolRunner } from '../src/tools/runner.ts';
+import { AuditLog } from '../src/observability/audit-log/index.ts';
+import type { StoredMessage } from '../src/chats/chat-store/index.ts';
+import { API_PROVIDER_IDS, defaultConfig, mergeConfig } from '../src/configuration/bridge-configuration/index.ts';
+import { EventLog } from '../src/chats/chat-event-log/index.ts';
+import { GraphReader } from '../src/graph/graph-reader/index.ts';
+import { Policy } from '../src/policy/privacy-policy/index.ts';
+import { API_PRESETS, ApiProvider } from '../src/providers/api-provider/index.ts';
+import type { ApiPreset } from '../src/providers/api-provider/index.ts';
+import { OpenRouterModelCatalog } from '../src/providers/openrouter-catalog/index.ts';
+import type { Effort, ProviderEvent } from '../src/providers/provider-types.ts';
+import { isEffort } from '../src/providers/provider-utils.ts';
+import { GraphGuard, readTools } from '../src/tools/graph-read-tools.ts';
+import { ToolRunner } from '../src/tools/tool-runner/index.ts';
 import { FakeApi } from './fixtures/fake-api.ts';
 import { FakeLogseq, sampleEntities } from './fixtures/fake-graph.ts';
 
@@ -37,7 +39,14 @@ before(async () => {
 after(() => api.stop());
 beforeEach(() => api.reset());
 
-const preset = (id: string): ApiPreset => ({ ...(API_PRESETS.find((p) => p.id === id) as ApiPreset), url });
+const preset = (id: string): ApiPreset => {
+  const selectedPreset = API_PRESETS.find((providerPreset) => providerPreset.id === id) as ApiPreset;
+  return {
+    ...selectedPreset,
+    url,
+    ...(id === 'openrouter' ? { modelCatalog: new OpenRouterModelCatalog(`${url}/models`) } : {}),
+  };
+};
 
 function provider(id: string, over: { key?: string | null; extraModels?: string[]; context?: string } = {}) {
   const key = over.key === undefined ? KEY : over.key;
@@ -52,6 +61,16 @@ function provider(id: string, over: { key?: string | null; extraModels?: string[
 }
 
 const user = (text: string, extra = {}): StoredMessage => ({ id: text, role: 'user', ts: 0, parts: [{ type: 'text', text }], meta: { locality: 'cloud', ...extra } });
+const pictured = (): StoredMessage => ({
+  id: 'pictured',
+  role: 'user',
+  ts: 0,
+  parts: [
+    { type: 'text', text: 'What is in this image?' },
+    { type: 'image', name: 'pixel.png', mediaType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL6ZwAAAABJRU5ErkJggg==' },
+  ],
+  meta: { locality: 'cloud' },
+});
 
 async function run(id: string, model: string, effort: Effort = 'auto', opts: { messages?: StoredMessage[]; signal?: AbortSignal; context?: string } = {}) {
   const events: ProviderEvent[] = [];
@@ -128,6 +147,32 @@ test('Claude: "off" uses what each model accepts, and Auto sends no effort', asy
     const m = preset('anthropic').models.find((x) => x.id === id);
     assert.ok(!m?.efforts.includes('off'), `${id} can't turn thinking off`);
   }
+});
+
+test('API wires preserve deliberate images in each provider format', async () => {
+  api.script = [claudeText('ok')];
+  await run('anthropic', 'claude-opus-5-5', 'auto', { messages: [pictured()] });
+  const anthropic = api.requests[0]?.body.messages[0].content;
+  assert.equal(anthropic[0].type, 'text');
+  assert.deepEqual(anthropic[1], {
+    type: 'image',
+    source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL6ZwAAAABJRU5ErkJggg==' },
+  });
+
+  api.reset();
+  api.script = [[{ type: 'response.completed', response: { output: [], usage: {} } }]];
+  await run('openai', 'gpt-6.1-sol', 'auto', { messages: [pictured()] });
+  const responses = api.requests[0]?.body.input[0].content;
+  assert.equal(responses[0].type, 'input_text');
+  assert.equal(responses[1].type, 'input_image');
+  assert.match(responses[1].image_url, /^data:image\/png;base64,/);
+
+  api.reset();
+  api.script = [chatText('ok')];
+  await run('gemini', 'gemini-3.8-flash', 'auto', { messages: [pictured()] });
+  const chat = api.requests[0]?.body.messages[1].content;
+  assert.equal(chat[0].type, 'text');
+  assert.match(chat[1].image_url.url, /^data:image\/png;base64,/);
 });
 
 test('Claude: a tool loop runs as cloud, and thinking goes back unchanged', async () => {
@@ -261,6 +306,54 @@ const chatStream = (calls: any[][]) => [
   { choices: [], usage: { prompt_tokens: 8, completion_tokens: 2 } },
 ];
 const chatText = (t: string, finish = 'stop') => [{ choices: [{ delta: { content: t } }] }, { choices: [{ delta: {}, finish_reason: finish }] }];
+const openRouterCatalogModel = (id: string, overrides: Record<string, unknown> = {}) => ({
+  id,
+  name: id,
+  architecture: { input_modalities: ['text'], output_modalities: ['text'] },
+  supported_parameters: ['tools'],
+  endpoints: ['/api/v1/chat/completions'],
+  ...overrides,
+});
+
+test('OpenRouter: its live catalog only lists compatible models and their advertised effort levels', async () => {
+  api.catalog = {
+    data: [
+      openRouterCatalogModel('vendor/reasoner', {
+        name: 'Vendor Reasoner',
+        reasoning: { supported_efforts: ['none', 'minimal', 'low', 'high', 'unknown'] },
+      }),
+      openRouterCatalogModel('vendor/plain'),
+      openRouterCatalogModel('openrouter/auto', { name: 'Not a second Auto' }),
+      openRouterCatalogModel('vendor/no-tools', { supported_parameters: ['temperature'] }),
+      openRouterCatalogModel('vendor/batch-only', { endpoints: ['/api/v1/batches'] }),
+      openRouterCatalogModel('vendor/no-text-output', { architecture: { input_modalities: ['text'], output_modalities: ['image'] } }),
+      openRouterCatalogModel('unsafe/<model>'),
+    ],
+  };
+  const openRouter = provider('openrouter', { extraModels: ['vendor/manual', 'vendor/reasoner'] });
+  const listedModels = await openRouter.models();
+  assert.deepEqual(listedModels, [
+    { id: 'openrouter/auto', label: 'Auto', efforts: ['auto'] },
+    { id: 'vendor/reasoner', label: 'Vendor Reasoner', efforts: ['auto', 'off', 'minimal', 'low', 'high'] },
+    { id: 'vendor/plain', label: 'vendor/plain', efforts: ['auto'] },
+    { id: 'vendor/manual', label: 'vendor/manual', efforts: ['auto'] },
+  ]);
+  await openRouter.models();
+  assert.equal(api.catalogRequests.length, 1, 'catalog is cached');
+  assert.equal(api.catalogRequests[0]?.headers.authorization, `Bearer ${KEY}`);
+  assert.equal(isEffort('minimal'), true, 'the HTTP request validator accepts a catalog-advertised level');
+});
+
+test('OpenRouter: a failed catalog keeps Auto and manually configured models available', async () => {
+  api.catalogFailures = [{ status: 503 }];
+  const openRouter = provider('openrouter', { extraModels: ['vendor/manual'] });
+  assert.deepEqual(await openRouter.models(), [
+    { id: 'openrouter/auto', label: 'Auto', efforts: ['auto'] },
+    { id: 'vendor/manual', label: 'vendor/manual', efforts: ['auto'] },
+  ]);
+  await openRouter.models();
+  assert.equal(api.catalogRequests.length, 1, 'a failed catalog is also cached briefly');
+});
 
 test('Gemini: a tool call in pieces is put together, and its signature goes back', async () => {
   api.script = [
@@ -295,13 +388,31 @@ test('DeepSeek: thinking is off, because chats keep only text', async () => {
   assert.equal(api.requests[0]?.body.reasoning_effort, undefined);
 });
 
-test('reasoning_content goes back within a turn, for a provider that sends it', async () => {
+test('OpenRouter: reasoning effort is strict, and opaque reasoning details go back only within the tool turn', async () => {
+  const reasoningDetails = [
+    { type: 'reasoning.encrypted', id: 'rs_1', data: 'OPAQUE-1' },
+    { type: 'reasoning.encrypted', id: 'rs_2', data: 'OPAQUE-2' },
+  ];
   api.script = [
-    [{ choices: [{ delta: { reasoning_content: 'hmm' } }] }, ...chatStream([[{ index: 0, id: 'c1', function: { name: 'list_pages', arguments: '{}' } }]])],
+    [
+      { choices: [{ delta: { reasoning_content: 'hmm', reasoning_details: reasoningDetails.slice(0, 1) } }] },
+      { choices: [{ delta: { reasoning_details: reasoningDetails } }] },
+      ...chatStream([[{ index: 0, id: 'c1', function: { name: 'list_pages', arguments: '{}' } }]]),
+    ],
     chatText('ok'),
   ];
-  await run('openrouter', 'openrouter/auto');
-  assert.equal(api.requests[1]?.body.messages.at(-2).reasoning_content, 'hmm');
+  const { events } = await run('openrouter', 'vendor/reasoner', 'minimal');
+  assert.deepEqual(api.requests[0]?.body.reasoning, { effort: 'minimal' });
+  assert.deepEqual(api.requests[0]?.body.provider, { require_parameters: true });
+  const assistantMessage = api.requests[1]?.body.messages.at(-2);
+  assert.equal(assistantMessage.reasoning_content, 'hmm');
+  assert.deepEqual(assistantMessage.reasoning_details, reasoningDetails);
+  assert.deepEqual(events.flatMap((event) => (event.type === 'thinking.delta' ? [event.text] : [])), [], 'OpenRouter reasoning stays inside the tool turn');
+
+  api.reset();
+  api.script = [chatText('ok')];
+  await run('openrouter', 'vendor/reasoner', 'off');
+  assert.deepEqual(api.requests[0]?.body.reasoning, { effort: 'none' });
 });
 
 test('Mistral: tool results carry the name; the content filter and a cut-off reply are reported', async () => {

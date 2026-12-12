@@ -4,8 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { dataPaths, defaultConfig, ensureDataDirs, loadConfig, mergeConfig } from '../src/config.ts';
-import { runDoctor } from '../src/doctor.ts';
+import { dataPaths, defaultConfig, ensureDataDirs, loadConfig, mergeConfig } from '../src/configuration/bridge-configuration/index.ts';
+import { runDoctor } from '../src/diagnostics/bridge-doctor/index.ts';
+import { formatDiagnosticCommand } from '../src/diagnostics/provider-check/index.ts';
 
 const FAKE = fileURLToPath(new URL('./fixtures/fake-logseq.mjs', import.meta.url));
 
@@ -24,7 +25,8 @@ test('doctor reports who serves the graph and background CLI workers; samples on
 });
 
 test('ednString and userPropertyRefIds', async () => {
-  const { ednString, userPropertyRefIds } = await import('../src/doctor.ts');
+  const { ednString } = await import('../src/graph/edn-serialization.ts');
+  const { userPropertyRefIds } = await import('../src/diagnostics/bridge-doctor/index.ts');
   assert.equal(ednString('AI "Test"\n'), '"AI \\"Test\\"\\n"');
   const sample = {
     status: 'ok',
@@ -32,4 +34,11 @@ test('ednString and userPropertyRefIds', async () => {
       [{ ':db/id': 2, ':user.property/topic-y': [{ ':db/id': 43 }, { ':db/id': 44 }] }]],
   };
   assert.deepEqual(userPropertyRefIds(sample).sort(), [42, 43, 44]);
+});
+
+test('provider diagnostic command preview preserves empty and spaced arguments', () => {
+  assert.equal(
+    formatDiagnosticCommand('/path with spaces/claude', ['-p', '', '--model', 'Claude Opus']),
+    '/path with spaces/claude -p "" --model "Claude Opus"',
+  );
 });

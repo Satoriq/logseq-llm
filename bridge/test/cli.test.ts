@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { buildArgv, CliError, LogseqCli } from '../src/tools/cli.ts';
+import { buildArgv, CliError, LogseqCli } from '../src/tools/logseq-cli/index.ts';
 
 const FAKE = fileURLToPath(new URL('./fixtures/fake-logseq.mjs', import.meta.url));
 
@@ -18,7 +18,7 @@ test('option-looking text stays inside the value (no injection)', () => {
 });
 
 test('commands outside the allowlist are refused', () => {
-  for (const command of [['graph', 'export'], ['sync', 'start'], ['login'], ['agent'], ['skill', 'install'], ['remove', 'page'], ['server', 'stop']]) {
+  for (const command of [['graph', 'export'], ['sync', 'start'], ['login'], ['agent'], ['skill', 'install'], ['server', 'stop']]) {
     assert.throws(() => buildArgv({ command, graph: null }, []), CliError, command.join(' '));
   }
 });
@@ -36,6 +36,12 @@ test('write commands need allowWrite and a graph in writeGraphs', () => {
   assert.throws(() => buildArgv({ ...req, allowWrite: true, graph: null }, ['Sandbox']), /writeGraphs/);
   const argv = buildArgv({ ...req, allowWrite: true }, ['Sandbox']);
   assert.ok(argv.includes('--content=x'));
+
+  const removePage = { command: ['remove', 'page'], graph: 'Sandbox', options: { id: '42' } };
+  assert.throws(() => buildArgv(removePage, ['Sandbox']), /approved write/);
+  assert.throws(() => buildArgv({ ...removePage, allowWrite: true }, []), /writeGraphs/);
+  assert.ok(buildArgv({ ...removePage, allowWrite: true }, ['Sandbox']).includes('--id=42'));
+  assert.throws(() => buildArgv({ ...removePage, allowWrite: true, options: { id: '42', force: true } }, ['Sandbox']), /option --force is not allowed/);
 });
 
 test('NUL bytes and huge values are refused', () => {

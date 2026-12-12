@@ -1,0 +1,39 @@
+name: Publish Logseq plugin release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: plugin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: plugin/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm run release:package
+      - name: Attach Marketplace ZIP to the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          ZIP="release/logseq-ai-panel-${VERSION}.zip"
+          CHECKSUM="${ZIP}.sha256"
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$ZIP" "$CHECKSUM" --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$RELEASE_TAG" "$ZIP" "$CHECKSUM" --title "Logseq AI ${VERSION}" --generate-notes --repo "$GITHUB_REPOSITORY"
+          fi

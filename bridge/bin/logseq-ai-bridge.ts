@@ -1,20 +1,21 @@
 #!/usr/bin/env node
 import { homedir } from 'node:os';
-import { loadOrCreateTokens, rotateTokens } from '../src/auth.ts';
-import { AuditLog } from '../src/audit.ts';
-import { BRIDGE_NAME, BRIDGE_VERSION, dataPaths, defaultDataDir, ensureDataDirs, loadConfig, MIN_NODE_MAJOR } from '../src/config.ts';
-import { buildGraph, createRuntime } from '../src/app.ts';
-import { BRIDGE_SCRIPT, defaultAgentDeps, runAgent } from '../src/agent.ts';
-import { checkClaude } from '../src/check-claude.ts';
-import { runDoctor } from '../src/doctor.ts';
-import { shutdown } from '../src/http/server.ts';
-import { addKeyCommand, keychain } from '../src/keychain.ts';
-import { log } from '../src/log.ts';
-import { connectClient, disconnectClient, isMcpClient, MCP_CLIENTS, readClientTokens } from '../src/mcp/clients.ts';
-import { runStdio } from '../src/mcp/stdio.ts';
-import { API_PRESETS } from '../src/providers/api.ts';
-import { CLAUDE_MODELS } from '../src/providers/claude-cli.ts';
-import { isEffort } from '../src/providers/types.ts';
+import { loadOrCreateTokens, rotateTokens } from '../src/security/token-authentication/index.ts';
+import { AuditLog } from '../src/observability/audit-log/index.ts';
+import { BRIDGE_NAME, BRIDGE_VERSION, dataPaths, defaultDataDir, ensureDataDirs, loadConfig, MIN_NODE_MAJOR } from '../src/configuration/bridge-configuration/index.ts';
+import { buildGraph, createRuntime } from '../src/application/bridge-runtime/index.ts';
+import { BRIDGE_SCRIPT, createAgentController, defaultAgentDeps, runAgent } from '../src/automation/login-agent/index.ts';
+import { checkClaude } from '../src/diagnostics/verify-claude.ts';
+import { checkCodex } from '../src/diagnostics/verify-codex.ts';
+import { runDoctor } from '../src/diagnostics/bridge-doctor/index.ts';
+import { shutdown } from '../src/http/bridge-http-server/index.ts';
+import { addKeyCommand, keychain } from '../src/security/keychain-secrets/index.ts';
+import { log } from '../src/observability/bridge-logger/index.ts';
+import { connectClient, disconnectClient, isMcpClient, MCP_CLIENTS, readClientTokens } from '../src/mcp/client-connections/index.ts';
+import { runStdio } from '../src/mcp/stdio-adapter/index.ts';
+import { API_PRESETS } from '../src/providers/api-provider/index.ts';
+import { CLAUDE_MODELS } from '../src/providers/claude-cli-provider/index.ts';
+import { isEffort } from '../src/providers/provider-utils.ts';
 
 const USAGE = `${BRIDGE_NAME} ${BRIDGE_VERSION}
 
@@ -24,6 +25,8 @@ Usage:
   node bin/logseq-ai-bridge.ts check-claude [--page "<title>"] [--model sonnet] [--effort low] [--web]
                                                one real claude turn through the bridge (uses a little Pro usage);
                                                --web tests web search instead of the graph tools
+  node bin/logseq-ai-bridge.ts check-codex [--page "<title>"]
+                                               one real Codex CLI turn through the bridge (uses a little ChatGPT usage)
   node bin/logseq-ai-bridge.ts tools          list the graph tools models get
   node bin/logseq-ai-bridge.ts tool <name> ['<json args>'] [--as cloud|local]
                                                run one tool and print exactly what a model would see
@@ -109,6 +112,12 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (cmd === 'check-codex') {
+    const ok = await checkCodex({ config, paths, page: flag(args, '--page') ?? 'AI Test' });
+    process.exitCode = ok ? 0 : 1;
+    return;
+  }
+
   if (cmd === 'agent') {
     const ok = await runAgent(args[0] ?? '', defaultAgentDeps({ dataDir: paths.root, logDir: paths.logs, port: config.port }));
     process.exitCode = ok ? 0 : 1;
@@ -152,7 +161,7 @@ async function main(): Promise<void> {
     }
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('tool arguments must be a JSON object');
     const graph = buildGraph(config, paths);
-    const tool = graph.tools.find((t) => t.name === name);
+    const tool = [...graph.tools, ...(graph.localTools ?? [])].find((t) => t.name === name);
     if (!tool) throw new Error(`unknown tool "${name}" (see: tools)`);
     // Write tools: print the approval card, then decline. Applying a change needs the panel.
     const out = await tool.run(parsed as Record<string, unknown>, {
@@ -162,6 +171,7 @@ async function main(): Promise<void> {
         const b = req.body;
         if (b.kind === 'diff') process.stdout.write(`before: ${b.before}\nafter:  ${b.after}\n`);
         else if (b.kind === 'diffs') for (const d of b.items) process.stdout.write(`before: ${d.before}\nafter:  ${d.after}\n`);
+        else if (b.kind === 'banned') for (const item of b.items) process.stdout.write(`matched ${item.matches.join(', ')}: ${item.text}\n`);
         else process.stdout.write(`${b.text}\n`);
         for (const w of req.warnings) process.stdout.write(`warning: ${w}\n`);
         process.stdout.write('---\n');
@@ -179,7 +189,10 @@ async function main(): Promise<void> {
     const port = portArg !== undefined ? Number(portArg) : config.port;
     if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('--port must be 1024-65535');
     const tokens = await loadOrCreateTokens(paths.tokens);
-    const { server, turns, listen } = await createRuntime({ config, paths, tokens });
+    // A plugin may manage only the login agent that launched this exact configured bridge. A
+    // one-off `start --port` is deliberately not given macOS process-control endpoints.
+    const agentControl = port === config.port ? createAgentController(defaultAgentDeps({ dataDir: paths.root, logDir: paths.logs, port: config.port })) : undefined;
+    const { server, turns, listen } = await createRuntime({ config, paths, tokens, ...(agentControl ? { agentControl } : {}) });
     let actual: number;
     try {
       actual = await listen(port);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import type { CliRequest, CliResult } from '../../src/tools/cli.ts';
+import type { CliRequest, CliResult } from '../../src/tools/logseq-cli/index.ts';
 
 /**
  * In-memory stand-in for the `logseq` CLI, answering the bridge's fixed queries.
@@ -199,7 +199,7 @@ export class FakeLogseq {
 
   /** Writes the fake applied (not dry runs). */
   get writes(): CliRequest[] {
-    return this.calls.filter((c) => ['upsert block', 'upsert task', 'upsert page', 'remove block'].includes(c.command.join(' ')) && !c.options?.['dry-run']);
+    return this.calls.filter((c) => ['upsert block', 'upsert task', 'upsert page', 'remove block', 'remove page'].includes(c.command.join(' ')) && !c.options?.['dry-run']);
   }
 
   #new(e: Omit<E, 'id' | 'uuid'>): E {
@@ -305,6 +305,19 @@ export class FakeLogseq {
             ]),
         });
       }
+      if (q === '[:find ?p :where [?b :block/page ?p]]') {
+        return this.#ok({ result: [...new Set(all.flatMap((entity) => (entity.page === undefined ? [] : [entity.page])))].map((pageId) => [pageId]) });
+      }
+      if (q === '[:find ?p :in $ ?since :where [?b :block/page ?p] [?b :block/updated-at ?at] [(>= ?at ?since)]]') {
+        const since = Number(/^\[(\d+)\]$/.exec(inputs)?.[1]);
+        assert.ok(Number.isSafeInteger(since), `unexpected index checkpoint ${inputs}`);
+        return this.#ok({ result: [...new Set(all.flatMap((entity) => (entity.page !== undefined && (entity.updated ?? 0) >= since ? [entity.page] : [])))].map((pageId) => [pageId]) });
+      }
+      if (q === '[:find ?e :in $ ?since :where [?e :block/updated-at ?at] [(>= ?at ?since)]]') {
+        const since = Number(/^\[(\d+)\]$/.exec(inputs)?.[1]);
+        assert.ok(Number.isSafeInteger(since), `unexpected index checkpoint ${inputs}`);
+        return this.#ok({ result: all.filter((entity) => (entity.updated ?? 0) >= since).map((entity) => [entity.id]) });
+      }
       const has = /^\[:find \?b :where \[\?b :(\S+) _\]\]$/.exec(q);
       if (has) {
         const ident = has[1] as string;
@@ -320,7 +333,7 @@ export class FakeLogseq {
       }
       if (q.includes(':block/page ?pid')) {
         const pid = JSON.parse(inputs)[0] as number;
-        return this.#rows(all.filter((e) => e.page === pid).map((e) => e.id), false);
+        return this.#rows(all.filter((e) => e.page === pid).map((e) => e.id), q.includes(':block/parent ...'));
       }
       if (q.includes(':in $ [?e ...]')) {
         // EDN vector of ids: "[[198 199]]" (space-separated, not JSON).
@@ -347,8 +360,11 @@ export class FakeLogseq {
     const contains = (e: E): boolean => e.title.toLowerCase().includes(String(o.content ?? '').toLowerCase());
     if (cmd === 'search block') return this.#ok({ items: all.filter((e) => e.page !== undefined && contains(e)).map((e) => ({ 'db/id': e.id, 'block/title': e.title })) });
     if (cmd === 'search page') return this.#ok({ items: all.filter((e) => e.page === undefined && contains(e)).map((e) => ({ 'db/id': e.id, 'block/title': e.title })) });
+    if (cmd === 'search property') return this.#ok({ items: all.filter((e) => e.ptype !== undefined && contains(e)).map((e) => ({ 'db/id': e.id, 'block/title': e.title })) });
     if (cmd === 'list task') return this.#ok({ items: all.filter((e) => e.status).map((e) => ({ id: e.id, title: e.title, status: e.status })) });
     if (cmd === 'list page') return this.#ok({ items: all.filter((e) => e.name && !e.ident).map((e) => ({ id: e.id, title: e.title })) });
+    if (cmd === 'list tag') return this.#ok({ items: all.filter((e) => e.ident?.includes('.class/')).map((e) => ({ id: e.id, title: e.title })) });
+    if (cmd === 'list node') return this.#ok({ items: all.map((e) => ({ id: e.id, title: e.title })) });
     if (cmd === 'search tag') return this.#ok({ items: all.filter((e) => e.ident?.startsWith('user.class/') && contains(e)).map((e) => ({ 'db/id': e.id, 'block/title': e.title })) });
     if (req.command[0] === 'upsert' || req.command[0] === 'remove') {
       assert.equal(req.allowWrite, true, 'writes must come from the approved-write path');
@@ -359,7 +375,26 @@ export class FakeLogseq {
       const tags = tagIds(o['update-tags']);
       const removeTags = tagIds(o['remove-tags']);
       if (cmd === 'upsert tag') {
+        const old = o.id === undefined ? undefined : this.byId.get(Number(o.id));
+        if (old) {
+          if (o.name !== undefined) {
+            old.title = String(o.name);
+            old.name = old.title.toLowerCase();
+          }
+          return this.#ok({ result: [old.id] });
+        }
         const e = this.#new({ title: String(o.name), name: String(o.name).toLowerCase(), ident: `user.class/${String(o.name)}-new` });
+        return this.#ok({ result: [e.id] });
+      }
+      if (cmd === 'upsert property') {
+        const old = o.id === undefined ? undefined : this.byId.get(Number(o.id));
+        if (old) {
+          if (o.type !== undefined) old.ptype = String(o.type);
+          if (o.cardinality !== undefined) old.many = o.cardinality === 'many';
+          return this.#ok({ result: [old.id] });
+        }
+        const e = this.#new({ title: String(o.name), name: String(o.name).toLowerCase(), ident: `user.property/${String(o.name)}-new`, ptype: String(o.type) });
+        e.many = o.cardinality === 'many';
         return this.#ok({ result: [e.id] });
       }
       if (cmd === 'upsert block' && o['blocks-file']) {
@@ -404,6 +439,19 @@ export class FakeLogseq {
       if (cmd === 'upsert block' && o.uuid) {
         const e = all.find((x) => x.uuid === o.uuid);
         if (!e) return { ok: false, exitCode: 1, json: null, stdout: '', stderr: 'not found', durationMs: 1 };
+        if (o.content === undefined && (o['target-page'] !== undefined || o['target-uuid'] !== undefined)) {
+          const target = o['target-page'] === undefined ? all.find((x) => x.uuid === o['target-uuid']) : this.#pageByTitle(String(o['target-page']));
+          if (!target) return { ok: false, exitCode: 1, json: null, stdout: '', stderr: 'target not found', durationMs: 1 };
+          const pageId = target.page ?? target.id;
+          const parentId = o.pos === 'sibling' ? target.parent : target.id;
+          const move = (node: E): void => {
+            node.page = pageId;
+            for (const child of [...this.byId.values()].filter((candidate) => candidate.parent === node.id)) move(child);
+          };
+          e.parent = parentId;
+          move(e);
+          return this.#ok({ result: [e.id] });
+        }
         if (o.content !== undefined) e.title = String(o.content);
         e.tags = [...new Set([...(e.tags ?? []), ...tags])].filter((t) => !removeTags.includes(t));
         // Same order as the real CLI: remove properties, then set them.
@@ -446,12 +494,25 @@ export class FakeLogseq {
       if (cmd === 'upsert page') {
         // Like the real CLI, a tag has to exist already.
         if (tags.length < names(o['update-tags']).length) return { ok: false, exitCode: 1, json: { status: 'error', error: { code: 'tag-not-found', message: 'tag not found' } }, stdout: '', stderr: '', durationMs: 1 };
-        const old = this.#pageByTitle(String(o.page));
+        const setProps = (e: E): void => {
+          for (const [k, v] of o['update-properties'] === undefined ? [] : (parseEdn(String(o['update-properties'])) as [string, unknown][])) {
+            const prop = this.#propertyByIdent(k.replace(/^:/, ''));
+            if (!prop) continue;
+            const vb = this.#new({ title: String(v), page: e.id, parent: e.id, order: 'v', createdFromProperty: prop.id });
+            e.props = { ...(e.props ?? {}), [prop.ident as string]: vb.id };
+          }
+        };
+        const old = o.id !== undefined ? this.byId.get(Number(o.id)) : this.#pageByTitle(String(o.page));
         if (old) {
-          old.tags = [...new Set([...(old.tags ?? []), ...tags])];
+          old.tags = [...new Set([...(old.tags ?? []), ...tags])].filter((tag) => !removeTags.includes(tag));
+          for (const ident of parseEdn(String(o['remove-properties'] ?? '[]')) as string[]) {
+            if (old.props) delete old.props[String(ident).replace(/^:/, '')];
+          }
+          setProps(old);
           return this.#ok({ result: [old.id] });
         }
         const e = this.#new({ title: String(o.page), name: String(o.page).toLowerCase(), tags });
+        setProps(e);
         return this.#ok({ result: [e.id] });
       }
       if (cmd === 'remove block') {
@@ -468,6 +529,14 @@ export class FakeLogseq {
         const root = all.find((e) => e.uuid === o.uuid);
         if (root) drop(root.id);
         return this.#ok({ result: root ? [root.id] : [] });
+      }
+      if (cmd === 'remove page') {
+        const page = o.id === undefined ? undefined : this.byId.get(Number(o.id));
+        if (!page || page.page !== undefined || page.name === undefined || page.ident !== undefined) {
+          return { ok: false, exitCode: 1, json: { status: 'error', error: { code: 'page-not-found', message: 'page not found' } }, stdout: '', stderr: '', durationMs: 1 };
+        }
+        for (const entity of [...this.byId.values()]) if (entity.id === page.id || entity.page === page.id) this.byId.delete(entity.id);
+        return this.#ok({ result: [page.id] });
       }
     }
     throw new Error(`fake logseq: unexpected command ${cmd}`);

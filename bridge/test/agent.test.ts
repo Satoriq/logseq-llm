@@ -3,8 +3,8 @@ import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { AGENT_LABEL, agentPlist, agentPlistPath, BRIDGE_SCRIPT, runAgent } from '../src/agent.ts';
-import type { AgentDeps } from '../src/agent.ts';
+import { AGENT_LABEL, agentControlStatus, agentPlist, agentPlistPath, BRIDGE_SCRIPT, runAgent } from '../src/automation/login-agent/index.ts';
+import type { AgentDeps } from '../src/automation/login-agent/index.ts';
 
 async function deps(over: Partial<AgentDeps> = {}) {
   const home = await mkdtemp(join(tmpdir(), 'lsai-agent-'));
@@ -51,6 +51,34 @@ test('agent plist: exact program, escaped paths, restart only after a crash', ()
   assert.match(p, /<key>KeepAlive<\/key><dict><key>SuccessfulExit<\/key><false\/><\/dict>/);
   assert.match(p, /<key>LOGSEQ_AI_AGENT<\/key><string>1<\/string>/);
   assert.throws(() => agentPlist({ node: 'node', script: BRIDGE_SCRIPT, logFile: '/x.log', env: {} }), /absolute/);
+});
+
+test('agent runtime points at the stable bridge CLI entry', async () => {
+  assert.match(BRIDGE_SCRIPT, /\/bridge\/bin\/logseq-ai-bridge\.ts$/);
+  assert.ok((await stat(BRIDGE_SCRIPT)).isFile());
+});
+
+test('panel launcher status contains only safe structured facts', async () => {
+  const { d } = await deps();
+  assert.deepEqual(await agentControlStatus(d), {
+    supported: true,
+    installed: false,
+    loaded: false,
+    state: null,
+    pid: null,
+    lastExit: null,
+    bridgeHealthy: false,
+  });
+  await runAgent('install', d);
+  assert.deepEqual(await agentControlStatus(d), {
+    supported: true,
+    installed: true,
+    loaded: true,
+    state: 'running',
+    pid: 4242,
+    lastExit: null,
+    bridgeHealthy: true,
+  });
 });
 
 test('agent install / status / restart / uninstall run only launchctl, with fixed arguments', async () => {

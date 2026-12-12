@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
-import { chatPageTitle } from '../src/chats/save.ts';
-import type { ChatMeta } from '../src/chats/store.ts';
-import { shutdown } from '../src/http/server.ts';
+import { chatPageTitle } from '../src/chats/save-chat.ts';
+import type { ChatMeta } from '../src/chats/chat-store/index.ts';
+import { shutdown } from '../src/http/bridge-http-server/index.ts';
+import { AI_ACCESS } from './fixtures/fake-graph.ts';
 import { FakeOllama } from './fixtures/fake-ollama.ts';
 import { writeRuntime } from './fixtures/worker-runtime.ts';
 import type { WriteRuntime } from './fixtures/worker-runtime.ts';
@@ -94,6 +95,9 @@ test('a chat with a local model is kept from cloud models', async () => {
   assert.match(String(card?.warnings?.[0]), /#private/);
   const tags = (page(chatPageTitle(c))?.tags ?? []).map((t) => w.logseq.byId.get(t)?.title);
   assert.ok(tags.includes('private'));
+  // #private can be taken off the Local list, so the page doesn't depend on it.
+  const value = page(chatPageTitle(c))?.props?.[AI_ACCESS] as number;
+  assert.equal(w.logseq.byId.get(value)?.title, 'local-only');
 });
 
 test('a message with no label counts as local', async () => {

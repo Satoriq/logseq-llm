@@ -3,6 +3,13 @@
 Each step has its own checklist. Nothing here writes to a graph or changes a
 Logseq or system setting.
 
+Sections are a dated log, written when each step was built. Older ones may name files, test files
+or commands that later moved or were removed (for example the Bridge RAG tests, the HTTP-API reader
+and the Bridge-import commands). For the current layout see [`HANDOFF.md`](HANDOFF.md) §8, and for
+what was removed, HANDOFF §0. For a full run today: Bridge tests with
+`node --test --test-timeout=60000 "test/**/*.test.ts"` in `bridge/` (outside the Claude Code
+sandbox), and `npm run typecheck && npm test && npm run test:ui` in `plugin/`.
+
 ## Step 1a: bridge skeleton
 
 What exists so far:
@@ -296,6 +303,52 @@ The answer is the number of top-level blocks a cloud model can see on AI Test
 - If it fails with an error about `--restricted`, set `"claudeRestricted": false`
   in config.json, rerun it, and tell me.
 
+## Step 1d: Codex through your local `codex` CLI
+
+Codex is another cloud provider in the same bridge, not a connection to the Codex app. It uses
+the ChatGPT account already signed into your local CLI and can see only the cloud-filtered chat,
+the filtered memory/context and the same Logseq MCP tools as Claude.
+
+- It runs `codex exec --json` as an **ephemeral** turn, so the bridge never creates a Codex
+  transcript in `~/.codex`.
+- User Codex config and rules are ignored. Shell, browser, computer and image tools are disabled;
+  an unexpected built-in tool event ends the turn.
+- The MCP token is fresh for one turn, placed only in the child environment, and revoked when the
+  turn ends. Writes therefore make the usual cards in this panel.
+
+First check that the bridge can find the CLI. `codexBin` defaults to `"codex"`, meaning the PATH
+used to start the bridge. If your CLI is bundled in an app or editor and isn't on that PATH, set
+`codexBin` in the bridge `config.json` to its absolute executable path, then restart the bridge.
+
+```bash
+node bin/logseq-ai-bridge.ts doctor
+```
+
+Expected: `ok` for `codex binary`, `codex --version`, and `codex flags`.
+
+With **AI Sandbox** open in Logseq, run the real smoke test. It uses a small amount of your
+normal Codex/ChatGPT allowance.
+
+```bash
+node bin/logseq-ai-bridge.ts check-codex --page "AI Test"
+```
+
+Expected, roughly:
+
+```
+command: codex exec --json --ephemeral …
+tool:   reading page "AI Test"
+        → ok: 4 item(s) (2 hidden)
+answer: 2
+result: end in … s
+check-codex: OK
+```
+
+Restart the bridge and refresh the panel after the check. **Codex · Codex (CLI default)** appears
+in the provider/model picker only while that CLI is available. Ask it to read AI Test and confirm
+it can mention “Apples are red” but never the private or local-only blocks. Ask for an edit and
+confirm it creates the same approval card as Claude.
+
 ### 3. A real chat over curl
 
 Window 1:
@@ -472,8 +525,8 @@ New in this step:
   - links an edit would drop
   - for a deletion, blocks underneath that the AI can't see
 
-Your real graph stays read-only: only graphs listed in `writeGraphs` can be
-written, and the list starts empty.
+Every graph Logseq lists is enabled for approval-gated writes on the first bridge start. Remove a
+graph from Privacy settings to keep it read-only; that choice persists.
 
 ### 1. Update
 
@@ -484,22 +537,16 @@ cd "$HOME/logseq-llm" && git pull && cd plugin && npm run build
 Restart the bridge (Ctrl-C, then `start` again). In Logseq, reload the
 plugin: Settings → Plugins → Logseq AI → off → on.
 
-### 2. Allow approved writes in the sandbox only
+### 2. Review approved-write graphs
 
 The bridge creates the `#ai` tag by itself with the first write (setting
 `aiTag`, default `"ai"`).
-
-Add AI Sandbox to `writeGraphs`:
-
-```bash
-node -e 'const fs=require("fs");const f=process.env.HOME+"/Library/Application Support/logseq-ai/config.json";const c=JSON.parse(fs.readFileSync(f));c.writeGraphs=["AI Sandbox"];fs.writeFileSync(f,JSON.stringify(c,null,2)+"\n")'
-```
 
 ```bash
 cd "$HOME/logseq-llm/bridge" && node bin/logseq-ai-bridge.ts doctor
 ```
 
-Expected: `ok writes: allowed for "AI Sandbox"`, and the `#ai tag` line says it exists or will be created with the first write.
+Expected: `ok writes: allowed for "AI Sandbox"`, and the `#ai tag` line says it exists or will be created with the first write. Open Privacy settings and remove any graphs the AI must not change.
 Restart the bridge so it picks up the new config.
 
 ### 3. Preview from Terminal (writes nothing)
@@ -712,16 +759,17 @@ Expected: a `tool:   searching the web: …` line, an answer with a version and 
 link, and `check-claude: OK`.
 
 In the panel (Claude selected):
-1. Click **+** in the box: the **Web search** switch is off.
+1. The globe button between **+** and chat settings is visible and off.
 2. Ask *"What's new in the latest Logseq release?"* Claude says it can't search
    right now and answers from memory, saying so.
-3. Turn the switch on (a blue **Web** mark appears) and ask again. The reply shows
+3. Click the globe (it turns blue) and ask again. The reply shows
    `✓ searching the web: "…"`, its header says `🌐 web`, and it names its links.
    It stays on in this chat until you turn it off.
 
 Claude can only search; it can't open web pages. The audit log records that a
-search happened, but not what was searched. To remove the button completely, add
-`"webSearch": false` to config.json and restart the bridge.
+search happened, but not what was searched. Add `"webSearch": false` to
+config.json and restart the bridge to disable it; the globe then explains that it
+is unavailable.
 
 ### 4h. Start the bridge at login
 
@@ -794,7 +842,7 @@ node --test "test/**/*.test.ts"
 Expected: `pass 262`, `fail 0`.
 
 2. Load the new build, then switch the plugin off and on. The status line, at the bottom of the
-   sidebar, should show `panel 0.22.0 · bridge 0.23.0`.
+   sidebar, should show `panel 0.30.6 · bridge 0.28.2`.
 
 ```bash
 cd ../plugin && npm run build && cd ../bridge && node bin/logseq-ai-bridge.ts agent restart
@@ -809,7 +857,8 @@ node bin/logseq-ai-bridge.ts connect claude-desktop
 
 4. **Read.** With AI Sandbox open in Logseq, ask: *"Use the logseq-ai tools. What's on my AI
    Test page?"* It should mention "Apples are red", but not "This one is secret" or "Local
-   only note". It should quote block text, with no ids like `[[a558ac4e-…]]`.
+   only note". It should quote block text, with no standalone `[id:…]` tags or raw UUID wiki
+   links; a block reference may read `[[target text]] (id:…)`.
 5. **Addition.** Ask: *"Add a block to AI Test saying hello from the app."* With `autoApply`
    on `additions` or `own`, it goes in without a click, tagged `#ai`.
 6. **Card.** Close the panel, then ask: *"Change 'Apples are red' to 'Apples are green'."*
@@ -931,6 +980,37 @@ node -e 'const fs=require("fs");const f=process.env.HOME+"/Library/Application S
 security delete-generic-password -s logseq-ai -a anthropic
 ```
 
+### 4m1. OpenRouter catalog and reasoning
+
+The OpenRouter picker is a live catalog, not a hard-coded list. It shows up to 500 text models that
+advertise Chat Completions and native tool calling; **Auto** is always retained as a safe fallback.
+The listed reasoning menu is per model, so it may include **Minimal** or **Off**, or only **Auto**.
+
+The automated check uses a fake catalog and fake API—no key, token charge, or real notes leave
+your Mac:
+
+```bash
+cd bridge
+npm run typecheck
+node --test --test-force-exit test/api-providers.test.ts
+```
+
+For one paid, real-key check, add an `openrouter` key as in 4m and restart the bridge:
+
+1. Open the model picker. **OpenRouter** should show **Auto** plus compatible catalog models.
+   Models without tool calling or only a batch endpoint must not appear.
+2. Choose a reasoning model. Its effort menu should offer exactly the levels the catalog advertises;
+   **Off** sends OpenRouter's `none`, and **Auto** sends no override.
+3. Ask it to read *AI Test* and then answer. The tool step and answer should complete normally;
+   raw OpenRouter reasoning must not appear as panel activity.
+4. Disconnect briefly or make `/api/v1/models` unavailable, restart, and reopen the picker.
+   **Auto** must remain. Any `apiModels.openrouter` entries remain selectable too, but have only
+   **Auto** because their capabilities cannot be verified.
+
+The catalog is cached for five minutes after a successful or failed lookup. A real prompt is billed
+by the model/provider OpenRouter selects, and it receives the same filtered cloud view as every
+other API provider.
+
 ### 4n. Deleting several blocks at once
 
 `remove_blocks` takes a list of up to 100 blocks: one card, one change in Logseq. Everything
@@ -1018,52 +1098,9 @@ the other split doesn't move or flicker, and a chat comes back as you left it, u
 happened in it meanwhile. Only the tab you're in has a background; the open tab of the other split
 just has brighter text. Click into the other split and the background moves there.
 
-### 4r. Voice
-
-A small menu bar app. Speech becomes text on your Mac, and the audio is never saved. It needs only
-Apple's command line tools, which are already installed. English only.
-
-1. Build it once, from the repo folder:
-
-```bash
-voice/build.sh
-```
-
-2. Switch the plugin off and on. The status line should read `panel 0.22.0 · bridge 0.23.0`.
-3. Start it:
-
-```bash
-open "voice/build/Logseq AI Voice.app"
-```
-
-   A microphone icon appears in the menu bar. Click it: the first line says how to talk, or that
-   ⌘⇧H is taken by another app.
-4. **Ask something.** Hold ⌘⇧H and say *"What's on my AI Test page?"*, then let go. The first
-   time, macOS asks for the microphone: press Allow, then try again. You hear a sound at the start
-   and the end, and the icon shows three dots while it works.
-5. The panel opens on a **Voice** tab with what you said and the reply. It opens by itself even if
-   the panel was closed.
-6. **Add something.** Say *"Add a note to today's journal: call the dentist on Friday."* A card
-   appears, even with auto-approve on, and with no Apply all. Press **⌘↩** or click Apply.
-7. **Tap instead of hold:** tap ⌘⇧H, talk, and tap it again.
-8. **Only adding:** say *"Delete the dentist note."* It answers that it can't from voice, and no
-   delete card appears.
-9. **Reply aloud:** in the icon's menu, turn on **Read replies aloud** and ask something.
-10. **Choose the model:** the plugin settings list your models under **Voice**. A local one keeps everything on this Mac,
-    but it's much slower.
-11. Quit from the icon's menu.
-
-After a rebuild, macOS may ask for the microphone again, because the app's signature changes.
-It doesn't start at login, and it can't open pages yet. Without a microphone, this runs a sound
-file through the same code and prints what it heard:
-
-```bash
-say -o /tmp/test.aiff "This is a test" && "voice/build/Logseq AI Voice.app/Contents/MacOS/LogseqAIVoice" --transcribe /tmp/test.aiff
-```
-
 ### 4s. The new look
 
-T3 Code's colours and motion, laid out like Claude Code in VS Code, in Logseq's light or dark theme.
+Claude Code's charcoal transcript style in dark mode, with the existing light theme preserved.
 
 1. Run `npm run build` in `plugin/` if you pulled this, then switch the plugin off and on.
 2. A new chat is empty, with the box at the bottom, and it starts on **Opus 5.5**.
@@ -1082,17 +1119,55 @@ T3 Code's colours and motion, laid out like Claude Code in VS Code, in Logseq's 
 8. Click the model: one list, with versions, under its provider. **Effort** lists what that model
    offers. Both change this chat only.
 9. The gear in the sidebar opens Logseq's settings page for this plugin. **Default model** sets what
-   new chats start on, and **Answer @ai** and **Voice** are there too. Opus 5.5 is first in every list.
+   new chats start on, and **Answer @ai** is there too. Opus 5.5 is first in every list.
 10. **+** → the **Web search** switch: the switch and the blue **Web** mark always agree.
 11. The icon at the top left opens the sidebar: **New**, **Search**, **Global prompt**, your chats,
     and ⚙ with the versions at the bottom. It slides over narrow panels and sits beside wide ones.
-12. Switch Logseq between light and dark: the panel follows.
+12. In dark mode, check the charcoal background, gray prompt bubble, continuous timeline, muted tool
+    labels and bordered dark code panels. Switch to light mode: its palette remains unchanged.
+
+### 4ab. Agent workspace UI
+
+Run the deterministic checks from `plugin/` first:
+
+```bash
+npm run typecheck
+npm test
+npm run test:ui
+```
+
+Then reload the plugin in Logseq and verify the real surface.
+
+1. In **Appearance → Activity detail**, switch between **summary** and **detailed**. The change reaches
+   every open chat immediately. Summary shows one live action and grouped completed work; Detailed shows
+   each safe tool step. Neither exposes raw reasoning.
+2. At a 320–420 px side-panel width, start a note-reading request. The request, active run, response and
+   composer stay one column; context chips scroll instead of covering Send or Stop.
+3. Ask for an edit in **AI Sandbox**. The active run says **Review required** and the inline card clearly
+   names the action, target, warnings and preview. The review dock points to the same card; it does not
+   create a second way to approve it. Resolve the card and confirm its compact audit receipt stays visible.
+4. Resize a top or bottom panel to at least 960 px. The readable transcript stays centered and the details/
+   review rail appears without widening prose to the whole window. Queue a second prompt and confirm it is
+   a worklist above the composer, not an out-of-order transcript message.
+5. Scroll away while a response streams. The panel stops following and offers **Jump to latest**; it resumes
+   only after that action. Switch dark/light Logseq themes: semantic active, review, success and error states
+   remain readable without relying on colour alone.
+6. Keyboard-only: Tab through the header, tabs, activity disclosure, review card and composer. Every focus
+   ring is visible, approval actions are reachable, and typing focus is never stolen by an ordinary update.
+   With macOS Reduce Motion enabled, run a request again: no shimmer, pulse or sliding animation conveys
+   essential state.
+7. The lower-left composer status says **Bridge · Connected** (or **Reconnecting** if it drops). Press
+   **Stop** during a long request: it becomes a disabled spinner labelled **Cancelling…** until the bridge
+   sends the final stopped turn. The normal prompt is **How can I help?**; **Auto-approve new blocks** means
+   only new blocks, tasks and pages skip review—edits, moves and deletes still require a card.
+8. The blue **+** directly right of the Show/hide chats button opens a blank chat in the focused split,
+   just like **⌘T**.
 
 ### 4w. Your Claude limit and Fast mode
 
 1. When you're near a limit, a banner joins the top of the box, for example *93% of your 5-hour
    Claude limit used · resets 3:30 AM*. **View usage** opens claude.ai, and × hides it until the news
-   changes. It never appears inside a reply.
+   changes. It appears only in Claude chats, and never inside a reply.
 2. **Fast mode costs real money.** It's paid from usage credits, even with plan usage left, at
    $8/$40 per million tokens, and the first message pays that rate for the whole chat so far.
 3. With **Opus 5.5** picked, click the lightning button next to Send. The chat says what it costs,
@@ -1108,11 +1183,12 @@ T3 Code's colours and motion, laid out like Claude Code in VS Code, in Logseq's 
 These work while the focus is in the panel, including after a click on the messages.
 
 1. Open a few tabs. **⌘E** goes one tab to the right, **⌘Q** one to the left, across splits too.
+   **⌘T** starts a blank chat in a new tab in the focused split.
 2. **⌘W** closes the tab, and the keyboard stays in the panel.
 3. **Try ⌘Q with care the first time.** It's macOS's Quit. The panel takes it while it has the focus,
    but this hasn't been tried in Logseq itself, and if it fails Logseq quits. Your notes are saved
    as you type. Outside the panel, ⌘Q still quits.
-4. To change one, open the plugin settings and write it under **Keyboard**, like `Cmd+Shift+J` or
+4. To change one, open the plugin settings and write it under **Keyboard**, like `Cmd+T`, `Cmd+Shift+J` or
    `Alt+1`. It works at once. Text that isn't a shortcut leaves the default in place.
 
 ### 4v. Settings for a chat
@@ -1169,9 +1245,985 @@ Write a request in a note and it's answered there. It only runs while Logseq is 
 
 An address like `me@ai.dev` doesn't count, and neither does anything the AI wrote.
 
+### 4y. Privacy lists
+
+Update and restart first (see **Which build is running?**). Work in the `AI Sandbox`.
+
+1. In Logseq: **Settings → Plugins → Logseq AI**, or the gear in the panel's sidebar, then
+   **Plugin settings**. Scroll to **Privacy rules**. The note about local models is at the top.
+2. The list shows **Local models only · 1** with a `#private` pill.
+3. Type `AI Test 2` and press Enter. It becomes a pill. Then, from `bridge/`:
+
+   ```bash
+   node bin/logseq-ai-bridge.ts tool get_page '{"title":"AI Test 2"}'
+   node bin/logseq-ai-bridge.ts tool get_page '{"title":"AI Test 2"}' --as local
+   ```
+
+   The first doesn't find the page. The second shows it.
+4. Remove the pill with its **×**, and run the first command again: it finds the page. No restart.
+5. Type `/(/` and press Enter. The reason appears in red, and the text stays in the box to fix.
+6. Pick **No model** in the list and add `/^ai test 2/`. Both commands now fail to find the page.
+   Remove the pill.
+7. Pick **Cloud models** and add `AI Test`. Cloud models now read only that page:
+
+   ```bash
+   node bin/logseq-ai-bridge.ts tool get_page '{"title":"AI Test 2"}'
+   ```
+
+   This doesn't find it, and `--as local` does. Remove the pill.
+8. Remove `#private`. A warning appears under the box. Add `#private` back.
+9. Stop the bridge, reopen the page: it says the bridge isn't answering, and offers nothing to edit.
+
+If the lists don't appear under the heading, a Logseq update may have changed its settings page.
+The rules still apply, and you can read them in `privacy.json` in the data folder.
+
+To check a damaged file stops the bridge, put `{` in `privacy.json` and start it: it should refuse
+and name the file. Then delete the file, which goes back to just `#private`.
+
+### 4z. A local model marks a page
+
+1. Preview it safely, from `bridge/`. This prints the card and writes nothing:
+
+   ```bash
+   node bin/logseq-ai-bridge.ts tool mark_page '{"page":"AI Test 2","mark":"none"}' --as local
+   ```
+
+   `--as cloud` is refused: "Only a local model can mark a page."
+2. In a chat with a local model, tick every Auto-approve box and ask:
+   *"Mark the page AI Test 2 as private."* A card still appears, with no **Apply all**.
+3. Apply. The page has `#private`, and the first command in 4y step 3 no longer finds it.
+4. Ask it to remove the mark. It can't. Remove `#private` from the page yourself.
+5. Try `local-only`, then `none`, and check the page's `ai-access`. After `none`, the model can't
+   read the page either. Remove the property yourself.
+6. **Cloud:** with Claude, ask for the same. It has no such tool, and the page stays as it is.
+7. **Text:** with any model, ask *"Add a block to AI Test 2 that says hello #private."* It's refused,
+   because only you add privacy tags.
+
+Step 2 hasn't worked with a real local model yet: in two tries it gave no output in 280 and 541
+seconds, even with thinking off. If nothing happens, say so, and note whether a plain "hello" works.
+
+### 4aa. Switching graphs
+
+The bridge follows the graph Logseq has open. All graphs start enabled for approved writes; Privacy settings can remove any graph.
+
+1. With `Logseq DB` open, from `bridge/`:
+
+   ```bash
+   node bin/logseq-ai-bridge.ts tool list_pages | head -5
+   node bin/logseq-ai-bridge.ts tool insert_blocks '{"page":"Anything","markdown":"- x"}'
+   ```
+
+   The first lists that graph's pages. The second says writes are turned off for that graph.
+2. Open **Plugin settings**. The Auto-approve boxes are that graph's, not the Sandbox's.
+3. Switch to `AI Sandbox` in Logseq, wait a few seconds, and run the first command again. It lists
+   the Sandbox. The boxes show the Sandbox's again.
+4. In the Sandbox, ask a model for a change. While the card is open, switch graphs, then press
+   **Apply**. It fails with "nothing was changed", and the Sandbox is untouched.
+5. Check that nothing was left running:
+
+   ```bash
+   logseq server list
+   ```
+
+   Every graph should say `electron`. If one says `cli`: `logseq server stop -g "<graph>"`.
+
+### 4ab. When Anthropic's API stalls
+
+If Anthropic's API doesn't answer, `claude` waits about 3 minutes, then retries. The reply now says
+so instead of sitting on "Starting task".
+
+1. From `bridge/`, the automatic check (it uses a fake `claude`, nothing is sent anywhere):
+
+   ```bash
+   node --test test/chat-options.test.ts
+   ```
+
+   The two `retry` tests pass.
+2. Restart the bridge (Ctrl-C, then `node bin/logseq-ai-bridge.ts start` again; or
+   `node bin/logseq-ai-bridge.ts agent restart` if it runs as a launch agent) and check the
+   status line says `bridge 0.27.3`.
+3. A real stall can't be forced. When one happens, the reply shows a line like
+   `Anthropic's API hasn't answered for 3 min. Retrying, attempt 1 of 1.` Quick retries
+   (overloaded, rate limit) show one line, not one per attempt.
+4. To check afterwards that it was the API and not the bridge, look at claude's own record of the
+   session (the newest file is the latest turn):
+
+   ```bash
+   ls -t "$HOME/.claude/projects/-Users-$USER-Library-Application-Support-logseq-ai-claude-cwd" | head -3
+   grep -h '"api_error"' "$HOME/.claude/projects/-Users-$USER-Library-Application-Support-logseq-ai-claude-cwd/"*.jsonl | tail -3 | cut -c1-400
+   ```
+
+   `StreamNoResponse` means the API sent nothing back.
+
+### 4ac. Opening a change from "Needs review"
+
+Clicking a row under **Needs review** scrolls the chat to that card. It used to scroll Logseq's own
+layout too, which left an empty strip at the bottom of the window.
+
+1. Automatic check, from `plugin/` (a headless browser, no Logseq needed):
+
+   ```bash
+   npm run test:ui -- -g "Needs review"
+   ```
+
+2. In Logseq: `npm run build`, switch the plugin off and on, and check the status line says
+   `panel 0.29.9`.
+3. In a long chat, ask a local model to mark a page private, so a card waits for you. Scroll the
+   chat to the top and click the row under **1 change needs review**. The chat scrolls to the card;
+   Logseq's pages and sidebar stay where they were, with no empty space at the bottom.
+4. Open **✎ instructions** and click the link to the built-in rules. Same: only the editor scrolls.
+
+That card always asks, even with every **Approve all** switch on. It marks a page private, which
+isn't a write, edit or delete, and text in a note could ask for it (see 4z).
+
+### 4ad. Seeing a local model work
+
+A local model can be quiet for a minute or more before it writes: Ollama loads it into memory
+(after 5 idle minutes it unloads it), reads the whole prompt, then thinks. The panel now says which,
+counts the seconds, and shows the thinking itself.
+
+1. Automatic checks, no Ollama needed:
+
+   ```bash
+   cd bridge && node --test test/ollama.test.ts
+   cd ../plugin && npm run test:ui -- -g "slow local model"
+   ```
+
+2. Restart the bridge, `npm run build` in `plugin/`, switch the plugin off and on. The status
+   line says `panel 0.30.0 · bridge 0.28.0`.
+3. Don't use Ollama for 5 minutes, so the model is unloaded. Check:
+
+   ```bash
+   curl -s http://127.0.0.1:11434/api/ps
+   ```
+
+   `{"models":[]}` means nothing is loaded.
+4. In a chat, pick `gemma4:12b` with Effort **High** and send `Which pages did I edit today?`.
+   The run header says `Loading gemma4:12b into memory · 3s`, with the seconds going up. Then
+   `Reading the conversation · …`, then `Thinking locally · …`. Open the run: under **Thinking**,
+   the model's thought appears as it goes, and the box follows the newest text unless you scroll up.
+5. Send another message right away. It says `Reading the conversation` (no loading this time).
+
+The thinking never leaves the Mac: it's the local model's own output, shown in the panel only.
+
+### 4ae. A running reply in a long chat
+
+In a chat longer than the window, a running reply showed as one thin line, and a change card could
+lose its Apply/Reject buttons. Things in the chat no longer shrink to fit.
+
+1. Automatic check, from `plugin/`:
+
+   ```bash
+   npm run test:ui -- -g "full height"
+   ```
+
+2. `npm run build`, switch the plugin off and on: the status line says `panel 0.30.6`.
+3. Open a chat long enough to scroll and send a message. The run box shows its header
+   (`Working · Reading the conversation · 4s`), not a line.
+4. Restart the bridge while a reply runs (`node bin/logseq-ai-bridge.ts agent restart` in
+   `bridge/`). The panel reconnects and the box says `Still working · …`.
+5. Ask for a change in that long chat: its card shows **Reject** and **Apply** in full.
+
+### 4af. No limit on a local model's tool rounds
+
+A local model used to be stopped after 12 rounds of tool calls ("The model made 12 rounds of tool
+calls without finishing"). Now it goes on until it answers, or you press Stop.
+
+1. Automatic check, from `bridge/`:
+
+   ```bash
+   node --test test/ollama.test.ts
+   ```
+
+   `a model may take as many rounds…` (30 rounds, then the answer) and `Stop ends a model that
+   never stops…` pass.
+2. Restart the bridge (`node bin/logseq-ai-bridge.ts agent restart`); the status line says
+   `bridge 0.28.2`.
+3. With `gemma4:12b`, ask for something that needs many lookups, such as `Read each of my pages
+   tagged #Task and list their due dates`. It keeps going past 12 steps and finishes with a reply.
+4. In another try, press **Stop** while it's working. It stops within a step, and no more steps
+   appear.
+
+### 4ag. API-only safety timeout
+
+Claude (Pro), Codex and local models are no longer stopped by the bridge after 15 minutes. The
+safety timeout applies only to models reached with your own API key.
+
+1. Automatic checks, from `bridge/`:
+
+   ```bash
+   node --test test/api-timeout.test.ts test/settings.test.ts
+   ```
+
+   The API turn warns and stops at its configured deadline; **Continue without a time limit**
+   keeps only that turn going; CLI and local providers receive no watchdog.
+2. Build the panel and restart the bridge, then reload the plugin. The status line says
+   `panel 0.30.11 · bridge 0.28.8`.
+
+   ```bash
+   cd ../plugin && npm run build
+   ```
+
+3. Open **Plugin settings**. Under **API safety timeout**, set **Stop an API reply after
+   (minutes)**. It defaults to 60 and accepts whole minutes from 1 through 1440. This setting
+   affects future API-key replies only.
+4. With an API key configured, start an API-provider reply and leave it running into its final
+   30 minutes. The chat says how long it has run and how much remains, explains the accidental-
+   loop stop, and shows **Continue without a time limit**. Click it: the notice changes to say the
+   reply can continue until it finishes or you press **Stop**. Reopen the chat while the warning
+   is visible; the same control remains available.
+5. Start the same kind of long reply with Claude (Pro), Codex or Ollama. It has no bridge-
+   imposed deadline; **Stop** remains the way to end it.
+
+### 4ah. Clear activity cards and full tab names
+
+An empty provider thinking marker no longer leaves a blank **Thinking / Reasoning** card, and a
+shortened tab now reveals its complete chat title on hover or keyboard focus.
+
+1. Automatic check, from `plugin/`:
+
+   ```bash
+   npm run typecheck
+   npm run test:ui -- -g "empty thinking|thinking activity|cropped tab"
+   ```
+
+   All three tests pass. The browser test starts only its local fixture server on `127.0.0.1`.
+2. Build the panel and reload the plugin:
+
+   ```bash
+   npm run build
+   ```
+
+   The status line says `panel 0.30.11 · bridge 0.28.8`.
+3. Open two chats with long names, narrow the panel if needed, then hover a shortened tab. A small
+   popover shows its full name without changing the tab order or width. Tab to a shortened tab to
+   see the same name with the keyboard.
+4. Start a reply that sends no visible reasoning before a tool call or an error. The activity card
+   shows the useful task state and steps only—never an empty **Thinking / Reasoning** box. A reply
+   that streams real reasoning text still shows it.
+
+### 4ai. Plugin source layout
+
+The panel has the same behavior; this pass groups its source by ownership and gives every module a
+descriptive name. `src/README.md` describes the boundaries: Logseq wiring in `app`, the bridge
+client in `transport`, chat UI in `chat`, shell and workspace layout separately, settings,
+contracts, metadata, shared UI helpers and styles.
+
+1. From `plugin/`, run:
+
+   ```bash
+   npm run typecheck
+   npm test
+   npm run build
+   ```
+
+   Expected: TypeScript reports no errors, all unit tests pass, and webpack writes `build/index.js`.
+
+2. Switch the unpacked plugin off and on in Logseq. The status line says
+   `panel 0.30.11 · bridge 0.28.8` (or a newer bridge). Open a chat, switch tabs and open Plugin
+   settings; this confirms the moved entry, UI and settings modules loaded together.
+
+### 4aj. Bridge and plugin source structure
+
+This behavior-neutral pass gives the bridge and plugin a descriptive, domain-based
+layout. `bridge/src/README.md` documents the bridge layers.
+
+1. Run the automatic checks:
+
+   ```bash
+   cd bridge
+   npm test
+
+   cd ../plugin
+   npm run typecheck
+   npm test
+   npm run build
+   npm run build:ui
+
+   ```
+
+   Expected: all bridge and plugin tests pass, and both plugin bundles build.
+
+2. Restart the bridge, rebuild and reload the unpacked plugin, then open a chat and Plugin
+   settings. The status line says `panel 0.30.11 · bridge 0.28.8`. This confirms the relocated
+   composition, transport, settings and UI modules are all loaded together.
+
+### 4ak. Explicit provider names
+
+The provider layer now names protocol adapters, request state, tool calls, CLI processes and
+stream events by their role. This is a behavior-neutral readability change.
+
+1. From `bridge/`, run:
+
+   ```bash
+   npm test
+   ```
+
+   Expected: every bridge test passes, including API, Claude CLI, Codex CLI and Ollama provider
+   coverage.
+
+2. Restart the bridge and open one test chat with any available provider. The status line says
+   `panel 0.30.11 · bridge 0.28.8`; sending a message, receiving streamed text and cancelling a
+   reply work as before.
+
+### 4al. Provider types and stream utilities
+
+Provider contracts, model-selection helpers, consultation prompt text, API protocol shapes and
+SSE mechanics now live in separate focused modules. The runtime behavior is unchanged.
+
+1. From `bridge/`, run:
+
+   ```bash
+   npm run typecheck
+   npm test
+   ```
+
+   Expected: TypeScript reports no errors and all bridge tests pass, including the API stream,
+   Claude CLI, Codex CLI and queue coverage.
+
+2. Restart the bridge and open any test chat. The status line says
+   `panel 0.30.11 · bridge 0.28.8`; provider selection, a streamed reply and **Stop** work as
+   before.
+
+### 4am. Shared bridge helpers
+
+Date lines, transcript formatting, numeric usage, restricted child-process environments, EDN
+strings and regular-expression escaping now each have one implementation. This is a
+behavior-neutral deduplication pass.
+
+1. From `bridge/`, run:
+
+   ```bash
+   npm run typecheck
+   npm test
+   ```
+
+   Expected: TypeScript reports no errors; all tests pass, including provider prompts, the
+   minimal child environment, doctor query quoting, privacy redaction and graph tag handling.
+
+2. Restart the bridge and send a test message with Claude, Codex or a local model. The status
+   line says `panel 0.30.11 · bridge 0.28.8`; history, context, tool calls and **Stop** behave as
+   before.
+
+### 4an. Empty-chat placement
+
+The new-chat prompt stays near the top of the transcript even if the panel is much taller than
+its content.
+
+1. From `plugin/`, run:
+
+   ```bash
+   npm run test:ui -- -g "empty chat stays at the top"
+   ```
+
+   Expected: the tall-panel browser fixture passes. The browser test starts only its local fixture
+   server on `127.0.0.1`.
+2. Rebuild and reload the plugin:
+
+   ```bash
+   npm run build
+   ```
+
+   The status line says `panel 0.30.12 · bridge 0.28.8` (or a newer bridge). Open a new chat in a
+   tall side panel: its suggested first steps stay directly below the tab row rather than floating
+   halfway down the empty space.
+
+### 4ao. Current action groups
+
+In **Summary** activity mode, tool actions stay expanded while they are the current work. When the
+model moves to reasoning, a status, a change card, or response text, they fold to one clickable
+action-count line. **Detailed** mode still keeps the full trace open.
+
+1. From `plugin/`, run:
+
+   ```bash
+   npm run test:ui -- -g "current action group opens"
+   ```
+
+   Expected: the browser fixture shows the active action group, folds it for reasoning, reopens it
+   for the next tool action, and folds it for response text.
+2. Rebuild and reload the plugin:
+
+   ```bash
+   npm run build
+   ```
+
+   The status line says `panel 0.30.13 · bridge 0.28.8` (or a newer bridge). Start a request that
+   uses several note lookups. The growing action list remains open; when the model starts thinking,
+   proposes a change, or writes its answer, it becomes one **N actions** line. Click that line to
+   inspect it again.
+
+### 4ap. Reviewed editor, metadata and advanced graph tools
+
+The model can navigate the open Logseq window, propose constrained metadata/schema changes, and
+use advanced raw graph access only when you explicitly turn it on. Test all writes in **AI Sandbox**.
+
+1. Automatic checks:
+
+   ```bash
+   cd bridge
+   node --experimental-strip-types --test test/advanced-graph-tools.test.ts test/properties.test.ts test/settings.test.ts test/write.test.ts
+
+   cd ../plugin
+   npm run typecheck
+   npm test
+   npm run build
+   ```
+
+   Expected: every check passes. The bridge tests cover mandatory rename/move/page-update cards,
+   add-only privacy tags, `ai-access`, schema writes, discovery filtering, raw-result review and
+   the setting's default-off behavior.
+
+2. Restart the bridge, rebuild/reload the plugin, and open a normal chat. The status line says
+   `panel 0.30.15 · bridge 0.28.10` (or newer). Ask the model to open a visible sandbox page or a
+   block it just read. Logseq navigates to it; a hidden page/block is refused.
+
+3. Create a harmless sandbox page, then ask the model to rename it. The **Rename a page** card
+   shows the exact before/after titles and always requires **Apply**. Apply it: the title changes
+   through Logseq, not a guessed CLI command. Try a duplicate title and a rename that would move a
+   page out of a restrictive namespace; both are refused before a card appears.
+
+4. Ask the model to move a visible block with a child to another visible sandbox page, change
+   ordinary page tags/properties, and create one ordinary tag/property schema. Each gets a review
+   card. Adding `#private` (or another tag named by Local/None rules) is allowed; removing it,
+   creating a Cloud/allow-list tag, changing an existing `ai-access`, or removing `ai-access` is
+   refused. Moving a subtree containing a hidden descendant or to a less-restrictive scope is
+   refused.
+
+5. Ask it to list/search tags, properties and nodes. Results follow the same privacy filter as
+   normal reads; `ai-access` and protected material are not disclosed to a model that cannot read
+   them.
+
+6. In **Plugin settings → Privacy rules**, leave **Advanced raw graph access** off and confirm
+   `query_graph` and `show_graph_tree` are absent. Turn it on only in AI Sandbox and add a phrase
+   that occurs in a deliberately harmless test result to **Banned words or phrases**. Ask the model
+   to use an arbitrary query or tree view for that test item. The card warns that this mode can
+   ignore `#private` and `ai-access`, and offers exactly **Deny**, **Remove sentences with banned
+   words**, and **Approve**. Verify Deny sends nothing, removal sends no matching sentence/line,
+   and Approve sends the raw result. Turn on **Only local models can use these tools**: a cloud
+   chat no longer receives either tool, while a local-model chat does. Turn the setting off again
+   when done.
+
+### 4aq. Descriptive production names
+
+This behavior-neutral cleanup keeps test-local names intact while making production source roles
+explicit. Verify the type boundary and the existing bridge suite:
+
+```bash
+cd bridge
+node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+npm test
+
+cd ../plugin
+node node_modules/typescript/bin/tsc --noEmit -p tsconfig.json
+npm test
+npm run build
+```
+
+Expected: all checks pass. The status line says `panel 0.30.19 · bridge 0.28.14` (or newer).
+
+### 4ar. Utility boundaries
+
+This is a behavior-neutral boundary pass. Route, tool and UI files now coordinate feature work;
+their parsing, formatting, comparison and rendering support lives in focused modules. Check both
+strict TypeScript boundaries and the bridge suite:
+
+```bash
+cd bridge
+node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+npm test
+
+cd ../plugin
+node node_modules/typescript/bin/tsc --noEmit -p tsconfig.json
+```
+
+Expected: all checks pass. Graph reads, approved writes, attachments, panel tabs and settings work
+as before. The status line says `panel 0.30.20 · bridge 0.28.15` (or newer).
+
+### 4as. Type boundaries
+
+This behavior-neutral pass moves every named source contract out of bridge and plugin implementation
+files. Each feature keeps its types in a focused `*-types.ts` file or an existing contract module;
+runtime modules re-export public types where callers already import them.
+
+```bash
+cd bridge
+node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+npm test
+
+cd ../plugin
+node node_modules/typescript/bin/tsc --noEmit -p tsconfig.json
+npm test
+npm run build
+npm run build:ui
+```
+
+Expected: all checks pass. There is no behavior change in chat storage, graph tools, approvals,
+providers, panel tabs, settings, or bridge transport. The status line says `panel 0.30.20 · bridge
+0.28.15` (or newer).
+
+### 4at. Feature folders
+
+Each runtime module that has a dedicated contract file now owns a focused directory with
+`index.ts` for behavior and `types.ts` for named contracts. Shared contracts without a matching
+runtime module remain separate. All bridge, panel, and test imports use the new feature paths.
+
+```bash
+cd bridge
+node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+
+cd ../plugin
+node node_modules/typescript/bin/tsc --noEmit -p tsconfig.json
+npm test
+npm run build
+npm run build:ui
+```
+
+Expected: all checks pass with no behavior change. The status line says `panel 0.30.20 · bridge
+0.28.15` (or newer).
+
+### 4au. Folded retrieved sources
+
+Retrieved note sources no longer fill a completed answer by default. The **Sources · N** control
+starts closed and reveals the same source links when opened.
+
+1. From `plugin/`, run:
+
+   ```bash
+   npm run typecheck
+   npm test
+   npm run test:ui -- -g "retrieved sources start folded"
+   ```
+
+   Expected: all checks pass. The browser check confirms that source chips start hidden, the
+   control reports `aria-expanded="false"`, and clicking it reveals the chips.
+
+   The model/time label and folded **Sources · N** control stay as whole, readable controls on a
+   narrow panel; the label must never squeeze into one vertical character per line. When opened,
+   the sources move to their own row.
+
+2. Rebuild and reload the plugin:
+
+   ```bash
+   npm run build
+   ```
+
+   The status line says `panel 0.30.22` (or newer). Complete a reply that uses note retrieval:
+   **Sources · N** stays compact until you click it, then each source still opens its original
+   Logseq block.
+
+### 4av. Explicit page-context picker
+
+The **Context** button now separates the main Logseq page from pages open in Logseq's native
+right sidebar. Both start with **Add open page metadata** on and full text off; the right side
+also has **Include collapsed**. Metadata sends page name, tags, properties and dates, never the
+page's block text.
+
+1. Check the bridge protocol and privacy rendering without opening Logseq:
+
+   ```bash
+   cd bridge
+   node --test test/context-request-parser.test.ts test/context-renderer.test.ts
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/prefs.test.ts test/right-sidebar-pages.test.ts
+   ```
+
+   Expected: every test passes. The bridge test proves that metadata-only context excludes block
+   text, that full text respects cloud/local privacy, and that a malformed context request is
+   refused.
+
+2. Build the plugin, reload it in Logseq, and use the **AI Sandbox** graph:
+
+   ```bash
+   cd plugin
+   npm run build
+   ```
+
+   Open one page in the main area, then open two pages in Logseq's right sidebar and collapse one
+   of those sidebar panels. Open **Context** in the AI composer.
+
+   Expected: the popup has separate **Left page** and **Right pages** columns divided by a line.
+   It names the main page and the sidebar pages, labels the collapsed one, and exposes five
+   independent switches. With the defaults, the main page and expanded sidebar pages contribute
+   metadata only. Turn **Include collapsed** on to add the collapsed sidebar page too; turn
+   either **Full page(s) text** switch on to attach that source's outline.
+
+   Full text is read again through the bridge's Logseq CLI and privacy filter, not copied from the
+   browser DOM. “Visible” means visible to the selected model under privacy rules—not only what is
+   scrolled into view or expanded in Logseq. It reflects the graph rather than browser-rendered
+   block folding, is bounded to 20 outline levels / 30,000 characters, and never bypasses `#private` or
+   `ai-access::` rules. Ask a read-only question while testing. Send a second message without
+   editing the selected page: it should not attach that page again. Edit one visible block, then
+   send again: the next context payload should say it is an update and contain that block, not its
+   untouched siblings. Restarting the bridge deliberately makes the selected page fresh again.
+
+### 4aw. RAG context-window recovery
+
+Nomic Embed Text v2 MoE accepts at most 512 tokens per embedding input. A dense, multilingual,
+or code-heavy block can exceed that even when its character count looks small. The bridge keeps
+the full note text: it retries only that local embedding as smaller pieces instead of asking
+Ollama to truncate it or failing the whole index.
+
+1. From `bridge/`, run:
+
+   ```bash
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+   node --test test/ollama-embedder.test.ts test/rag.test.ts
+   ```
+
+   Expected: all tests pass, including **an embedding input beyond Ollama context is split without
+   dropping its text**.
+
+2. Restart bridge 0.28.17 or newer, then open **Local knowledge search (RAG)** and click
+   **Continue indexing** on an existing partial index.
+
+   Expected: its existing vectors remain in place and the page count resumes instead of stopping
+   on `Ollama answered 400`. A different Ollama problem now includes its server explanation in
+   the RAG status, so it can be diagnosed without DevTools.
+
+### 4ay. Qwen3 Embedding 0.6B retrieval profile
+
+The RAG selector offers the exact local tag `qwen3-embedding:0.6b`. This is the small Qwen
+variant, rather than the untagged `qwen3-embedding` name that resolves to Ollama's much larger
+latest model. Qwen embeds document chunks as raw text and needs an English retrieval instruction
+on questions; the bridge applies both forms itself. A model change creates a new vector space, so
+the current graph rebuilds its whole local index.
+
+1. Check the profile without downloading a model:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+   node --test test/ollama-embedder.test.ts test/rag.test.ts
+
+   cd ../plugin
+   npm run typecheck
+   npm run build
+   ```
+
+   Expected: all checks pass. The embedder test proves that Qwen receives raw documents and an
+   instructed query, while Nomic still receives its own documented labels.
+
+2. **Only after approving a 639 MB local-model download**, install the model, then confirm it:
+
+   ```bash
+   ollama pull qwen3-embedding:0.6b
+   ollama show qwen3-embedding:0.6b
+   ```
+
+3. Restart bridge 0.28.20 or newer, reload plugin 0.30.26 or newer, then use **AI Sandbox**.
+   Fresh graphs show **Qwen3 Embedding 0.6B — default**. For an existing Nomic graph, select it
+   explicitly in **Local knowledge search (RAG)**. The graph
+   enters indexing again because its prior vectors use another model. Wait for **Ready**, then ask
+   one Ukrainian and one English question whose answers are present in separate notes.
+
+   Expected: the full graph re-indexes with `qwen3-embedding:0.6b`; RAG finds relevant sources
+   in both languages. The old Nomic vectors are never compared with Qwen query vectors.
+
+### 4az. Focused Qwen RAG chunks, hybrid search, and memory cap
+
+Qwen uses a 4,096-token embedding-request cap by default. It limits the local request KV cache;
+it does not change the model’s weights or the answer’s retrieved-note budget. New RAG chunks aim
+for about 1,000 characters and cap at 1,500. A visible parent’s first chunk includes its visible
+direct children, while those children keep their own vectors. The local index format changes once,
+so an enabled existing graph rebuilds automatically rather than mixing old and new chunk layouts.
+
+1. Check the focused implementation:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+   node --test test/rag.test.ts test/ollama-embedder.test.ts test/settings.test.ts
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/bridge.test.ts
+   npm run build
+   ```
+
+   Expected: all checks pass. The RAG tests prove a private child is not copied into its visible
+   parent, an ordinary child is both included with its parent and independently indexed, and Qwen
+   receives `options.num_ctx: 4096` on every embedding request.
+
+2. With `qwen3-embedding:0.6b` already installed, restart bridge 0.28.21 or newer and reload
+   plugin 0.30.27 or newer. Open **Local knowledge search (RAG)** in **AI Sandbox**.
+
+   Expected: the model is **Qwen3 Embedding 0.6B — default**. The new **Qwen embedding memory
+   cap** field shows `4096`; it accepts 2,048–32,768 in 1,024-token steps. The normal
+   retrieved-note budget for a fresh graph is `3000` tokens. Existing saved context-budget choices
+   are intentionally left alone.
+
+3. If an old RAG index is enabled, wait for its automatic one-time re-index (or choose
+   **Rebuild from scratch**). Then make a parent bullet with a visible child and another parent
+   with a `#private` child. Search for a distinctive phrase in each visible child and ask a
+   related natural-language question.
+
+   Expected: the matching child remains findable on its own; its visible parent carries the child
+   in the retrieved context; no private child text appears. The no-selector/tool fallback contains
+   no more than eight sources, prioritizes the matching fragment, and literal names/numbers in the
+   search query can still surface even when their semantic score is below the 0.4 cutoff. Claude
+   selector output is covered separately in 4ba and remains bounded by its final context budget.
+
+4. While an index or search is active, run:
+
+   ```bash
+   ollama ps
+   ```
+
+   Expected: Qwen appears only while Ollama keeps it resident. Its reported context length should
+   be the selected cap (normally `4096`). **Release RAG memory** remains the explicit way to
+   unload it after indexing finishes.
+
+### 4ba. Claude RAG selector
+
+RAG keeps exact-word and semantic candidates separate until a fresh, tool-free Claude selector
+chooses what the resumed main Claude session may see. It is on by default for Claude panel chats:
+the selector gets the cloud-visible transcript, newest question, and safe fragments only. It
+returns IDs, which the Bridge validates and re-renders against the current privacy policy. The
+main session never receives unselected candidate text. If the selector fails, the local hybrid
+result remains available.
+
+1. Run the focused checks:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+   node --test test/rag-rerank-selector.test.ts test/transcript.test.ts test/rag.test.ts test/settings.test.ts test/chat-options.test.ts
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/bridge.test.ts
+   ```
+
+   Expected: the selector parser rejects invented IDs, the primary turn receives only the
+   re-rendered selected context, and the audit records source UUIDs rather than candidate text.
+
+2. In **Local knowledge search (RAG)**, check that **Rerank retrieved notes before Claude
+   answers** is on. There are no fixed candidate/result count boxes: the selector sees a broad
+   token-budgeted pool and ranks every useful note. Confirm that the selector model is **Same
+   model as this Claude chat**, effort is **low**, and Fast mode is off.
+
+3. Ask a Claude chat a question where one note matches a literal name/number and another answers
+   the meaning indirectly. Confirm the answer's source disclosure contains only selected notes.
+   Lower the retrieved-note context budget and repeat: fewer sources are expected when the final
+   budget is full.
+
+### 4bb. Content-free turn traces and inspector
+
+Every completed turn has exactly one trace. It is a timing/usage receipt, never a parallel chat
+transcript: it contains only IDs, timestamps/durations, numeric counters and short machine error
+codes. The activity panel renders that same safe trace as a timeline.
+
+1. Run the focused checks:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+   node --test test/turn-traces.test.ts test/transcript.test.ts test/ollama.test.ts
+
+   cd ../plugin
+   npm run typecheck
+   npx playwright test -c playwright.config.ts --grep 'turn inspector'
+   ```
+
+   Expected: all checks pass. The trace test deliberately supplies secret-looking model, tool, and
+   approval text and proves none reaches the trace; the UI test proves it renders TTFT, cache use,
+   and local context use instead.
+
+2. Restart bridge 0.28.22 or newer and reload plugin 0.30.28 or newer. Complete a local Ollama
+   reply, then open its **Completed** activity card.
+
+   Expected: **Turn inspector** lists note retrieval, vector search, the semantic cutoff, model
+   calls, tools, and approvals in time order. A local call shows **first token** timing and, when
+   Ollama reports it, input/output token counts plus `used / window` context. A long first local
+   model call with no tool therefore reads as a long TTFT rather than an unexplained blank wait.
+
+3. With a distinctive private note, prompt, or answer text, inspect the local data file:
+
+   ```bash
+   tail -n 3 "$HOME/Library/Application Support/logseq-ai/traces.jsonl"
+   ```
+
+   Expected: the lines have turn/step IDs, durations, counters and codes such as
+   `ollama_input_too_long`; they do not contain that distinctive text. Delete the associated chat
+   and confirm its `chatId` no longer occurs in `traces.jsonl`.
+
+### 4bc. Exact in-memory vector cache
+
+The first RAG question after bridge start lazily reads the local numeric vectors into a full-
+precision Float32 cache. Later questions use those same values without copying every SQLite BLOB
+again. This is a latency optimization only: the default has no int8 quantization or dimensional
+reduction, so ranking stays identical. **Release RAG memory** drops both that cache and Ollama's
+embedding model; the next question safely repopulates them.
+
+1. Run the focused store and integration checks:
+
+   ```bash
+   cd bridge
+   node --test test/rag.test.ts test/ollama-embedder.test.ts
+   ```
+
+   Expected: the vector-cache test proves the cache is lazy, retains Float32 values, mirrors a
+   page replacement, and yields the same result after it is released and reloaded.
+
+2. On a graph with a ready index, ask the same RAG-backed question twice, then open **Local
+   knowledge search (RAG)** and click **Release RAG memory** after indexing is idle. Ask once more.
+
+   Expected: the first query after bridge start/release can pay a cold local-index read; the next
+   query avoids it. Retrieved source order remains the same. The release action frees RAM without
+   rebuilding or changing the on-disk index.
+
+3. Do not switch to 256 dimensions or int8 simply because they benchmark faster on synthetic
+   vectors. Keep the current 1,024-dimensional full-precision baseline until a labelled personal
+   retrieval set shows acceptable recall@k and answer quality at the lower setting.
+
+### 4bd. Global banned words: Deny, Accept or Abort per block
+
+Banned words are now one list for every graph and every model (Plugin settings → Privacy rules →
+**Banned words**). The bridge checks the text of everything a model is about to get: tool results
+(including advanced raw graph access), the page and blocks attached to a message, retrieved RAG notes
+and the candidates sent to the Claude selector, and the memory page. A plain entry matches a whole
+word or phrase in any letter case (`bank` matches "Bank", not "bankruptcy", and works for Ukrainian);
+`/regex/` matches anywhere. Lists saved earlier under Advanced raw graph access carry over.
+
+The privacy rules (tags, pages, properties, `/regex/` on names) still decide what a model may see
+at all; banned words look at the words inside what is left. Advanced raw graph access skips the
+rules but not banned words.
+
+1. Run the bridge checks (outside Claude Code's sandbox, which blocks local ports):
+
+   ```bash
+   cd bridge
+   node --test --test-timeout=60000 test/banned-words.test.ts test/settings.test.ts test/advanced-graph-tools.test.ts
+   ```
+
+   Expected: all pass. They cover whole-word and Ukrainian matching, block splitting, Deny/Accept
+   remembered for the rest of a chat, Abort stopping the question before the model is called, no
+   panel or a timeout denying without remembering, and old per-graph lists carrying over.
+
+2. Run the panel checks:
+
+   ```bash
+   cd plugin
+   npm test
+   ./node_modules/.bin/playwright test -c playwright.config.ts -g "banned-words"
+   ```
+
+   Expected: both banned-words UI tests pass: Send waits until every block has an answer, only the
+   accepted ids are sent, the card has no Apply button (so ⌘↩ can't accept), and Abort question sends
+   `abort`.
+
+3. Update and reload: `npm run build` in `plugin/`, `agent restart`, switch the plugin off and on.
+   The status line shows bridge **0.28.24**, panel **0.30.31** (or newer).
+
+4. In **AI Sandbox**, make a page "Ban test" with two blocks: `my bank is Mono` and `groceries`.
+   In Plugin settings → Privacy rules, check the hint under the rule list (rules work on blocks and
+   pages, not words) and add `bank` under **Banned words (all graphs, all models)**.
+
+5. In a new chat, ask: "Read the page Ban test." Expected: a card **Review 1 block with banned
+   words** with the bank block and "Matches: bank". Click **Deny**. The answer mentions groceries and
+   says a block was removed; it never quotes the bank text.
+
+6. Ask the same thing again in the same chat. Expected: no new card (your Deny is remembered for
+   this chat); the bank block stays removed.
+
+7. In a new chat, add `/groc/` to the list, ask again, and use **Accept** on groceries and **Deny** on
+   the bank block, then **Send**. Expected: the reply knows about groceries only.
+
+8. New chat, ask again and click **Abort question**. Expected: the reply stops, a notice says nothing
+   more was sent, and the turn ends as stopped.
+
+9. With RAG ready on AI Sandbox, ask "what is my bank?" with no page attached. Expected: the card
+   shows the retrieved note (for Claude chats, first as "notes found for your question, before
+   ranking"); Abort ends the turn before any model call.
+
+10. Advanced raw graph access (only if you enabled it): its hint says privacy rules don't filter its
+    results but banned words do. Run a raw query that returns the bank block. Expected: the same card,
+    one line per raw result line.
+
+Remove `bank` and `/groc/` from the list afterwards.
+
+### 4be. Privacy hint in plain words
+
+Panel 0.30.30. Text only; nothing about filtering changed.
+
+1. `cd plugin && npm run build`, then reload the plugin in Logseq.
+2. Open Settings → Privacy. Under the rule pills, check for two hints:
+   - "Tag a page or block #private and cloud AI never gets it, or any block under it…", ending with "For words in note text, use Banned words below."
+   - "Claude Desktop and Codex can read your notes through the same bridge, with the same rules and banned words…" with the connect command.
+3. Switch the list picker between "Local models only", "Cloud models" and "No model": both hints stay; the level hint above them changes as before.
+4. Narrow the panel to its smallest width: the hints wrap and nothing overflows.
+
+### 4bf. Native answer tables and Mermaid previews
+
+The panel parses ordinary GFM tables itself: no Markdown library is added. Fenced `mermaid`
+flowcharts (`flowchart`/`graph` in TB, TD, BT, LR or RL direction) and basic sequence diagrams
+become local, safe SVG previews. Other Mermaid syntax stays as readable source instead of running
+model-provided markup or loading a network renderer.
+
+1. From `plugin/`, run:
+
+   ```bash
+   npm run typecheck
+   npm run test:ui -- --grep "Markdown tables"
+   ```
+
+   Expected: a GFM table has real header/data cells, a flowchart and sequence diagram have SVG
+   previews, and the reply metadata plus **Sources · N** remains horizontal at rail width.
+
+2. Reload the plugin after `npm run build`, then ask for a table and a Mermaid diagram. Long tables
+   and diagrams scroll horizontally inside their own small frame; they never make the whole panel
+   overflow. On **Global prompt**, use **Back to chat** at the top to leave the editor (it keeps the
+   existing unsaved-changes warning).
+
+### 4ax. Compact MCP note reads, readable block links, and local assets
+
+Normal graph reads no longer spend context on one identifier per block. A page and all of its
+visible child blocks still come back in the same read; no child is fetched again by id. Exact
+block-oriented tools can opt into `include_ids: true`. A raw block reference such as `((uuid))`
+or `[[uuid]]` is rendered as `[[the target block's text]] (id:uuid)`, while a hidden target stays
+`[hidden]`.
+
+Local Markdown image links can also reach an MCP client as standard image content. The bridge
+reads only `assets/` files in the open graph: PNG, JPEG, GIF, and WebP; at most four images,
+4 MiB each and 8 MiB total. It never fetches remote image URLs or follows a path outside that
+assets directory.
+
+1. Run the focused checks:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+   node --test test/privacy.test.ts test/graph-assets.test.ts test/mcp-clients.test.ts test/ollama.test.ts
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/bridge.test.ts
+   npm run build
+   ```
+
+   Expected: every check passes and the build finishes without adding a dependency.
+
+2. Restart bridge 0.28.18 or newer, reload plugin 0.30.24 or newer, and use **AI Sandbox**.
+   In Claude Desktop or Codex, ask for a page that has indented blocks and an ordinary block
+   reference. The single outline includes the child blocks without standalone `[id:…]` tags; the
+   block reference has its readable `[[text]] (id:…)` form. Ask for an exact block only when the
+   app needs to edit, move, or inspect that one block.
+
+3. Put a harmless PNG, JPEG, GIF, or WebP in AI Sandbox's `assets/` directory and reference it
+   from a visible block with ordinary Markdown, for example `![](../assets/example.png)`. Ask the
+   connected app to describe that image. A client that supports MCP image results can inspect it;
+   an unsupported client still receives the safe note text and never causes the bridge to fetch a
+   remote URL.
+
+4. Trigger an approved change from a connected app. After it resolves, its completed card remains
+   in the panel dock for 60 seconds, or click **×** to remove it immediately.
+
 ### Which build is running?
 
-The status line at the bottom of the sidebar shows `Connected · panel 0.22.0 · bridge 0.23.0`.
+The status line at the bottom of the sidebar shows `Connected · panel 0.30.28 · bridge 0.28.22`.
 If it shows no version numbers, Logseq still runs an old plugin build. Run
 `npm run build` in `plugin/`, then switch the plugin off and on. Approval cards
 need panel ≥ 0.2.0; batched edits need 0.3.0; Apply all, Abort and folding need 0.4.0; the ✎ instructions editor needs 0.5.0 and bridge 0.7.0; 🌐 web search needs 0.6.0 and bridge 0.8.0; the memory link needs 0.7.0 (memory itself is bridge 0.9.0); cards from connected apps need 0.8.0 and bridge 0.11.0; ⚙ settings need 0.9.0 and bridge 0.13.0; noticing a restarted bridge needs 0.10.0 and bridge 0.14.0; saving chats and the Inbox need 0.13.0 and bridge 0.18.0; editing the built-in rules needs 0.20.0 and bridge 0.22.0; the settings of a chat need 0.14.0 and bridge 0.19.0; the usage banner and Fast mode need 0.16.0 and bridge 0.20.0.
@@ -1188,3 +2240,1794 @@ tail -n 8 "$HOME/Library/Application Support/logseq-ai/audit.jsonl"
 
 Expected: `"kind":"write"` lines with `"outcome":"applied"` or `"rejected"`
 and the block ids they touched. There is no note text.
+
+### 4bg. Shared core and local GPU runtime gate
+
+Bridge 0.28.25 and panel 0.30.33 add migration scaffolding plus the approved
+browser-only Transformers.js worker foundation. No model is downloaded, no model
+is offered in the UI, and no graph is changed. The runtime rejects HTTP(S)
+model/WASM requests and only allows individually declared local plugin model
+artifacts plus its emitted ONNX Runtime assets.
+
+1. Run the focused source and GPU checks:
+
+       cd bridge
+       node --test test/core-boundary.test.ts
+
+       cd ../plugin
+       npm run typecheck
+       node --test test/gpu-probe.test.ts test/gpu-worker-client.test.ts test/transformers-runtime.test.ts
+       npm run build
+       npm run release:check
+
+   Expected: every command passes. The build stages both bridge and core into the
+   plugin directory; the staged bridge can still import its shared EDN helper.
+   It emits `assets/ort-wasm-simd-threaded.wasm` and its local factory, but no
+   model files and no Node-only ONNX Runtime binary.
+
+2. Reload the plugin in Logseq and open the Command Palette. Run Logseq AI:
+   Check GPU readiness.
+
+   Expected: a small status message either says that WebGPU is available, naming
+   any missing optional features, or clearly says why it is unavailable. It never
+   asks for a model download, browser-AI permission, or a
+   graph write.
+
+3. This is a host compatibility probe, not a benchmark. Do not treat a positive
+   result or the installed runtime package as approval to install a model. A
+   candidate needs a separate approval, a pinned artifact SHA-256 verified at
+   onboarding, and the G1 AI Sandbox benchmark before it can be offered.
+
+### 4bh. Native graph adapter and retired helper removal
+
+Bridge 0.28.32 and panel 0.30.40 remove the retired helper and add the
+first no-install native graph boundary. `SdkGraphPort` is read-only and uses
+Logseq's SDK database worker; it is not the default chat engine yet.
+
+1. Run the focused checks:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+   node --test test/core-boundary.test.ts test/properties.test.ts test/privacy.test.ts
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/sdk-graph-port.test.ts test/gpu-probe.test.ts test/gpu-worker-client.test.ts test/transformers-runtime.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. The adapter tests prove that text is bound as a
+   Datalog input, UUIDs are validated before use, and host-only `content` and
+   `full-title` fields cannot reach normalized graph nodes.
+
+2. Reload the unpacked plugin in **AI Sandbox**, open Logseq's Command Palette,
+   and run **Logseq AI: Check native graph access (beta)**.
+
+   Expected: a success message reports a property count for the current graph.
+   It does not show note text, install anything, contact the Companion, or
+   change the graph. If the host's DB-worker response differs from the SDK
+   adapter, keep the message/error and report it before enabling the native
+   engine.
+
+   A legacy Logseq OG schema instead shows a fixed warning that native graph
+   access is not enabled for that schema yet. This is intentional: the beta
+   adapter must not reinterpret old `content` fields as DB-era titles. It
+   performs only ID/schema probes and does not read block content.
+
+   After changing an unpacked entry bundle, bump `plugin/package.json` and
+   `plugin/index.html`'s `__v__` query together before using Reload. Logseq
+   caches that entry URL, so changing only `build/index.js` can leave the old
+   code running.
+
+3. With the Bridge connected, run **Logseq AI: Compare native graph reads with
+   Bridge (beta)** from the Command Palette.
+
+   Expected: the message reports how many bounded read checks match, or names
+   a fixed operation that differs. The diagnostic sends at most 12 numeric
+   entity ids to its plugin-token route and pins that request to the graph
+   already served by the app; the graph identity is never returned. It receives
+   only opaque fingerprints plus broad result shapes/counts; it never receives
+   titles, IDs, block text, property values, or raw tool results;
+   it never displays note text or property values, changes the graph, or makes
+   the native adapter depend on the Bridge for normal reads.
+
+   On a legacy-schema build, the comparison reports that it is not enabled
+   before it calls the Bridge. Use a DB-schema Logseq build for the parity
+   migration test.
+
+### 4bi. GPU artifact-integrity gate
+
+Bridge 0.28.33 and panel 0.30.41 make future GPU model onboarding exact-file
+only. This change has no model download, no graph read, and no graph write.
+
+1. Run the GPU source checks:
+
+   ```bash
+   cd plugin
+   npm run typecheck
+   node --test test/gpu-probe.test.ts test/model-artifact-integrity.test.ts test/transformers-runtime.test.ts test/gpu-worker-client.test.ts
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. The tests verify SHA-256 across streamed
+   chunks and a block boundary, reject incorrect hashes and sizes, reject path
+   traversal and duplicate artifact paths, and prove the runtime rejects an
+   undeclared file even below an approved model directory. Build output still
+   contains only the local ONNX Runtime assets; it contains no model artifact.
+
+2. Reload the unpacked plugin in any Logseq window used solely as an
+   Electron/Chromium host, then run **Logseq AI: Check GPU readiness** from the
+   Command Palette.
+
+   Expected: the existing worker readiness message appears. This test does not
+   query the graph/database, download a model, activate an embedder, or change
+   any Logseq setting. Save DB-native graph parity checks for a DB-schema test
+   build.
+
+### 4bj. Plugin-engine FileStorage boundary
+
+Bridge 0.28.34 and panel 0.30.42 add a source-only adapter for future plugin
+engine state. It does not create a file, migrate a chat, read the graph, or
+change the graph.
+
+1. Run the focused boundary checks:
+
+   ```bash
+   cd plugin
+   npm run typecheck
+   node --test test/file-storage.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. The focused test proves keys stay below the
+   `engine-v1/` scope, sibling plugin state is invisible, listing is
+   deterministic, path traversal is rejected, and a non-text FileStorage value
+   cannot enter engine state.
+
+2. No manual Logseq/DB test is needed yet. The adapter has no caller, so it
+   must leave FileStorage and the graph untouched. Save stateful chat and
+   DB-native tests for the intended DB-schema build.
+
+### 4bk. Plugin-engine Web Locks boundary
+
+Bridge 0.28.35 and panel 0.30.43 add the cross-window lock required before
+the future FileStorage chat adapter can use read-modify-write. It has no active
+caller and does not open the graph/database.
+
+1. Run the focused checks:
+
+   ```bash
+   cd plugin
+   npm run typecheck
+   node --test test/file-storage.test.ts test/web-lock.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. The lock test proves two same-name callers
+   cannot enter together, uses a namespaced lock name, rejects traversal, and
+   refuses a host with no Web Locks instead of silently using a tab-local mutex.
+
+2. No manual Logseq/DB test is needed yet. The adapter has no caller, so it
+   must leave FileStorage and the graph untouched. Stateful engine-chat tests
+   remain deferred to the intended DB-schema build.
+
+### 4bl. Native SDK response-cap check
+
+Bridge 0.28.36 and panel 0.30.44 correct the native-read beta after a real
+DB-host probe showed that `DB.datascriptQuery` ignores Datalog `:limit`. This
+is a safety gate, not a pagination implementation.
+
+1. Run the focused native adapter checks:
+
+   ```bash
+   cd plugin
+   node --test test/sdk-graph-port.test.ts
+   npm run typecheck
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. The focused test proves that schema probes
+   use an aggregate and that an oversized SDK response fails with the fixed
+   `result-limit` code rather than returning a partial, unbounded read.
+
+2. Reload the unpacked plugin in a DB-schema Logseq test graph and run
+   **Logseq AI: Check native graph access (beta)**.
+
+   Expected: the normal small-graph readiness success still appears without
+   note text or graph changes. If a later beta read crosses its cap, it must
+   fail with the fixed safety condition; do not treat that as pagination or
+   enable the plugin engine until the host exposes a verified paged API.
+
+### 4bm. Opt-in Companion native HTTP reader
+
+Bridge 0.28.37 and panel 0.30.45 let a **test/development** Companion use the
+same strict native `SdkGraphPort` through Logseq's enabled local HTTP API. It
+does not install, invoke, or configure the `logseq` CLI. The normal CLI backend
+remains the default unless the bridge process receives the native-server token.
+
+1. Run the focused tests:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+   node --test test/native-http-api.test.ts test/native-http-runtime.test.ts
+   ```
+
+   Expected: both tests pass. They prove that the endpoint is loopback-only,
+   requests are restricted to the fixed read methods, the token is not embedded
+   in a request body, the current app graph is followed, and a native selection
+   exposes neither graph-write nor raw/advanced CLI tools.
+
+2. In a DB-schema **test graph** with Logseq's HTTP API enabled, start a one-off
+   bridge from a terminal. Do not put the native server token in `config.json`,
+   plugin settings, shell history, a screenshot, or the repository:
+
+   ```bash
+   cd bridge
+   read -rs 'LOGSEQ_AI_NATIVE_HTTP_TOKEN?Native HTTP API token: '; echo
+   export LOGSEQ_AI_NATIVE_HTTP_TOKEN
+   # Only if the API uses a different local endpoint:
+   # export LOGSEQ_AI_NATIVE_HTTP_URL='http://127.0.0.1:12315/api'
+   node bin/logseq-ai-bridge.ts tools
+   node bin/logseq-ai-bridge.ts tool search_pages '{"query":"__logseq_ai_native_probe_absent__"}' --as local
+   unset LOGSEQ_AI_NATIVE_HTTP_TOKEN LOGSEQ_AI_NATIVE_HTTP_URL
+   ```
+
+   Expected: the tool list has normal privacy-filtered read tools but no
+   `query_graph`, `show_graph_tree`, or write tool. The second command performs
+   a fixed native read of the graph Logseq currently serves and returns no
+   matching pages; it must not create, edit, or delete anything. Keep any output
+   local to the test graph.
+
+   This environment secret is intentionally not copied by `agent install`.
+   Persistent launch-environment setup is a separate system-setting decision;
+   without it, later normal Bridge launches safely return to the CLI backend.
+
+### 4bn. Plugin-engine durable chat journal
+
+Bridge 0.28.38 and panel 0.30.46 add the first durable storage core for a
+future **Plugin engine** chat. It is one versioned JSONL journal per chat under
+the plugin's `engine-v1/chats/` FileStorage namespace. This does not make the
+Plugin engine selectable yet, does not import Bridge chats, and does not call a
+provider, read a graph, or write a graph.
+
+> Historical check for the original unscoped journal implementation. Current
+> graph-scoped behavior is covered by [4da](#4da-graph-scoped-plugin-engine-journals).
+
+1. Run the focused storage and journal checks:
+
+   ```bash
+   cd plugin
+   npm run typecheck
+   node --test test/file-storage.test.ts test/web-lock.test.ts test/engine-chat-store.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. The focused journal test proves that only
+   `engine-v1/chats/<uuid>.jsonl` state is written, legacy/sibling state is not
+   imported, same-chat appends remain contiguous under a collection Web Lock,
+   malformed JSONL and unsafe keys fail closed, and deletion removes only the
+   one journal. The fake storage used by this test never touches a real
+   FileStorage directory.
+
+2. Reload the unpacked plugin in a Logseq **test graph** and run **Logseq AI:
+   Check Plugin engine storage (beta)** from the Command Palette.
+
+   Expected: it says the storage is ready and that its temporary test chat was
+   removed. The check writes only one empty journal inside the plugin's own
+   `engine-v1/chats/` namespace, then removes it; it does not read a graph,
+   import a Bridge chat, contact a model, or change graph data. A failure must
+   be investigated before enabling the later per-chat Plugin-engine choice.
+
+### 4bo. Plugin-engine buffered Ollama transport
+
+Bridge 0.28.39 and panel 0.30.47 add the first plugin-side local Ollama
+transport. It is not a selectable chat engine: there is still no plugin
+TurnRunner, graph read, graph write, model pull, or model download. The
+transport only uses Logseq's native `Net.request` proxy, stays on one strict
+`http://127.0.0.1:<port>` origin, and deliberately requests a buffered
+`stream: false` response.
+
+1. Run the focused transport checks:
+
+   ```bash
+   cd plugin
+   npm run typecheck
+   node --test test/plugin-ollama-client.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. The focused test rejects remote URLs and
+   cloud/`remote_host` models, proves `/api/tags` and `/api/show` are cached
+   locally for 30 seconds, and proves a verified completion sends only a
+   non-streaming `/api/chat` request with `cache: false`, `retry: 0`, and
+   `abortable: true`. It also verifies malformed, failed, cloud, and cancelled
+   requests fail closed and that the code never calls `/api/pull`. The fake
+   network never contacts an Ollama server or a graph.
+
+2. Only with a Logseq **test graph** open, reload the unpacked plugin and run
+   **Logseq AI: Check Plugin engine Ollama (beta)** from the Command Palette.
+
+   Expected: it either reports the count of eligible local tool-capable models,
+   or says none could be found. It makes only catalog requests (`/api/tags` and
+   `/api/show`), does not show model names, does not invoke `/api/chat`, start
+   or download a model, read a graph, write a graph, or change FileStorage.
+   Do not run this host check against a non-test graph. Stop/cancellation of an
+   actual beta chat remains a later per-chat TurnRunner test.
+
+### 4bp. Shared plugin-engine privacy decision core
+
+Bridge 0.28.40 and panel 0.30.48 move the pure privacy rule grammar and
+visibility decision into `core/`, with Bridge compatibility exports and a
+plugin-engine re-export. This is source-only: it does not load plugin settings,
+read a graph, call a model, send a network request, or write state.
+
+1. Run the focused parity checks:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+   node --test test/core-boundary.test.ts test/privacy.test.ts test/privacy-lists.test.ts
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/core-privacy-policy.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. The Bridge suite remains the behavior oracle
+   for deny/allow lists, `#private`, `ai-access`, property/tag rules, and the
+   fail-closed graph-reader path. The plugin test imports the same core code and
+   proves local-only versus cloud visibility has the same order. In a restricted
+   development sandbox, the Bridge fixtures may need loopback permission for
+   their fake local HTTP server; they do not contact Logseq or a real graph.
+
+2. No manual Logseq/DB test exists for this slice. Do not treat the new plugin
+   re-export as permission to enable a plugin graph read or beta chat; a later
+   tool/settings integration must explicitly pass normalized graph nodes and
+   user rules through this policy.
+
+### 4bq. Shared plugin-engine privacy-list normalizer
+
+Bridge 0.28.41 and panel 0.30.49 move the pure Local/Cloud/None list parser,
+deduplicator, limit, default, and compiled-policy conversion into shared core.
+The Bridge remains the only active owner of `privacy.json`; this does not create
+or migrate plugin FileStorage state.
+
+1. Run the focused normalization checks:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+   node --test test/core-boundary.test.ts test/privacy-lists.test.ts
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/core-privacy-policy.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. The Bridge tests prove its persisted lists
+   keep their prior behavior—including `#private`, deduplication, invalid-list
+   rollback, and settings-only write-graph control—while the plugin test imports
+   the exact same pure validator. The fake Bridge suite may require loopback
+   permission in a restricted development sandbox; it does not access Logseq or
+   a real graph.
+
+2. No manual Logseq/DB test applies. The plugin must not persist a second copy
+   of privacy lists or construct a live policy until an explicit settings export
+   or FileStorage migration has been designed and tested.
+
+### 4br. Plugin-engine bounded read-tool foundation
+
+Bridge 0.28.42 and panel 0.30.50 add a source-only `PluginEngineReadOnlyTools`
+boundary for a future Plugin-engine ToolRunner. It is not registered with
+Logseq, does not create a chat, and has no model or UI caller. The only methods
+are bounded `getPage` and `searchPages`; both require an injected normalized
+reader, active-DB guard, and shared privacy policy.
+
+1. Run the focused boundary checks:
+
+   ```bash
+   cd plugin
+   npm run typecheck
+   node --test test/plugin-read-only-tools.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. The fake-graph test proves cloud reads hide
+   private pages and whole private subtrees, redact a visible block's reference
+   to a hidden or unresolved target, retain that content for a local caller,
+   enforce the 500-block beta cap, and reject malformed locality/input before
+   touching the host graph. It also proves that the renderer does not append its
+   visible UUID audit handles to rendered text. No command here contacts Logseq,
+   Ollama, FileStorage, or a real graph.
+
+2. No manual Logseq/DB test applies yet. `plugin-entry.ts` deliberately does
+   not construct this class. Do not add it to a chat or send its result to a
+   model until a reviewed ToolRunner supplies content review, banned-word
+   decisions, event/audit receipts, cancellation, settings-derived policy, and
+   AI Sandbox parity evidence.
+
+### 4bs. Shared plugin-engine content-review grammar
+
+Bridge 0.28.43 and panel 0.30.51 move the pure banned-word list grammar and
+rendered-text unit helpers into `core/`. The existing Bridge `ContentReview`
+continues to own cards, decisions, remembered choices, cancellation and audit;
+the plugin has only a source-level re-export for a later ToolRunner.
+
+1. Run the focused shared-core checks:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+   node --test test/core-boundary.test.ts test/banned-words.test.ts
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/core-banned-words.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. The Bridge tests remain the behavior oracle
+   for whole-word Unicode matching, regex entries, card decisions, Abort, and
+   every model-bound read path. The plugin test imports the exact same pure
+   parser/matcher/splitter and verifies that no Bridge runtime is required. The
+   tests use fake text only; they do not contact Logseq or a model.
+
+2. No manual Logseq/DB test applies. The plugin must not add a setting, review
+   card, remembered decision cache, or model/graph caller for these helpers
+   until the full ToolRunner lifecycle and its deletion/cancellation behavior
+   have been reviewed in AI Sandbox.
+
+### 4bt. Shared hidden-reference redaction
+
+Bridge 0.28.44 and panel 0.30.52 move the pure redactor for declared links to
+hidden or unresolved graph targets into `core/`. The Bridge retains its
+compatibility export; the source-only plugin read foundation calls the same
+implementation through its privacy boundary.
+
+1. Run the focused redaction and privacy checks:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+   node --test test/core-boundary.test.ts test/privacy.test.ts
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/core-privacy-policy.test.ts test/plugin-read-only-tools.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. The suites prove that only declared wiki/tag
+   and UUID link forms are redacted, the count stays accurate, hidden targets
+   do not leak through a visible outline, and ordinary matching words remain.
+   All graph data in these checks is fake fixture data.
+
+2. No manual Logseq/DB test applies. The shared function does not make the
+   read-tool class reachable from `plugin-entry.ts`; do not treat this as an
+   authorization to route graph text to a model.
+
+### 4bu. Shared provider lifecycle contract
+
+Bridge 0.28.45 and panel 0.30.53 move the browser-safe effort/model catalog and
+content-free provider lifecycle event contract into `core/`. Existing Bridge
+providers retain their compatibility export; the buffered plugin Ollama client
+is checked as a constrained subset of the common events.
+
+1. Run the focused contract checks:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+   node --test test/core-boundary.test.ts test/ollama.test.ts test/api-providers.test.ts
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/plugin-ollama-client.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. The plugin transport test proves its buffered
+   lifecycle events still fit the shared contract, while the Bridge provider
+   tests preserve streamed/tool-loop behavior. No command starts a real model,
+   calls a real provider, or reads a graph.
+
+2. No manual Logseq/DB test applies. The shared event type is not a TurnRunner,
+   provider selector, persistence layer, or authorization to call `/api/chat`.
+
+### 4bv. Dormant plugin privacy snapshot
+
+Bridge 0.28.46 and panel 0.30.54 add a source-only, versioned plugin
+privacy-state boundary. It stores an explicit full snapshot—raw config
+deny/allow rules, normalized Local/Cloud/None pills, and the validated global
+banned-word safeguard—under the engine's
+scoped FileStorage path and a cross-window Web Lock. It never reads Bridge
+files, plugin settings or graph data by itself; the later explicit Command
+Palette import is covered separately in 4cv.
+
+1. Run the focused storage and policy checks:
+
+   ```bash
+   cd plugin
+   npm run typecheck
+   node --test test/plugin-privacy-snapshot-store.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. The focused test proves that an absent
+   snapshot returns no policy; a saved record atomically keeps every policy
+   input; malformed state cannot fall back to an inferred default; rejected
+   input leaves the old record intact; and removal touches only its own scoped
+   key. All storage and graph data in these tests are fakes.
+
+2. This storage boundary still does not authorize graph reads, model calls,
+   settings changes or a beta chat. The only real-host write remains the
+   separately visible, user-triggered import in 4cv.
+
+### 4bw. Shared approval-card contract
+
+Bridge 0.28.47 and panel 0.30.55 move only the browser-safe structural
+vocabulary for approval cards into shared core: preview body, request/view,
+user decision, outcome, and narrow future request/progress/resolution ports.
+The Bridge remains the only live queue and decision owner.
+
+1. Run the contract checks:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+   node --test test/core-boundary.test.ts test/write.test.ts test/banned-words.test.ts
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/core-approval-contract.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. The Bridge regression proves existing cards,
+   timeout/Abort/Apply-all behavior and banned-word decisions remain unchanged;
+   the plugin check proves its rendered card shape is assignable to the same
+   shared contract. No command reaches Logseq, starts a model, or sends a graph
+   value to another process.
+
+2. No manual Logseq/DB test applies. This does not create a plugin approval
+   queue or decision endpoint, make cards actionable without the Bridge, or
+   authorize writes in a future Plugin-engine chat.
+
+### 4bx. Shared browser-safe approval queue
+
+Bridge 0.28.48 and panel 0.30.56 move the stateful `ApprovalQueue` into
+shared core. It takes an event sink, clock and secure-ID source instead of
+Node-only services; the Bridge continues to expose it as `Approvals` and is
+the only production constructor.
+
+1. Run the queue regressions:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+   node --test test/core-boundary.test.ts test/write.test.ts test/banned-words.test.ts
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/core-approval-contract.test.ts test/core-approval-queue.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. Bridge coverage preserves no-panel refusal,
+   timeout, grace/Abort, Apply all and banned-word-card behavior through the
+   compatibility export. The plugin test runs the shared queue with fake event,
+   identity and clock ports; it does not instantiate Logseq APIs, touch a graph,
+   or send model data.
+
+2. No manual Logseq/DB test applies. The plugin entry must not construct this
+   queue until a reviewed ToolRunner, event/audit path, cancellation lifecycle
+   and write approval UI exist together.
+
+### 4by. Shared browser-safe content review
+
+Bridge 0.28.49 and panel 0.30.57 move the complete banned-word
+`ContentReview` state machine and the content-free audit receipt shape into
+shared core. SHA-256 uses browser Web Crypto by default (or an injected digest
+port); card, cancellation, notice and audit effects remain injected. The Bridge
+remains the only selected/live constructor; the unselected native factory's
+snapshot-bound composition is covered separately in 4cx.
+
+1. Run the review regressions:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+   node --test test/core-boundary.test.ts test/banned-words.test.ts test/write.test.ts
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/core-banned-words.test.ts test/core-content-review.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. The Bridge regression preserves matched-word
+   cards, per-chat remembered choices, timeout/no-panel denial, Abort, review
+   of tool/RAG output and compact audit behavior. The plugin test runs the
+   shared reviewer with fake digest and approval ports only. No test contacts
+   Logseq, starts a model or writes a graph.
+
+2. No manual Logseq/DB test applies. The plugin entry must not construct the
+   reviewer or add a settings/card flow yet: the native factory can compose it
+   only with its imported snapshot, read boundary, audit receipts and future
+   cancellation/card lifecycle before any selected route can send note text.
+
+### 4bz. Shared browser-safe ToolRunner
+
+Bridge 0.28.50 and panel 0.30.58 move the provider-neutral tool contracts,
+argument validators and complete `ToolRunner` into shared core. The runner gets
+tools, approval/review state, audit/event sinks, identity and host-specific
+error/card-label adapters by injection; it imports neither Node nor graph code.
+The Bridge wrapper remains the only selected/live constructor; the unselected
+native factory composition is covered separately in 4cx.
+
+1. Run the regression and boundary checks:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+   node --test test/core-boundary.test.ts test/banned-words.test.ts test/mcp-clients.test.ts test/privacy-lists.test.ts test/consult.test.ts
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/core-tool-runner.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. Bridge tests retain existing input-error and
+   graph-error handling, banned-word review, app-card naming, audit receipts,
+   local-only consultation and worker read-only behavior. The plugin test gives
+   the shared runner only fake browser-safe ports and proves that writes are not
+   offered without an approval queue. No test contacts Logseq, starts a model or
+   writes a graph.
+
+2. No manual Logseq/DB test applies. Do not construct the plugin re-export, add
+   it to `plugin-entry.ts`, or route native graph output to it until settings
+   migration, policy, review cards, audit/event receipts, cancellation and an
+   explicit model route have been composed and tested together.
+
+### 4ca. Shared browser-safe graph-property grammar
+
+Bridge 0.28.51 and panel 0.30.59 move pure graph-property semantics into core:
+the settable type/built-in allowlists, model-facing labels, exact and
+case-insensitive resolver, ambiguous-title error, and local calendar/date-time
+parsers. Bridge read and write tools keep the same compatibility import.
+
+1. Run the focused checks:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+   node --test test/core-boundary.test.ts test/properties.test.ts
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/core-graph-properties.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. The Bridge property suite preserves
+   privacy-filtered descriptions, ordinary and built-in property rules,
+   date/value validation, approved edits and ambiguous-name rejection. The
+   plugin test supplies only synthetic property metadata. No test contacts
+   Logseq, starts a model or writes a graph.
+
+2. No manual Logseq/DB test applies. The plugin re-export is not a graph
+   adapter, property tool or write authorization; keep all property access and
+   mutation inactive until the full native read/write boundary is composed.
+
+### 4cb. Shared browser-safe proposed-write text grammar
+
+Bridge 0.28.52 and panel 0.30.60 move pure proposed-write text semantics into
+core: bounded outline normalization, tag detection and EDN encoding, and
+compact preview labels. The module validates only; it has no graph writer or
+approval-card implementation.
+
+1. Run the focused checks:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+   node --test test/core-boundary.test.ts test/write.test.ts
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/core-graph-write-text.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. The Bridge suite retains exact outline
+   conversion, text/property validation, reviewed write previews, tag handling,
+   privacy checks and approved CLI behavior. The plugin test uses only text
+   inputs; it does not open Logseq, make a model request or write a graph.
+
+2. No manual Logseq/DB test applies. Do not treat this pure re-export as a
+   native writer or approval implementation. Those must be composed with the
+   graph SDK, policy, review, queue, audit/event and cancellation lifecycle.
+
+### 4cc. Shared browser-safe graph-read renderer
+
+Bridge 0.28.53 and panel 0.30.61 move the privacy-aware read contract and
+renderer into core: injected normalized reader/policy dependencies, visible
+collection, hidden-reference resolution, property display, and
+outline/search/discovery formatting. It imports neither Node nor storage code;
+Bridge compatibility exports preserve the existing live behavior.
+
+1. Run the focused checks:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+   node --test test/core-boundary.test.ts test/context-renderer.test.ts test/privacy.test.ts test/properties.test.ts test/rag.test.ts
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/core-graph-read-rendering.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. The Bridge suites retain privacy-filtered
+   page/search rendering, hidden-reference redaction, visible property output,
+   attached context and RAG retrieval. The plugin test uses only synthetic
+   nodes and policy; no test contacts Logseq, starts a model or writes a graph.
+
+2. No manual Logseq/DB test applies. This re-export does not construct a graph
+   reader, native tool, model route or mutation path. Keep it inactive until a
+   reviewed plugin tool lifecycle composes policy, content review, audit/event
+   receipts, cancellation and an explicit model route.
+
+### 4cd. Shared browser-safe graph-read tool catalog
+
+Bridge 0.28.54 and panel 0.30.62 move the complete privacy-filtered read-tool
+catalog into core: page, block, search, backlink, task, discovery and property
+tool definitions retain their bounded schemas and injected graph/policy
+dependencies. Bridge-only graph guarding remains outside core.
+
+1. Run the focused checks:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+   node --test test/core-boundary.test.ts test/context-renderer.test.ts test/privacy.test.ts test/properties.test.ts test/rag.test.ts
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/core-graph-read-tools.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. The Bridge suites retain all existing
+   privacy-filtered read behavior and the plugin test constructs the catalog
+   only with a synthetic reader and policy. No test contacts Logseq, starts a
+   model or writes a graph.
+
+2. No manual Logseq/DB test applies. The plugin re-export does not construct a
+   graph reader or expose a tool/model route. Keep it inactive until a reviewed
+   tool lifecycle composes settings-derived policy, content review, audit/event
+   receipts, cancellation and an explicit model route.
+
+### 4ce. Shared browser-safe editor navigation tools
+
+Bridge 0.28.55 and panel 0.30.63 move the UI-only `open_page` and `open_block`
+definitions into core. They retain injected reader/policy dependencies and
+require an interactive event port before a host navigation request; connected
+apps and hidden targets fail closed. The Bridge retains the live event subscriber.
+
+1. Run the focused checks:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+   node --test test/core-boundary.test.ts test/server.test.ts
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/core-editor-tools.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. The plugin test supplies a synthetic reader
+   and captures an injected event port only; no test contacts Logseq, starts a
+   model or writes a graph.
+
+2. No manual Logseq/DB test applies. The plugin re-export does not construct a
+   host event subscriber, graph reader, tool/model route or mutation path. Keep
+   it inactive until the full reviewed plugin tool lifecycle is composed.
+
+### 4cf. Shared browser-safe graph-write property helpers
+
+Bridge 0.28.56 and panel 0.30.64 move safe property-keyword EDN validation and
+approval-card property-value formatting into core. These are pure helpers; they
+do not know how to write a graph or make an approval decision.
+
+1. Run the focused checks:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+   node --test test/core-boundary.test.ts test/properties.test.ts test/write.test.ts
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/core-graph-write-properties.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. The plugin test uses only synthetic property
+   values and validates unsafe identifiers; no test contacts Logseq, starts a
+   model or writes a graph.
+
+2. No manual Logseq/DB test applies. The plugin re-export is not a writer,
+   approval route or mutation authorization. Keep all graph writes inactive
+   until an SDK writer and full reviewed lifecycle are composed.
+
+### 4cg. Dormant plugin-engine local text turns
+
+Bridge 0.28.57 and panel 0.30.65 add an unconstructed `PluginEngineTurnRunner`.
+It receives only injected engine-chat, exclusive-lock, buffered local-Ollama,
+identity and event ports. An explicit turn persists user/assistant text behind a
+per-chat lock and emits normal buffered lifecycle events; it has no graph or
+tool dependency and model tool calls remain refused by the transport.
+
+1. Run the focused checks:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/plugin-engine-turn-runner.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. The turn test uses fake chat, lock and
+   Ollama ports only; it proves user/assistant persistence, buffered lifecycle
+   events, remote-model rejection, cancellation before side effects and
+   safe failure events. It does not contact Logseq, start a model or write a graph.
+
+2. No manual Logseq/DB test applies. `plugin-entry.ts` does not construct this
+   runner. Do not wire it to a panel, graph reader, tools, approvals, audit or
+   a model-selection setting until the full reviewed beta lifecycle is composed
+   and tried in AI Sandbox.
+
+### 4ch. Bounded dormant plugin-engine local-turn prompts
+
+Bridge 0.28.58 and panel 0.30.66 add a conservative context window to the
+unconstructed `PluginEngineTurnRunner`. It reserves 4,096 reply tokens at three
+characters per token, keeps the system prompt plus the current user message,
+and sends only the longest coherent user-led suffix of earlier text that fits.
+The durable JSONL journal remains unchanged. A context too small for that
+reserve, or a current input too large to fit by itself, fails before a lock,
+storage write or model call.
+
+1. Run the focused checks:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/plugin-engine-turn-runner.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. The focused test proves older prompt-only
+   history is omitted while its durable records remain, and proves undersized
+   contexts and unfit current inputs touch neither fake storage nor the fake
+   model. It does not contact Logseq, start a model or write a graph.
+
+2. No manual Logseq/DB test applies. The runner remains unconstructed by
+   `plugin-entry.ts`; do not wire it to a panel, graph reader, tools, approvals,
+   audit or model setting until the reviewed beta lifecycle is composed and
+   tried in AI Sandbox.
+
+### 4ci. Bounded future GPU embedding worker messages
+
+Bridge 0.28.59 and panel 0.30.67 bound the unactivated local-embedding worker
+protocol: a request has at most 64 text values, each at most 128 KiB and at
+most 512 KiB in total. The client rejects bad input before `postMessage`; it
+also rejects a malformed, ragged, non-finite or wrong-count vector reply. The
+runtime repeats the input check before it can invoke a local embedding pipeline.
+
+1. Run the focused checks:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/gpu-embedding-input.test.ts test/gpu-worker-client.test.ts test/transformers-runtime.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. The focused tests use an in-memory worker and
+   synthetic tensor data only; they prove requests are bounded before a worker
+   message and invalid replies do not reach a caller. They do not create a
+   WebGPU device, import a model runtime, contact Logseq, fetch/download a
+   model, or write a graph.
+
+2. No manual Logseq/DB test applies. This is not a model picker or onboarding
+   route. A real artifact, model benchmark and any inference remain separate
+   explicit approvals and AI Sandbox work.
+
+### 4cj. Dormant native-read ToolDef adapter
+
+Bridge 0.28.60 and panel 0.30.68 let the existing bounded
+`PluginEngineReadOnlyTools` foundation produce only `search_pages` and
+`get_page` shared read ToolDefs. The adapter rejects unknown arguments before a
+reader call and maps only intentional bounded-read input refusals to the shared
+ToolRunner's ordinary model-visible input error. It does not construct the
+runner or any runtime dependency.
+
+1. Run the focused checks:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/plugin-read-only-tools.test.ts test/core-tool-runner.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. The fake-only composition test proves the
+   two definitions receive shared untrusted-note wrapping, lifecycle events and
+   content-free audit receipts; extra arguments are rejected before the fake
+   graph guard. It does not contact Logseq, start a model, write storage, or
+   mutate a graph.
+
+2. No manual Logseq/DB test applies. `plugin-entry.ts` still constructs no
+   reader, policy, ToolRunner, reviewer, audit/event sink, model or panel route.
+   Settings-derived policy and AI Sandbox parity remain prerequisites for a
+   future beta composition.
+
+### 4ck. Dormant content-free plugin-engine audit store
+
+Bridge 0.28.61 and panel 0.30.69 add an unconstructed
+`PluginEngineAuditStore`. It writes a versioned JSONL receipt journal only below
+`engine-v1/audit/`, through the real cross-window lock. It accepts only the
+shared audit receipt shape, bounded UUID lists/counts and short single-line
+metadata; it rejects payload-shaped fields before storage. A chat-specific
+delete removes the deleted ID from every audit receipt or malformed line that
+still names it.
+
+> Historical check for the original unscoped audit implementation. Current
+> graph-scoped behavior is covered by [4db](#4db-graph-scoped-plugin-engine-audit-receipts).
+
+1. Run the focused checks:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/plugin-engine-audit-store.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. The focused test uses fake FileStorage and a
+   fake lock only; it proves scope isolation, receipt validation, failure on
+   corrupt state and targeted deletion. It does not contact Logseq, read/import
+   a Bridge audit file, start a model, write a graph or create a GPU device.
+
+2. No manual Logseq/DB test applies. `plugin-entry.ts` does not construct this
+   store, and no ToolRunner or model path supplies it as an audit sink. An
+   explicit audit export/import, retention policy and beta composition remain
+   later migration work.
+
+### 4cl. Dormant plugin-engine custom-instructions store
+
+Bridge 0.28.62 and panel 0.30.70 move the pure custom-instruction normalizer
+and safe prompt wrapper into browser-safe core, while keeping the Bridge
+compatibility API. An unconstructed `PluginEngineUserInstructionsStore` can
+persist one versioned normalized user value below `engine-v1/instructions/`
+through the real cross-window lock. Blank input removes only that key; malformed
+state throws rather than becoming an empty or default prompt.
+
+1. Run the focused checks:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+   node --test test/claude.test.ts test/memory.test.ts
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/plugin-engine-user-instructions-store.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. The plugin-focused test uses only fake
+   FileStorage and locks. It proves the shared normalization, safe wrapper,
+   scope isolation, corruption failure and explicit blank deletion. It does not
+   contact Logseq, read a Bridge instructions file, call a model or write a
+   graph.
+
+2. No manual Logseq/DB test applies. `plugin-entry.ts` constructs no
+   instructions store or prompt route. The built-in-rule source, settings UI,
+   explicit import/export and future model composition remain separate gated
+   migration work.
+
+### 4cm. Shared memory-page read boundary
+
+Bridge 0.28.63 and panel 0.30.71 move the existing privacy-filtered memory
+page cache, block-only parser, cap and safe `<memory>` wrapper into browser-safe
+core. The Bridge retains the active graph-backed memory page and reviewed
+`remember`/`forget` tools through compatibility exports. The plugin only
+re-exports the injected boundary.
+
+1. Run the focused checks:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+   node --test test/memory.test.ts
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/core-memory-page.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. The plugin test uses only an injected fake
+   privacy-safe page result and verifies capping, cache isolation and wrapper
+   escaping. It does not contact Logseq, instantiate a graph reader, add a
+   memory page, invoke memory tools, call a model or write a graph.
+
+2. No manual Logseq/DB test applies. A future composition still needs
+   settings-derived policy, native read parity, reviewed memory writes and a
+   prompt/model lifecycle before it can use this boundary.
+
+### 4cn. Shared content-free turn-trace boundary
+
+Bridge 0.28.64 and panel 0.30.72 move the existing `TurnTraceRecorder`, safe
+usage/count normalizers and error-code classifier into browser-safe core. The
+Bridge keeps its live event observer, trace JSONL file and panel inspector. The
+plugin only re-exports the recorder and has no observer or trace persistence.
+
+1. Run the focused checks:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+   node --test test/turn-traces.test.ts test/transcript.test.ts
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/core-turn-traces.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. The plugin test feeds synthetic lifecycle
+   events only and proves human-facing text stays out of the trace. It does not
+   contact Logseq, observe a provider, write trace storage, read a graph, call
+   a model or create a GPU device.
+
+2. No manual Logseq/DB test applies. A later beta composition needs an explicit
+   trace retention/deletion store and a reviewed event lifecycle before plugin
+   turns can create traces.
+
+### 4co. Dormant Ollama tool-round wire boundary
+
+Bridge 0.28.65 and panel 0.30.73 add a separate one-shot `completeToolRound`
+method to the unselected plugin Ollama transport. It accepts 1–32 function
+schemas (each description and JSON-object schema are bounded), returns no more
+than 16 calls with bounded JSON-object arguments, and rejects a returned name
+that was not offered. Regular `complete` remains text-only and still refuses
+model tool calls. This is not a ToolRunner or a tool loop: nothing constructs
+or calls the method from the plugin entry, and it has no graph, audit, review,
+storage, executor, panel or host-DB dependency.
+
+1. Run the focused checks:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/plugin-ollama-client.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. The focused fake-network test proves that a
+   bounded schema is sent only to the existing loopback `/api/chat` transport,
+   that the response exposes a structurally validated offered call without
+   executing it, and that oversized schema sets, unoffered calls and ordinary
+   text-completion tool calls fail closed. It contacts neither Logseq nor an
+   Ollama server, graph, tool executor, model artifact or GPU device.
+
+2. No manual Logseq/DB test applies. A future reviewed composition must still
+   supply a privacy-filtered read-tool catalog, ToolRunner, transcript/result
+   handling, audit/review lifecycle and explicit caller before a model can
+   receive graph data or any call can execute.
+
+### 4cp. Bounded Ollama tool-round transcript
+
+Bridge 0.28.66 and panel 0.30.74 let the dormant `completeToolRound` encode a
+follow-up request only after it receives a complete, ordered assistant-call and
+tool-result chain. Every call/result name must be among the schemas sent for
+that round; missing, extra, unoffered and out-of-order results fail before
+catalog or model I/O. It maps the narrow camel-case input to Ollama's
+`tool_calls`/`tool_name` fields, but does not create a result itself. A future
+reviewed ToolRunner must still supply the privacy-safe result text.
+
+1. Run the focused checks:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/plugin-ollama-client.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. The fake-only transport test proves the
+   follow-up wire contains just the bounded validated assistant call and its
+   matching tool result, while an incomplete transcript makes no request. It
+   does not contact Logseq or Ollama, invoke a tool, read a graph, create an
+   artifact, or create a GPU device.
+
+2. No manual Logseq/DB test applies. An explicit future composition still needs
+   the selected-chat route, local-model consent, policy-backed read tools,
+   ToolRunner/review/audit lifecycle, durable transcript policy and cancellation
+   behavior before it may send any graph-derived tool result to a model.
+
+### 4cq. Dormant read-only Plugin-engine tool loop
+
+Bridge 0.28.67 and panel 0.30.75 add an unconstructed `PluginEngineToolLoop`
+that can be injected into the dormant turn coordinator. It asks an injected
+reviewed runner for tools once, permits only `kind: 'read'` definitions, sends
+their bounded schemas through the existing local Ollama transport, and sends
+only that runner's textual result into a complete later transcript. It caps one
+turn at 16 model rounds and 128 calls, snapshots requests, rejects unoffered
+or length-limited calls, and fits transient context by dropping old history then
+old tool-result text. Even if the injected runner contains writes, they are not
+offered or run. The plugin entry constructs none of these ports.
+
+1. Run the focused checks:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/plugin-engine-tool-loop.test.ts test/plugin-engine-turn-runner.test.ts test/plugin-ollama-client.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. Fake ports prove read-only schema filtering,
+   sequential result transcription, bounded context trimming, write-call
+   refusal, and optional turn-runner injection that persists only the final
+   assistant answer. The tests do not contact Logseq or Ollama, construct a
+   graph reader, invoke a real tool, write storage, download a model artifact,
+   or create a GPU device.
+
+2. No manual Logseq/DB test applies. A future beta route still needs real
+   settings-derived policy, graph parity, reviewed ToolRunner/audit/review/event
+   construction, cancellation UI, selected-chat consent and a durable policy for
+   tool activity before it can run against the test graph.
+
+### 4cr. Dormant read-only Plugin-engine runtime composition
+
+Bridge 0.28.68 and panel 0.30.76 add `createPluginEngineReadOnlyRuntime`, an
+explicit-port composer for the existing bounded native reads, their two read
+ToolDefs, content review, ToolRunner, Ollama tool loop and local turn runner.
+It rejects construction without a review boundary, and it supplies no writes,
+approval queue, settings import, host global, UI route or automatic model call.
+The plugin entry does not import it.
+
+1. Run the focused checks:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/plugin-engine-read-only-runtime.test.ts test/plugin-engine-tool-loop.test.ts test/plugin-engine-turn-runner.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. The fake-only integration test proves that
+   only `search_pages`/`get_page` schemas are offered, a bounded native result
+   is content-reviewed and wrapped as note data before its later tool transcript,
+   a content-free audit receipt/activity events occur, and only the final answer
+   reaches the durable chat. It contacts neither Logseq nor Ollama, writes no
+   real FileStorage value, starts no model, downloads no artifact, and creates
+   no GPU device.
+
+2. No manual Logseq/DB test applies. Before a selectable beta chat, an explicit
+   caller still needs a real saved privacy snapshot/policy, native graph parity,
+   storage/audit construction and deletion wiring, panel activity/cancellation,
+   per-chat selection and local-model consent.
+
+### 4cs. Composed local-turn audit receipts
+
+Bridge 0.28.69 and panel 0.30.77 let the dormant turn coordinator accept an
+optional content-free audit sink. A fully composed read-only runtime always
+provides it: `turn.start` is recorded before the local model call, and
+`turn.end` records a safe completed, length, error, or cancelled outcome. It
+contains only normal identifiers/model metadata and never prompt, reply, note
+or tool-result text. The plugin entry still constructs no runner or audit route.
+
+1. Run the focused checks:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/plugin-engine-turn-runner.test.ts test/plugin-engine-read-only-runtime.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. Fake ports prove the start/end receipts
+   bracket the local turn and the read-only integration retains the reviewed
+   tool receipt between them. No Logseq graph, Ollama server, FileStorage value,
+   model artifact or GPU device is touched.
+
+2. No manual Logseq/DB test applies. The future selected-chat route still must
+   construct the audited store, wire explicit per-chat deletion, and provide a
+   user-visible cancellation/activity surface before it can call a model.
+
+### 4ct. Dormant engine-chat audit-first deletion
+
+Bridge 0.28.70 and panel 0.30.78 make the explicit read-only runtime require
+both a removable engine-chat port and an audit sink with `forget`. Its
+source-only `removeChat` validates the UUID, waits behind the same per-chat
+turn lock, removes audit receipts first, then removes the journal. An audit
+cleanup failure leaves the chat in place for retry. It does not cancel a turn or
+register a UI/HTTP deletion route.
+
+1. Run the focused checks:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/plugin-engine-read-only-runtime.test.ts test/plugin-engine-audit-store.test.ts test/engine-chat-store.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. Fake ports prove valid removal asks the audit
+   sink first, removes only the matching engine chat, rejects malformed IDs, and
+   retains the journal if audit cleanup fails. It contacts no Logseq DB/Ollama
+   server and writes no real FileStorage value, model artifact, or GPU device.
+
+2. No manual Logseq/DB test applies. A selected beta route still needs a
+   cancellation controller before deletion, user-visible state/activity, and
+   one explicit privacy/settings import path.
+
+### 4cu. Dormant native read-only runtime factory
+
+Bridge 0.28.71 and panel 0.30.79 add
+`createPluginEngineNativeReadOnlyRuntime`. It builds the generic dormant
+read-only runtime from only plugin-owned production adapters: strict SDK graph
+port, scoped FileStorage/Web Locks, engine audit, engine instructions and an
+already-saved plugin privacy snapshot. It refuses a missing snapshot before it
+queries the DB or invokes a model and rejects unsupported graph schemas. It
+does not import Bridge settings/files or register an app route.
+
+1. Run the focused checks:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/plugin-engine-native-read-only-runtime.test.ts test/plugin-engine-read-only-runtime.test.ts test/sdk-graph-port.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. A fake SDK/FileStorage host proves missing
+   privacy stops before any DB/model request; with an explicit snapshot, the
+   real plugin-owned stores, SDK readiness gate and instructions wrapper compose
+   one bounded local turn and erase it through the audited deletion path. It
+   touches no real Logseq DB/Ollama server, FileStorage value, model artifact or
+   GPU device.
+
+2. No manual native-runtime/model test applies yet. The explicit user-approved
+   privacy import/save flow is now covered in 4cv; a selected chat and
+   cancellation UI must still own the runtime lifetime before any model call.
+
+### 4cv. Explicit graph-bound plugin-engine privacy import
+
+Bridge 0.28.72 and panel 0.30.80 add the sole live plugin-engine state
+migration: **Logseq AI: Import Plugin engine privacy policy (beta)**. It sends
+the current graph identity to a plugin-token-only Bridge route. The Bridge
+follows and rechecks that graph, then returns only raw static deny/allow rules,
+normalized Local/Cloud/None pills, and the global banned-word policy. The
+plugin requires the returned graph to match exactly before atomically replacing
+its locked v3 snapshot. Older v1/v2 records, unbound snapshots and cross-graph
+responses fail closed.
+
+1. Run the focused contract and storage checks:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+   node --test test/server.test.ts
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/bridge.test.ts test/plugin-privacy-snapshot-store.test.ts test/plugin-privacy-bridge-import.test.ts test/plugin-engine-native-read-only-runtime.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. The HTTP test proves plugin-token access,
+   active-graph binding and a policy-only response; plugin fakes prove a
+   mismatched export cannot overwrite an existing snapshot and the native
+   factory refuses it before a DB/model request. No test contacts a Logseq DB,
+   Ollama server, model artifact or real FileStorage value.
+
+2. In the test graph with the Bridge connected, open Logseq's Command Palette
+   and run **Logseq AI: Import Plugin engine privacy policy (beta)**. Expected:
+   a success message says the active graph's privacy and banned-word policy was
+   imported. This creates
+   only the engine-owned privacy record; it must not open a chat, call a model,
+   read/display note text or select the dormant runtime. Re-import after a
+   graph switch before any future native-engine route may use that graph.
+
+### 4cw. Native runtime graph and privacy-drift guard
+
+Bridge 0.28.73 and panel 0.30.81 make the concrete native read-only runtime
+require a host active-graph port in addition to its graph-bound snapshot. It
+fingerprints the complete imported policy and rechecks the same snapshot plus
+the active graph before construction, before every future turn and before a
+public direct tool-loop run. A drift failure occurs before a turn lock/journal,
+DB query, reviewed tool or local-model request.
+
+1. Run the focused guard checks:
+
+   ```bash
+   cd plugin
+   npm run typecheck
+   node --test test/plugin-engine-turn-runner.test.ts test/plugin-engine-tool-loop.test.ts test/plugin-engine-read-only-runtime.test.ts test/plugin-engine-native-read-only-runtime.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. Fake-host tests prove a changed graph stops
+   factory construction before a DB probe; a graph switch or same-graph policy
+   replacement stops a later turn before its user message, tool or model call;
+   and direct tool-loop use also preflights before it asks for definitions or
+   sends a model request. No test contacts a real Logseq DB, Ollama server,
+   model artifact or FileStorage value.
+
+2. No new manual model/DB test applies. This closes a future runtime-lifetime
+   hazard but does not construct that runtime from the app, add a chat picker,
+   call a model or make graph reads available from the panel.
+
+### 4cx. Imported banned-word safety binding
+
+Bridge 0.28.74 and panel 0.30.82 extend the same explicit graph-bound import
+with the global banned-word policy. The v3 snapshot is complete only when all
+three privacy inputs and that normalized list validate. The native factory
+constructs its own `ContentReview`: host callers may provide card/UI hooks, but
+cannot replace its list source or content-free audit sink. With no review UI,
+matching note text is denied rather than sent.
+
+1. Run the focused checks:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+   node --test test/server.test.ts
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/bridge.test.ts test/plugin-privacy-snapshot-store.test.ts test/plugin-privacy-bridge-import.test.ts test/plugin-engine-native-read-only-runtime.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. Fakes prove malformed words cannot replace
+   an earlier snapshot; the route returns no note data; a matching local read
+   is redacted without a card UI; and a policy change cannot expose a stale
+   tool result. No check contacts a real graph, Ollama server, model artifact,
+   or FileStorage value.
+
+2. In the test graph, rerun **Logseq AI: Import Plugin engine privacy policy
+   (beta)** after installing this version. It imports policy settings only; it
+   does not start chat/model work or display note text.
+
+### 4cy. Explicit Plugin-engine custom-instructions import
+
+Bridge 0.28.75 and panel 0.30.83 add **Logseq AI: Import Plugin engine custom
+instructions (beta)**. It is deliberately separate from the graph-bound privacy
+snapshot: custom instructions are global Bridge state, not graph state. The
+plugin-token-only endpoint returns exactly one normalized user-authored string;
+it excludes rule overrides, the built-in prompt, bridge-file paths, graph/note
+data and timestamps. The plugin rejects a malformed response before changing
+its own locked `engine-v1/instructions/user.json` record. An explicit empty
+Bridge value clears only that engine-owned record.
+
+1. Run the focused checks:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+   node --test test/server.test.ts
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/bridge.test.ts test/plugin-engine-user-instructions-store.test.ts test/plugin-engine-user-instructions-bridge-import.test.ts test/plugin-engine-native-read-only-runtime.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. Fakes prove the route is plugin-token only,
+   carries no graph/rule/path state, stores only normalized user text, clears
+   only that owned key on an explicit empty import, and cannot replace an
+   existing snapshot on a malformed response. No check reads a real custom
+   instruction, Logseq DB, Ollama server, model artifact or FileStorage value.
+
+2. If the current Bridge custom instructions are safe to copy into plugin
+   FileStorage, open Logseq's Command Palette and run **Logseq AI: Import Plugin
+   engine custom instructions (beta)**. Expected: a success message confirms the
+   import. It must not open a chat, call a model, read/display note data, import
+   a rule override, or select the dormant runtime.
+
+### 4cz. Explicit Plugin-engine custom-rule import
+
+Bridge 0.28.76 and panel 0.30.84 add **Logseq AI: Import Plugin engine custom
+rules (beta)**. It is separate from custom instructions because it replaces the
+base prompt, not the user-instruction section. The plugin-token-only endpoint
+returns exactly `{ override: string | null }`: a string is the normalized edited
+Bridge rule override, while `null` means the Bridge has no edit and the plugin
+must retain its own caller-supplied built-in prompt. It never returns the
+Bridge built-in prompt, file paths, graph/note data or timestamps. The plugin
+rejects malformed responses before changing its locked override record; blank
+text is invalid and `null` clears only that owned key.
+
+1. Run the focused checks:
+
+   ```bash
+   cd bridge
+   node ../plugin/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots ../plugin/node_modules/@types
+   node --test test/server.test.ts test/rules.test.ts
+
+   cd ../plugin
+   npm run typecheck
+   node --test test/bridge.test.ts test/plugin-engine-rule-override-store.test.ts test/plugin-engine-rule-override-bridge-import.test.ts test/plugin-engine-native-read-only-runtime.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. Fakes prove the endpoint is plugin-token
+   only, exposes only an override or the explicit built-in marker, preserves an
+   old record after malformed input, and applies a saved override before custom
+   instructions in a future native runtime. Code-enforced privacy and approval
+   behavior remains outside the prompt text. No check reads a real custom rule,
+   Logseq DB, Ollama server, model artifact or FileStorage value.
+
+2. If the current Bridge custom rule override is safe to copy into plugin
+   FileStorage, open Logseq's Command Palette and run **Logseq AI: Import Plugin
+   engine custom rules (beta)**. Expected: a success message confirms the import.
+   It must not open a chat, call a model, read/display note data, import the
+   Bridge built-in prompt, or select the dormant runtime.
+
+### 4da. Graph-scoped Plugin-engine journals
+
+Bridge 0.28.77 and panel 0.30.85 scope every production Plugin-engine chat
+journal to the exact active graph before any native chat route exists. The
+FileStorage path uses a domain-separated Web-Crypto SHA-256 digest, never the
+graph name itself; a second graph cannot enumerate the first graph's journals.
+Both missing Web Crypto and missing Web Locks fail closed. Old unscoped dormant
+journals are deliberately neither imported nor enumerated.
+
+1. Run the focused checks:
+
+   ```bash
+   cd plugin
+   npm run typecheck
+   node --test test/engine-chat-store.test.ts test/plugin-engine-native-read-only-runtime.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. Fakes prove that graph names do not appear
+   in journal keys, stores for two graphs cannot list one another's chats, and
+   the native factory passes its active snapshot-bound graph into the durable
+   store. These checks never read a real graph, call Ollama, start a model, or
+   retain a test journal.
+
+2. In an open test graph, run **Logseq AI: Check Plugin engine storage (beta)**.
+   Expected: success says the temporary test chat was removed. It needs an
+   active graph, creates/removes only that graph's empty scoped journal, and
+   does not read note text, construct the native runtime, call a model, or
+   change the Bridge fallback.
+
+### 4db. Graph-scoped Plugin-engine audit receipts
+
+Bridge 0.28.78 and panel 0.30.86 apply the same opaque active-graph scope to
+the future content-free audit journal. Its fixed `audit/receipts.jsonl` file
+cannot be listed from another graph; neither graph names nor old unscoped
+receipt data are exposed to a future inspector. This remains a dormant native
+runtime dependency, not a selected chat/model/UI route.
+
+1. Run the focused checks:
+
+   ```bash
+   cd plugin
+   npm run typecheck
+   node --test test/engine-chat-store.test.ts test/plugin-engine-audit-store.test.ts test/plugin-engine-native-read-only-runtime.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. Fakes prove that the audit store rejects a
+   tab-local lock fallback, leaves graph names out of its keys, cannot list a
+   second graph's receipts, ignores an old unscoped receipt file, and is given
+   the same active graph as the native chat store. No check reads a real graph,
+   sends a prompt, contacts Ollama, or retains a durable receipt.
+
+### 4dc. Explicit Plugin-engine native-runtime preflight
+
+Bridge 0.28.80 and panel 0.30.88 add **Logseq AI: Check Plugin engine native
+runtime (beta)**. This is the first app-owned construction of the concrete
+native factory, but it is only a readiness check: a plugin-owned read-only base
+prompt, active graph, explicit graph-bound privacy snapshot, supported DB
+schema and graph-scoped adapters are checked, then the runtime is discarded.
+It never creates a chat/audit record, lists a model, sends a prompt, imports
+Bridge data, or exposes a native chat route.
+
+1. Run the focused checks:
+
+   ```bash
+   cd plugin
+   npm run typecheck
+   node --test test/file-storage.test.ts test/plugin-engine-native-read-only-runtime.test.ts test/engine-chat-store.test.ts test/plugin-engine-audit-store.test.ts
+   npm test
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: every command passes. Fakes prove a preflight has no chat, audit,
+   or model side effect; missing privacy stops before a DB/model probe; and
+   graph-scoped state remains isolated. The checks do not contact Logseq or
+   Ollama, download a model, or retain a journal.
+
+2. In a Logseq DB **test graph**, run **Logseq AI: Check Plugin engine native
+   runtime (beta)**. Without an explicit matching privacy import, expected:
+   a clear failure saying a saved privacy snapshot is required, with no chat or
+   model activity—not Logseq DB's raw “file not existed” message. After the
+   intentional privacy import in 4cv/4cx, expected: a success message with
+   only the number of readable properties. It must not display note text,
+   create a chat/audit receipt, call/list a model, or alter the Bridge fallback.
+
+### 4dd. Selected Plugin-engine local chat (read-only beta)
+
+Bridge 0.28.81 and panel 0.30.89 add an explicit **Plugin beta** action and
+**Logseq AI: New Plugin engine local chat (beta)** Command Palette command.
+The normal **New** action and all existing tabs stay on the Bridge. This route
+requires the saved graph-bound privacy snapshot from 4cv/4cx, uses only the
+native DB and graph-scoped engine journals, and offers only already-installed
+eligible local Ollama models. It does not pull a model or send traffic through
+the Bridge, a cloud provider, web search, attachments, fast mode, save-to-page,
+or any write path. Matching content-review text is withheld until native review
+cards are wired; do not expect an accept/reject card from this beta yet.
+
+1. Run the focused checks:
+
+   ```bash
+   cd plugin
+   npm run typecheck
+   node --test test/layout.test.ts test/plugin-engine-chat-client.test.ts test/plugin-engine-turn-runner.test.ts test/plugin-engine-native-read-only-runtime.test.ts
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: all pass. The client test proves lazy runtime construction, local
+   provider mapping, a stable turn ID through tool/audit events, durable final
+   messages, cancellation, and refusal of attachments/save/write affordances.
+
+2. In a Logseq DB **test graph** with a completed privacy import, use
+   **Plugin beta** (or the Command Palette command). Expected: a new tab with
+   the label **Plugin beta**, local-only status, text-only composer, and no
+   Bridge controls/save/web/fast controls. If no eligible local model is
+   installed, the tab may open with an empty model picker; do not download one
+   just for this check. If a model is already installed, a short local test
+   message may be sent and **Stop** must cancel it. The Bridge tab must remain
+   usable before, during, and after this check.
+
+### 4de. Native Plugin-engine banned-word review cards
+
+Bridge 0.28.82 and panel 0.30.90 connect the selected **Plugin beta** route to
+the existing `ChangeCards` UI. The native client holds a per-card in-memory
+adapter only: it emits the existing `approval.request`, `approval.resolved`
+and `notice` events, and its `decide` method accepts the existing per-item
+banned-word choices. The native factory still owns the imported snapshot's
+terms and consent audit sink. A card is cancelled if its turn is stopped, its
+chat is deleted, or its native tab closes; stale and duplicate answers cannot
+resolve it again. This adds no write approval, queue, Bridge model proxy,
+cloud route, model pull, attachment, web/fast/save surface or token exposure.
+
+1. Run the focused checks:
+
+   ```bash
+   cd plugin
+   npm run typecheck
+   node --test test/plugin-engine-chat-client.test.ts test/plugin-engine-native-read-only-runtime.test.ts
+   npm run build
+   npm run release:check
+   ```
+
+   Expected: all pass. The client test proves stable card/turn event IDs,
+   accept, deny and Abort decisions, duplicate-decision refusal, and Stop/delete
+   cancellation. The native-runtime test proves accepted text crosses the
+   local-model boundary only after a card answer, denied text is replaced, and
+   an aborted review makes no follow-up model call.
+
+2. In a Logseq DB **test graph** with a completed privacy import and an already
+   installed eligible local model, add a distinctive global banned word and ask
+   **Plugin beta** to find matching note data. Expected: the normal existing
+   review card appears in that chat. Choose **Deny** and the local response
+   continues without the matching text; choose **Accept** only if you intend to
+   send that displayed item to the selected local model; choose **Abort
+   question** to stop the turn. Stop, close the native tab, or delete its chat
+   while the card waits; none may leave a waiting turn. Do not install or pull a
+   model merely to run this check. Confirm an ordinary Bridge tab and its cards
+   remain usable.
+
+### 4df. Dormant reviewed native append boundary
+
+Bridge 0.28.86 and panel 0.30.94 add a selected reviewed append_blocks
+ToolDef around the injected PluginEngineSdkInsertWriter. It accepts only a
+strict, plain-text outline below one privacy-visible block; links, tags,
+macros and properties fail before graph access. It renders the shared blocks
+approval preview with alwaysAsk, checks parent visibility both before and
+after approval, passes an abort signal through to the guarded SDK call, and
+records only target UUIDs plus outcome in the injected audit port. Its
+immutable plan must originate from that writer. Plugin beta injects this one
+definition with the existing card lifecycle; all other native writes remain
+unavailable.
+
+Selected get_page results include opaque append-ref handles only for the
+current local-model turn. They are not UUIDs and append_blocks refuses any
+unknown, stale, or raw parent identifier.
+
+The same handles support update_block. It accepts only one plain-text line and
+the existing card must show the exact before/after diff before it can apply.
+
+The Logseq DB host requires the explicit batch option sibling:false for a
+child insert; the omitted default creates a sibling. The writer supplies only
+that frozen child option. Its sibling-before variant mis-targeted a stale
+disposable page during the position matrix, so no sibling/before position is
+accepted by this boundary.
+
+1. Run the focused checks: cd plugin; npm run typecheck; node --test test/plugin-engine-sdk-insert-writer.test.ts test/plugin-engine-reviewed-append-write.test.ts; npm run build; npm run release:check.
+
+   Expected: all pass. The tests prove planning is side-effect free, malformed
+   outlines, IDs, links, tags and properties fail before the graph guard, an
+   aborted request does not call the editor, unknown host confirmation fails
+   closed, cards contain the exact proposal, stale target privacy prevents
+   mutation, receipts retain no note text, and the writer passes the explicit
+   child-only SDK option.
+
+2. A contained disposable-page probe confirmed a nested batch read-back and
+   position matrix. This host's deletePage endpoint did not remove those
+   synthetic pages, so the probe removed every verified generated root block;
+   empty uniquely named test pages may remain. Do not import or invoke this
+   adapter from Plugin beta. Before activation, run the remaining M4 Sandbox
+   probes for tags, links and DB properties, then add a selected route only
+   after its host lifecycle, recovery and panel coverage are ready.
+
+## Guard: no Chrome built-in AI or speech recognition in the plugin
+
+Why: on 2026-12-01 Logseq's page stopped answering DevTools right after a probe
+called these APIs (HANDOFF §7). Nothing to click; this only checks the code.
+
+```bash
+cd plugin && node --test test/banned-browser-apis.test.ts
+```
+
+Expected: `pass 1`. If it fails, the message lists the file and line that names
+`LanguageModel`, `Translator`, `Summarizer`, `LanguageDetector` or
+`(webkit)SpeechRecognition`. Remove that use; don't loosen the test.

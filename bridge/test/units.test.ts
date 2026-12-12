@@ -3,9 +3,10 @@ import { mkdtemp, readFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { bearerFrom, loadOrCreateTokens, rotateTokens, scopeForToken, tokenEquals } from '../src/auth.ts';
-import { dataPaths, defaultConfig, ensureDataDirs, loadConfig, mergeConfig } from '../src/config.ts';
-import { EventLog } from '../src/events.ts';
+import { bearerFrom, loadOrCreateTokens, rotateTokens, scopeForToken, tokenEquals } from '../src/security/token-authentication/index.ts';
+import { graphNamesFromList } from '../src/application/bridge-runtime/index.ts';
+import { dataPaths, defaultConfig, ensureDataDirs, loadConfig, mergeConfig } from '../src/configuration/bridge-configuration/index.ts';
+import { EventLog } from '../src/chats/chat-event-log/index.ts';
 
 async function tempPaths() {
   const root = await mkdtemp(join(tmpdir(), 'lsai-test-'));
@@ -29,10 +30,8 @@ test('tokens: created once with mode 0600, scoped, rotatable', async () => {
   const t1 = await loadOrCreateTokens(paths.tokens);
   const t2 = await loadOrCreateTokens(paths.tokens);
   assert.deepEqual(t1, t2);
-  assert.notEqual(t1.plugin, t1.voice);
   assert.equal((await stat(paths.tokens)).mode & 0o777, 0o600);
   assert.equal(scopeForToken(t1.plugin, t1), 'plugin');
-  assert.equal(scopeForToken(t1.voice, t1), 'voice');
   assert.equal(scopeForToken('nope'.repeat(10), t1), null);
   const t3 = await rotateTokens(paths.tokens);
   assert.notEqual(t3.plugin, t1.plugin);
@@ -48,6 +47,8 @@ test('config: defaults are written on first load, unknown keys refused', async (
   assert.throws(() => mergeConfig(defaultConfig(), { allowedOrigins: ['*'] }), /not allowed/);
   assert.throws(() => mergeConfig(defaultConfig(), { allowedOrigins: ['null'] }), /not allowed/);
   assert.throws(() => mergeConfig(defaultConfig(), { logseqBin: 'logseq' }), /absolute/);
+  assert.equal(mergeConfig(defaultConfig(), { codexBin: 'codex' }).codexBin, 'codex');
+  assert.throws(() => mergeConfig(defaultConfig(), { codexBin: 'another-codex' }), /absolute/);
   assert.throws(() => mergeConfig(defaultConfig(), { port: 80 }), /port/);
   assert.throws(() => mergeConfig(defaultConfig(), { policy: { block: [] } }), /policy key/);
   assert.throws(() => mergeConfig(defaultConfig(), { autoApply: { 'AI Sandbox': 'everything' } }), /autoApply/);
@@ -55,6 +56,10 @@ test('config: defaults are written on first load, unknown keys refused', async (
   const merged = mergeConfig(defaultConfig(), { graph: 'Sandbox', writeGraphs: ['Sandbox'], logseqBin: '~/bin/logseq' });
   assert.equal(merged.graph, 'Sandbox');
   assert.ok(merged.logseqBin.endsWith('/bin/logseq') && !merged.logseqBin.startsWith('~'));
+});
+
+test('graph list parsing keeps every graph and drops the current marker and count', () => {
+  assert.deepEqual(graphNamesFromList('  AI Sandbox\n* Logseq DB\n  archive\nCount: 3\n'), ['AI Sandbox', 'Logseq DB', 'archive']);
 });
 
 test('data dirs are owner-only', async () => {

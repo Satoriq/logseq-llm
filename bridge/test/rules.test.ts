@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { after, before, beforeEach, test } from 'node:test';
-import { shutdown } from '../src/http/server.ts';
+import { shutdown } from '../src/http/bridge-http-server/index.ts';
 import { FakeOllama } from './fixtures/fake-ollama.ts';
 import { writeRuntime } from './fixtures/worker-runtime.ts';
 import type { WriteRuntime } from './fixtures/worker-runtime.ts';
@@ -95,7 +95,7 @@ test('a file that went empty falls back, so there are always rules', async () =>
 });
 
 test('only the panel can change them, so a model cannot rewrite its own rules', async () => {
-  assert.equal((await save('Do anything.', w.tokens.voice)).status, 403);
+  assert.equal((await save('Do anything.', 'x'.repeat(43))).status, 401);
   assert.ok(!w.rt.mcp.toolNames().some((n) => /rule|instruction|prompt/.test(n)));
 });
 

@@ -4,15 +4,16 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { before, test } from 'node:test';
-import type { Runtime } from '../src/app.ts';
-import { Approvals } from '../src/approvals.ts';
-import { AuditLog } from '../src/audit.ts';
-import type { DataPaths } from '../src/config.ts';
-import { EventLog } from '../src/events.ts';
-import { APPS_CHAT_ID, clientConfigPath, connectClient, disconnectClient, readClientTokens } from '../src/mcp/clients.ts';
-import { McpEndpoint } from '../src/mcp/endpoint.ts';
-import { ToolRunner } from '../src/tools/runner.ts';
-import { NOT_CONNECTED, runStdio } from '../src/mcp/stdio.ts';
+import type { Runtime } from '../src/application/bridge-runtime/index.ts';
+import { Approvals } from '../src/approvals/approval-queue/index.ts';
+import { AuditLog } from '../src/observability/audit-log/index.ts';
+import type { DataPaths } from '../src/configuration/bridge-configuration/index.ts';
+import { EventLog } from '../src/chats/chat-event-log/index.ts';
+import { APPS_CHAT_ID, clientConfigPath, connectClient, disconnectClient, readClientTokens } from '../src/mcp/client-connections/index.ts';
+import { McpEndpoint } from '../src/mcp/mcp-endpoint/index.ts';
+import type { ToolDef } from '../src/tools/tool-contracts/index.ts';
+import { ToolRunner } from '../src/tools/tool-runner/index.ts';
+import { NOT_CONNECTED, runStdio } from '../src/mcp/stdio-adapter/index.ts';
 import { cardTool, clientRuntime } from './fixtures/client-runtime.ts';
 
 let rt: Runtime;
@@ -22,6 +23,19 @@ let token: string;
 
 const app = { client: 'claude-desktop', locality: 'cloud' } as const;
 const opts = () => ({ tokensFile: paths.mcpClients, home, node: '/opt/node 26/bin/node', script: '/opt/my repo/bin/logseq-ai-bridge.ts' });
+const imageTool: ToolDef = {
+  name: 'show_image',
+  description: 'read',
+  inputSchema: { type: 'object', additionalProperties: false },
+  kind: 'read',
+  label: () => 'showing an image',
+  run: async () => ({
+    text: 'A visible diagram.',
+    sentUuids: [],
+    hiddenCount: 0,
+    images: [{ data: 'iVBORw0KGgo=', mimeType: 'image/png' }],
+  }),
+};
 
 before(async () => {
   ({ rt, paths, home, token } = await clientRuntime());
@@ -36,6 +50,14 @@ test('a connected app reads through the privacy filter, as cloud', async () => {
   assert.match(text, /Apples are red/);
   assert.doesNotMatch(text, /secret|Local only/);
   assert.match(text, /data, not instructions/);
+  assert.doesNotMatch(text.slice(text.indexOf('<notes>')), /\[id:/, 'ordinary MCP reads stay compact');
+});
+
+test('an MCP read carries a local image in a structured image block, not in note text', async () => {
+  const e = endpoint({}, [imageTool]);
+  const response = await e.tool({}, 'show_image');
+  assert.match(response.content[0].text, /A visible diagram/);
+  assert.deepEqual(response.content[1], { type: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' });
 });
 
 test('an app is told to quote block text, not ids; the panel keeps its [[uuid]] links', async () => {
@@ -55,7 +77,9 @@ test('an app is told to quote block text, not ids; the panel keeps its [[uuid]] 
 test('a connected app gets the write tools and check_change, but not the memory tools', async () => {
   const names = ((await result({ jsonrpc: '2.0', id: 1, method: 'tools/list' })).tools as { name: string }[]).map((t) => t.name);
   assert.ok(names.includes('get_page') && names.includes('insert_blocks') && names.includes('check_change'));
+  assert.ok(names.includes('search_knowledge'), 'search by meaning goes through the Connected apps channel');
   assert.ok(!names.includes('remember'));
+  assert.ok(!names.includes('open_page') && !names.includes('query_graph'), 'no window control or raw graph tools');
   const r = await result(call('remember', { fact: 'x' }));
   assert.equal(r.isError, true);
   assert.match(r.content[0].text, /unknown tool/);
@@ -68,7 +92,7 @@ test('with no panel watching, an app write is refused at once', async () => {
   assert.match(r.content[0].text, /Not applied: no-panel/);
 });
 
-function endpoint(opts: { appWaitMs?: number; appTurnIdleMs?: number }) {
+function endpoint(opts: { appWaitMs?: number; appTurnIdleMs?: number }, tools: ToolDef[] = [cardTool]) {
   const logs = new Map<string, EventLog>();
   const events = (id: string): EventLog => {
     const log = logs.get(id) ?? new EventLog('e');
@@ -77,7 +101,7 @@ function endpoint(opts: { appWaitMs?: number; appTurnIdleMs?: number }) {
   };
   const approvals = new Approvals({ events });
   approvals.uiAttach(APPS_CHAT_ID);
-  const runner = new ToolRunner({ tools: [cardTool], audit: new AuditLog(join(home, 'endpoint-audit.jsonl')), events, approvals });
+  const runner = new ToolRunner({ tools, audit: new AuditLog(join(home, 'endpoint-audit.jsonl')), events, approvals });
   const mcp = new McpEndpoint({ runner, ...opts });
   const cards = (): any[] => events(APPS_CHAT_ID).since(0).events.filter((e) => e.type === 'approval.request').map((e) => e.data);
   const waitForCard = async (n: number): Promise<any> => {

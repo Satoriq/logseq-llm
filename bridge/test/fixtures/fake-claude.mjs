@@ -1,14 +1,22 @@
 #!/usr/bin/env node
 // Test stand-in for `claude -p`: records its argv/env/prompt, speaks stream-json, and (on request)
 // calls the bridge's MCP endpoint like the real CLI would. Behaviour is selected by markers in the prompt.
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 
 const argv = process.argv.slice(2);
 const get = (name) => {
   const i = argv.indexOf(name);
   return i === -1 ? undefined : argv[i + 1];
 };
-const prompt = readFileSync(0, 'utf8');
+const rawInput = readFileSync(0, 'utf8');
+const inputFormat = get('--input-format') ?? 'text';
+let input;
+let prompt = rawInput;
+if (inputFormat === 'stream-json') {
+  input = JSON.parse(rawInput);
+  const content = input?.message?.content;
+  prompt = Array.isArray(content) ? content.filter((part) => part?.type === 'text').map((part) => String(part.text ?? '')).join('\n') : '';
+}
 if (argv.includes('--no-session-persistence')) {
   // A consult: no MCP config at all. Report the tools it was given, then answer.
   writeFileSync('fake-claude-consult.json', JSON.stringify({ argv, prompt }));
@@ -18,8 +26,25 @@ if (argv.includes('--no-session-persistence')) {
   say({ type: 'result', subtype: 'success', is_error: false, result: `Answer to: ${prompt}` });
   process.exit(0);
 }
+if (prompt.trim() === '/compact') {
+  // A compress call: no MCP config and no tools. Report a boundary like the real CLI, then a result.
+  // The bridge passes no test environment, so a test picks a behaviour with this file in the cwd.
+  const mode = existsSync('fake-claude-compact-mode.txt') ? readFileSync('fake-claude-compact-mode.txt', 'utf8').trim() : '';
+  writeFileSync('fake-claude-compact.json', JSON.stringify({ argv, prompt }));
+  const say = (o) => process.stdout.write(JSON.stringify(o) + '\n');
+  say({ type: 'system', subtype: 'init', session_id: get('--resume'), tools: mode === 'badtool' ? ['Bash'] : [] });
+  if (mode === 'badtool' || mode === 'hang') await new Promise((r) => setTimeout(r, 10_000));
+  if (mode === 'refuse') {
+    say({ type: 'result', subtype: 'success', is_error: false, result: "/compact isn't available in this environment." });
+    process.exit(0);
+  }
+  say({ type: 'system', subtype: 'compact_boundary', session_id: get('--resume'), compact_metadata: { trigger: 'manual', pre_tokens: 34723, post_tokens: 6688 } });
+  say({ type: 'result', subtype: 'success', is_error: false, result: '', session_id: get('--resume') });
+  process.exit(0);
+}
 const mcp = JSON.parse(readFileSync(get('--mcp-config'), 'utf8')).mcpServers.lsq;
 writeFileSync('fake-claude-argv.json', JSON.stringify(argv));
+writeFileSync('fake-claude-input.json', JSON.stringify({ inputFormat, input }));
 writeFileSync('fake-claude-env.json', JSON.stringify(Object.keys(process.env)));
 writeFileSync('fake-claude-prompt.txt', prompt);
 writeFileSync('fake-claude-mcp.json', JSON.stringify(mcp));
@@ -38,6 +63,10 @@ out({
   apiKeySource: prompt.includes('FAKE:apikey') ? 'ANTHROPIC_API_KEY' : 'none',
   model: get('--model'),
 });
+if (prompt.includes('FAKE:hangtext')) {
+  process.stdout.write(JSON.stringify({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'A part of a reply' } } }) + '\n');
+  await new Promise((r) => setTimeout(r, 10_000));
+}
 if (prompt.includes('FAKE:badtool') || prompt.includes('FAKE:hang')) {
   await new Promise((r) => setTimeout(r, 10_000)); // the bridge must kill us before this
 }
@@ -111,6 +140,12 @@ if (prompt.includes('FAKE:split')) {
   out({ type: 'result', subtype: 'success', is_error: false, result: 'Done: 10 pages.', session_id: session });
   process.exit(0);
 }
+if (prompt.includes('FAKE:retry')) {
+  // As claude 2.1.317 reports a retry: two quick ones while overloaded, then a stalled API.
+  out({ type: 'system', subtype: 'api_retry', attempt: 1, max_retries: 10, retry_delay_ms: 1000, error_status: 529, error: 'overloaded' });
+  out({ type: 'system', subtype: 'api_retry', attempt: 2, max_retries: 10, retry_delay_ms: 2000, error_status: 529, error: 'overloaded' });
+  out({ type: 'system', subtype: 'api_retry', attempt: 1, max_retries: 1, retry_delay_ms: 0, error_status: null, error: 'unknown', no_response: { waited_ms: 181000, retry_wait_ms: 599000 } });
+}
 if (prompt.includes('FAKE:limit')) {
   // As real claude reports it: the plan's windows, and credits that have run out.
   out({ type: 'system', subtype: 'notification', key: 'fast-mode-overage-rejected', text: 'Fast mode disabled · Out of usage credits' });
@@ -127,7 +162,20 @@ if (prompt.includes('FAKE:limit')) {
     },
   });
 }
+// FAKE:context: one API call's usage, as real claude reports it, and the window in modelUsage.
+const reportsContext = prompt.includes('FAKE:context');
+if (reportsContext) {
+  out({ type: 'assistant', message: { model: 'claude-sonnet-5-5', content: [], usage: { input_tokens: 2, cache_read_input_tokens: 9119, cache_creation_input_tokens: 719, output_tokens: 61 } } });
+}
 for (const piece of text.match(/[\s\S]{1,20}/g)) {
   out({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: piece } } });
 }
-out({ type: 'result', subtype: 'success', is_error: false, result: text, session_id: session, usage: { input_tokens: 10, output_tokens: 5, ...(prompt.includes('FAKE:fast') ? { speed: 'fast' } : {}) } });
+out({
+  type: 'result',
+  subtype: 'success',
+  is_error: false,
+  result: text,
+  session_id: session,
+  usage: { input_tokens: 10, output_tokens: 5, ...(prompt.includes('FAKE:fast') ? { speed: 'fast' } : {}) },
+  ...(reportsContext ? { modelUsage: { 'claude-haiku-5-5': { contextWindow: 200000 }, 'claude-sonnet-5-5': { contextWindow: 1000000 } } } : {}),
+});

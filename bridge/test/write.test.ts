@@ -5,23 +5,24 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { createRuntime } from '../src/app.ts';
-import type { Graph } from '../src/app.ts';
-import type { ApprovalRequest } from '../src/approvals.ts';
-import { Approvals } from '../src/approvals.ts';
-import { loadOrCreateTokens } from '../src/auth.ts';
-import { dataPaths, defaultConfig, ensureDataDirs, mergeConfig } from '../src/config.ts';
-import { EventLog } from '../src/events.ts';
-import type { BridgeEvent } from '../src/events.ts';
-import { GraphReader } from '../src/graph/reader.ts';
-import { shutdown } from '../src/http/server.ts';
-import { Policy } from '../src/policy/policy.ts';
-import { parseRules } from '../src/policy/rules.ts';
-import { LogseqCli } from '../src/tools/cli.ts';
-import { GraphGuard, readTools } from '../src/tools/read.ts';
-import type { ToolContext, ToolDef } from '../src/tools/registry.ts';
-import { normalizeOutline, writeTools } from '../src/tools/write.ts';
-import { FakeLogseq } from './fixtures/fake-graph.ts';
+import { createRuntime } from '../src/application/bridge-runtime/index.ts';
+import type { Graph } from '../src/application/bridge-runtime/index.ts';
+import type { ApprovalRequest } from '../src/approvals/approval-queue/index.ts';
+import { Approvals } from '../src/approvals/approval-queue/index.ts';
+import { loadOrCreateTokens } from '../src/security/token-authentication/index.ts';
+import { dataPaths, defaultConfig, ensureDataDirs, mergeConfig } from '../src/configuration/bridge-configuration/index.ts';
+import { EventLog } from '../src/chats/chat-event-log/index.ts';
+import type { BridgeEvent } from '../src/chats/chat-event-log/index.ts';
+import { GraphReader } from '../src/graph/graph-reader/index.ts';
+import { shutdown } from '../src/http/bridge-http-server/index.ts';
+import { Policy } from '../src/policy/privacy-policy/index.ts';
+import { parseRules } from '../src/policy/privacy-rules/index.ts';
+import { LogseqCli } from '../src/tools/logseq-cli/index.ts';
+import { GraphGuard, readTools } from '../src/tools/graph-read-tools.ts';
+import type { ToolContext, ToolDef } from '../src/tools/tool-contracts/index.ts';
+import { normalizeOutline, writeTools } from '../src/tools/graph-write-tools/index.ts';
+import { EditorActions } from '../src/tools/editor-actions.ts';
+import { AI_ACCESS, FakeLogseq } from './fixtures/fake-graph.ts';
 
 async function setup(opts: { writeGraphs?: string[]; aiTag?: boolean; deny?: string[] } = {}) {
   const fake = new FakeLogseq({ ...(opts.aiTag === false ? { aiTag: false } : {}) });
@@ -59,7 +60,7 @@ test('outline normalization', () => {
 
 test('writes are off unless the graph is in writeGraphs; the #ai tag is created when missing', async () => {
   const off = await setup({ writeGraphs: [] });
-  await assert.rejects(off.tool('insert_blocks').run({ page: 'AI Test', markdown: '- x' }, ctx('apply').c), /writeGraphs/);
+  await assert.rejects(off.tool('insert_blocks').run({ page: 'AI Test', markdown: '- x' }, ctx('apply').c), /Writes are turned off/);
   assert.equal(off.fake.writes.length, 0);
   const noTag = await setup({ aiTag: false });
   assert.match((await noTag.tool('insert_blocks').run({ page: 'AI Test', markdown: '- x' }, ctx('apply').c)).text, /^Applied/);
@@ -207,6 +208,35 @@ test('remove_blocks needs a list of 1 to 100', async () => {
   await assert.rejects(tool('remove_blocks').run({ uuids: [] }, c), /list of 1 to 100/);
   await assert.rejects(tool('remove_blocks').run({ uuid: APPLES }, c), /list of 1 to 100/);
   await assert.rejects(tool('remove_blocks').run({ uuids: Array.from({ length: 101 }, () => APPLES) }, c), /list of 1 to 100/);
+});
+
+test('remove_pages deletes visible pages in one reviewed batch and leaves the recycle-bin choice to Logseq', async () => {
+  const { fake, tool } = await setup();
+  const { c, cards } = ctx('apply');
+  const out = await tool('remove_pages').run({ pages: ['AI Test 2', 'Nov 3rd, 2026'] }, c);
+  assert.equal(cards[0]?.title, 'Delete 2 pages');
+  assert.equal(cards[0]?.target, '2 pages');
+  assert.deepEqual((cards[0]?.body as { text: string }).text.split('\n'), ['- AI Test 2', '  - Buy apples', '- Nov 3rd, 2026', '  - Journal apples entry']);
+  assert.match(out.text, /^Applied: deleted 2 pages/);
+  assert.deepEqual(fake.writes.map((w) => [w.command.join(' '), w.options?.id]), [['remove page', '197'], ['remove page', '210']]);
+  assert.equal(fake.calls.some((call) => call.command.join(' ') === 'remove page' && call.options?.force !== undefined), false, 'the page is recoverable in Logseq\'s recycle bin');
+  for (const id of [197, 207, 210, 211]) assert.equal(fake.byId.has(id), false);
+});
+
+test('remove_pages preserves the read boundary and warns before deleting unseen descendants', async () => {
+  const hidden = await setup({ deny: ['page:AI Test 2'] });
+  await assert.rejects(hidden.tool('remove_pages').run({ pages: ['AI Test 2'] }, ctx('apply').c), /No page named "AI Test 2"/);
+  assert.equal(hidden.fake.writes.length, 0);
+
+  const visible = await setup();
+  const { c, cards } = ctx('reject');
+  await visible.tool('remove_pages').run({ pages: ['AI Test'] }, c);
+  assert.ok(cards[0]?.warnings.some((warning) => warning.includes("block(s) that this AI can't see")));
+  await assert.rejects(visible.tool('remove_pages').run({ pages: ['private'] }, ctx('apply').c), /No page named "private"/, 'a tag is not a deletable page');
+
+  const untagged = await setup({ aiTag: false });
+  await untagged.tool('remove_pages').run({ pages: ['AI Test 2'] }, ctx('reject').c);
+  assert.equal(untagged.fake.calls.some((call) => call.command.join(' ') === 'upsert tag'), false, 'deleting does not make an unrelated #ai tag');
 });
 
 test('create_page refuses existing and denied names the same way; create_task tags the task', async () => {
@@ -467,7 +497,9 @@ test('tags: visible in reads; removable with update_blocks; #ai only on the top 
   const reader = new GraphReader({ run: fake.run, graph: 'AI Sandbox' });
   const read = readTools({ reader, policy: new Policy({ deny: [], allow: [] }), ensureGraph: async () => {} }).find((t) => t.name === 'get_page') as ToolDef;
   const page = await read.run({ title: 'AI Test' }, { locality: 'cloud' });
-  assert.match(page.text, /- Apples are red #AI-GENERATED {2}\[id:/, 'models can see tags now');
+  assert.match(page.text, /- Apples are red #AI-GENERATED$/m, 'models can see tags without an internal id on every block');
+  const pageWithIds = await read.run({ title: 'AI Test', include_ids: true }, { locality: 'cloud' });
+  assert.match(pageWithIds.text, /- Apples are red #AI-GENERATED {2}\[id:/, 'a model can request handles before an exact edit');
 
   // Remove the old tag from both lines in one change.
   const { c, cards } = ctx('apply');
@@ -493,4 +525,133 @@ test('tags: visible in reads; removable with update_blocks; #ai only on the top 
   // Unknown tags can't be added.
   await assert.rejects(tool('update_blocks').run({ edits: [{ uuid: a558.uuid, add_tags: ['nope'] }] }, ctx('apply').c), /doesn't exist/);
   await assert.rejects(tool('update_blocks').run({ edits: [{ uuid: a558.uuid }] }, ctx('apply').c), /changes nothing/);
+});
+
+test('move_blocks checks descendants and applies only the reviewed destination', async () => {
+  const { fake, tool } = await setup();
+  const { c, cards } = ctx('apply');
+  const out = await tool('move_blocks').run({ moves: [{ uuid: APPLES, page: 'AI Test 2', position: 'last-child' }] }, c);
+  assert.match(out.text, /^Applied: moved 1 block/);
+  assert.equal(cards[0]?.alwaysAsk, true);
+  assert.equal((cards[0]?.body as { after: string }).after.includes('AI Test 2'), true);
+  assert.equal([...fake.byId.values()].find((entity) => entity.uuid === APPLES)?.page, 197);
+  assert.equal([...fake.byId.values()].find((entity) => entity.uuid === APPLES_CHILD)?.page, 197, 'the child moves with its parent');
+  const protectedMove = await setup();
+  await assert.rejects(
+    protectedMove.tool('move_blocks').run({ moves: [{ uuid: '00000000-0000-4000-8000-000000000204', page: 'AI Test 2' }] }, ctx('reject', 'local').c),
+    /loosen the privacy scope/,
+  );
+});
+
+test('many pages change in one card, each checked on its own', async () => {
+  const { fake, tool } = await setup();
+  const { c, cards } = ctx('apply');
+  const out = await tool('update_page').run({ pages: [{ page: 'AI Test 2', add_tags: ['private'] }, { page: 'Alpha', add_tags: ['private'] }] }, c);
+  assert.match(out.text, /^Applied: updated 2 pages/);
+  assert.equal(cards.length, 1, 'one card for the whole set');
+  assert.equal(cards[0]?.title, 'Change tags or properties on 2 pages');
+  assert.equal((cards[0]?.body as { kind: string; items: unknown[] }).items.length, 2);
+  for (const id of [197, 235]) assert.ok([...fake.byId.values()].find((entity) => entity.id === id)?.tags?.includes(195));
+
+  const again = await setup();
+  await assert.rejects(again.tool('update_page').run({ pages: [{ page: 'Alpha', add_tags: ['private'] }, { page: 'alpha', add_tags: ['private'] }] }, ctx('apply').c), /updated twice/);
+  await assert.rejects(again.tool('update_page').run({ page: 'Alpha', pages: [{ page: 'Alpha', add_tags: ['private'] }] }, ctx('apply').c), /not both/);
+  // One entry the rules refuse stops the whole card before anything is asked or written.
+  const refused = ctx('apply');
+  await assert.rejects(again.tool('update_page').run({ pages: [{ page: 'Alpha', add_tags: ['private'] }, { page: 'AI Test 2', remove_tags: ['private'] }] }, refused.c), /only be added/);
+  assert.equal(refused.cards.length, 0);
+  assert.equal((tool('update_blocks').inputSchema as { properties: { edits: { maxItems: number } } }).properties.edits.maxItems, 200, 'large tag runs fit one card');
+});
+
+test('page metadata only tightens privacy tags and ai-access', async () => {
+  const { fake, tool } = await setup();
+  const out = await tool('update_page').run({ page: 'AI Test 2', add_tags: ['private'] }, ctx('apply').c);
+  assert.match(out.text, /^Applied: updated page/);
+  assert.ok([...fake.byId.values()].find((entity) => entity.id === 197)?.tags?.includes(195));
+  await assert.rejects(tool('update_page').run({ page: 'AI Test 2', remove_tags: ['private'] }, ctx('reject', 'local').c), /only be added/);
+  const local = await setup();
+  await local.tool('update_blocks').run({ edits: [{ uuid: APPLES, set_properties: { 'ai-access': 'local-only' } }] }, ctx('apply').c);
+  const apples = [...local.fake.byId.values()].find((entity) => entity.uuid === APPLES);
+  assert.ok(apples?.props?.[AI_ACCESS], 'a new restrictive mark is allowed');
+  await assert.rejects(
+    local.tool('update_blocks').run({ edits: [{ uuid: APPLES, remove_properties: ['ai-access'] }] }, ctx('reject', 'local').c),
+    /only the user can remove/,
+  );
+});
+
+test('rename_page uses the panel editor action after a mandatory before/after card', async () => {
+  const fake = new FakeLogseq();
+  const reader = new GraphReader({ run: fake.run, graph: 'AI Sandbox' });
+  const actions = new EditorActions({ timeoutMs: 100 });
+  const tools = writeTools({ run: fake.run, reader, policy: new Policy({ deny: [], allow: [] }), ensureGraph: async () => {}, graph: 'AI Sandbox', writeGraphs: ['AI Sandbox'], runDir: await mkdtemp(join(tmpdir(), 'lsai-rename-')), editorActions: actions });
+  const rename = tools.find((candidate) => candidate.name === 'rename_page') as ToolDef;
+  const { c, cards } = ctx('apply');
+  c.emit = (type, data) => {
+    assert.equal(type, 'editor.rename_page');
+    assert.equal(data.pageUuid, '00000000-0000-4000-8000-000000000197');
+    const page = fake.byId.get(197) as { title: string; name?: string };
+    page.title = String(data.newTitle);
+    page.name = page.title.toLowerCase();
+    actions.complete(String(data.id), true);
+  };
+  const out = await rename.run({ page: 'AI Test 2', new_title: 'Planning' }, c);
+  assert.match(out.text, /renamed "AI Test 2" to "Planning"/);
+  assert.equal(cards[0]?.alwaysAsk, true);
+  assert.deepEqual(cards[0]?.body, { kind: 'diff', before: 'AI Test 2', after: 'Planning' });
+  await assert.rejects(rename.run({ page: 'AI Test', new_title: 'Planning' }, c), /already exists/);
+  // #private is matched by its title on every tagged block. This reader does not offer tag pages as
+  // pages at all; inspectRename also refuses a privacy tag in case a reader ever does.
+  await assert.rejects(rename.run({ page: 'private', new_title: 'personal' }, c), /No page named|privacy tag/);
+  assert.equal(rename.apps, undefined, 'without the Connected apps channel, apps are not offered renames');
+});
+
+test('a connected app renames through the Connected apps channel, never a chat stream', async () => {
+  const fake = new FakeLogseq();
+  const reader = new GraphReader({ run: fake.run, graph: 'AI Sandbox' });
+  const appEvents: { type: string; data: Record<string, unknown> }[] = [];
+  const actions = new EditorActions({
+    timeoutMs: 100,
+    graph: () => 'AI Sandbox',
+    appEvents: (type, data) => {
+      appEvents.push({ type, data });
+      const page = fake.byId.get(197) as { title: string; name?: string };
+      page.title = String(data.newTitle);
+      page.name = page.title.toLowerCase();
+      actions.complete(String(data.id), true);
+    },
+  });
+  const tools = writeTools({ run: fake.run, reader, policy: new Policy({ deny: [], allow: [] }), ensureGraph: async () => {}, graph: 'AI Sandbox', writeGraphs: ['AI Sandbox'], runDir: await mkdtemp(join(tmpdir(), 'lsai-rename-app-')), editorActions: actions });
+  const rename = tools.find((candidate) => candidate.name === 'rename_page') as ToolDef;
+  assert.equal(rename.apps, true);
+  const { c, cards } = ctx('apply');
+  c.client = 'claude-desktop';
+  c.emit = () => assert.fail('an app call never uses a chat stream');
+  const out = await rename.run({ page: 'AI Test 2', new_title: 'Planning' }, c);
+  assert.match(out.text, /renamed "AI Test 2" to "Planning"/);
+  assert.equal(cards[0]?.alwaysAsk, true, 'the card still shows in the panel');
+  assert.equal(appEvents[0]?.type, 'editor.rename_page');
+  assert.equal(appEvents[0]?.data.graph, 'AI Sandbox', 'a Logseq window showing another graph can ignore it');
+});
+
+test('values of plugin properties and of Logseq\'s visible settings can be set; publishing stays off', async () => {
+  const { canSet } = await import('../src/tools/graph-properties.ts');
+  const info = (ident: string, type: string, builtIn = false) => ({ id: 1, ident, title: ident.split('/')[1] ?? ident, type, many: false, builtIn, choices: [] });
+  assert.equal(canSet(info('plugin.property.rw1zys138/deck', 'default')), true, "another plugin's property");
+  assert.equal(canSet(info('plugin.property.rw1zys138/suspend-anki-card', 'checkbox')), true);
+  assert.equal(canSet(info('logseq.property/assignee', 'node', true)), true);
+  assert.equal(canSet(info('logseq.property/exclude-from-graph-view', 'checkbox', true)), true);
+  assert.equal(canSet(info('logseq.property/publishing-public?', 'checkbox', true)), false, 'publishing would put the page on the web');
+  assert.equal(canSet(info('logseq.property.publish/published-url', 'url', true)), false);
+  assert.equal(canSet(info('logseq.property/page-tags', 'page', true)), false, 'a value type the writer cannot make');
+});
+
+test('tag and property schema tools are reviewed before their allowlisted CLI calls', async () => {
+  const { fake, tool } = await setup();
+  await tool('create_tag').run({ name: 'Project', schema_properties: ['rating'] }, ctx('apply').c);
+  const tagCall = fake.calls.find((call) => call.command.join(' ') === 'upsert tag' && call.options?.name === 'Project');
+  assert.equal(tagCall?.options?.['add-properties'], '["rating"]');
+  await tool('create_property').run({ name: 'estimate', type: 'number', cardinality: 'one' }, ctx('apply').c);
+  const propertyCall = fake.calls.find((call) => call.command.join(' ') === 'upsert property' && call.options?.name === 'estimate');
+  assert.deepEqual(propertyCall?.options, { name: 'estimate', type: 'number', cardinality: 'one' });
+  await assert.rejects(tool('create_property').run({ name: 'ai-access', type: 'default', cardinality: 'one' }, ctx('reject').c), /privacy properties/);
 });

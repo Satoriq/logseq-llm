@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { shutdown } from '../src/http/server.ts';
-import { CLAUDE_MODELS, claudeArgs, planUsage } from '../src/providers/claude-cli.ts';
+import { shutdown } from '../src/http/bridge-http-server/index.ts';
+import { CLAUDE_MODELS, claudeArgs, claudeInput, planUsage, retryNotice } from '../src/providers/claude-cli-provider/index.ts';
 import { FakeOllama } from './fixtures/fake-ollama.ts';
 import { writeRuntime } from './fixtures/worker-runtime.ts';
 import type { WriteRuntime } from './fixtures/worker-runtime.ts';
@@ -44,6 +44,22 @@ test('the flags go to claude only when set', () => {
   const set = args({ fallback: 'haiku', compact: '500k' });
   assert.equal(flag(set, '--fallback-model'), 'haiku');
   assert.equal(flag(set, '--autocompact'), '500k');
+  assert.equal(flag(claudeArgs({ mcpConfigPath: 'm', allowedTools: [], systemPromptFile: 's', model: 'sonnet', effort: 'auto', sessionId: 'x', resume: false, restricted: true, inputFormat: 'stream-json' }), '--input-format'), 'stream-json');
+});
+
+test('an image is sent to Claude only as a structured stdin user message', () => {
+  const image = { type: 'image' as const, name: 'red.png', mediaType: 'image/png' as const, data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL6ZwAAAABJRU5ErkJggg==' };
+  const parsed = JSON.parse(claudeInput('What colour?', [image]));
+  assert.equal(parsed.type, 'user');
+  assert.equal(parsed.parent_tool_use_id, null);
+  assert.deepEqual(parsed.message, {
+    role: 'user',
+    content: [
+      { type: 'text', text: 'What colour?' },
+      { type: 'image', source: { type: 'base64', media_type: 'image/png', data: image.data } },
+    ],
+  });
+  assert.equal(claudeInput('Text only', []), 'Text only');
 });
 
 test('a backup that is the main model is left out', () => {
@@ -68,6 +84,26 @@ test('a real turn gets them, and instructions come after the built-in rules', as
   const system = await readFile(join(w.paths.claudeCwd, 'fake-claude-system.txt'), 'utf8');
   assert.ok(system.indexOf('Answer in Ukrainian.') > system.indexOf('# Instructions for this chat'));
   assert.ok(system.indexOf('# Instructions for this chat') > 100, 'the built-in rules come first');
+});
+
+test('Claude receives an attached image through structured stdin, not argv', async () => {
+  const chat = await w.rt.store.create('claude image');
+  const image = { type: 'image' as const, name: 'red.png', mediaType: 'image/png' as const, data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL6ZwAAAABJRU5ErkJggg==' };
+  const first = await w.rt.turns.start(chat.id, { text: 'FAKE: text before the image', providerId: 'claude', model: 'haiku', effort: 'auto', contextUuids: [] });
+  await first.done;
+  const { done } = await w.rt.turns.start(chat.id, { text: 'FAKE:image: what colour?', attachments: [image], providerId: 'claude', model: 'haiku', effort: 'auto', contextUuids: [] });
+  await done;
+  const argv = JSON.parse(await readFile(join(w.paths.claudeCwd, 'fake-claude-argv.json'), 'utf8')) as string[];
+  assert.equal(flag(argv, '--input-format'), 'stream-json');
+  assert.ok(argv.includes('--resume'), 'an image can follow an existing Claude Code session');
+  assert.ok(!argv.join(' ').includes(image.data), 'image bytes never reach argv');
+  const input = JSON.parse(await readFile(join(w.paths.claudeCwd, 'fake-claude-input.json'), 'utf8'));
+  assert.equal(input.inputFormat, 'stream-json');
+  assert.equal(input.input.type, 'user');
+  assert.ok(input.input.message.content.some((part: { type?: string; text?: string }) => part.type === 'text' && part.text?.includes('FAKE:image: what colour?')));
+  assert.deepEqual(input.input.message.content.at(-1), { type: 'image', source: { type: 'base64', media_type: 'image/png', data: image.data } });
+  const stored = await w.rt.store.messages(chat.id);
+  assert.deepEqual(stored.find((message) => message.parts.some((part) => part.type === 'image'))?.parts.at(-1), image, 'the stored attachment remains part of the user message');
 });
 
 test('a chat remembers its options', async () => {
@@ -99,6 +135,11 @@ test('an option the bridge does not know goes nowhere', async () => {
 
 test('fast mode goes only with Opus, as claude would otherwise switch to it and bill for it', () => {
   assert.equal(flag(args({ model: 'opus', fast: true }), '--settings'), '{"fastMode":true}');
+  const sandbox = { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, autoAllowBashIfSandboxed: false };
+  assert.deepEqual(JSON.parse(flag(args({ sandbox }), '--settings') as string), { sandbox }, 'sandbox settings reach claude');
+  assert.deepEqual(JSON.parse(flag(args({ model: 'opus', fast: true, sandbox }), '--settings') as string), { fastMode: true, sandbox }, 'one --settings holds both');
+  assert.ok(!args({ sandbox: { ...sandbox, enabled: false } }).includes('--settings'), 'off sends nothing');
+  assert.equal(flag(args({ sandbox }), '--tools'), '', 'turning it on gives Claude no shell');
   for (const model of ['sonnet', 'haiku', 'fable']) assert.equal(flag(args({ model, fast: true }), '--settings'), undefined, model);
   assert.equal(flag(args({ model: 'opus' }), '--settings'), undefined, 'and never unasked');
 });
@@ -141,6 +182,25 @@ test('a raw status never reaches the chat, and claude\'s own notes do', async ()
   assert.deepEqual(notices, ['Fast mode disabled · Out of usage credits']);
 });
 
+test('a retry is said in plain words: how long the API has been silent, or what went wrong', () => {
+  assert.deepEqual(retryNotice({ attempt: 1, max_retries: 1, retry_delay_ms: 0, error_status: null, error: 'unknown', no_response: { waited_ms: 181000 } }), {
+    kind: 'no_response',
+    message: "Anthropic's API hasn't answered for 3 min. Retrying, attempt 1 of 1.",
+  });
+  assert.equal(retryNotice({ attempt: 2, max_retries: 10, retry_delay_ms: 2000, error_status: 529, error: 'overloaded' }).message, "Anthropic's API is overloaded. Retrying in 2 s, attempt 2 of 10.");
+  assert.equal(retryNotice({ error_status: 500, error: 'server_error' }).message, "Anthropic's API returned an error (500). Retrying.");
+  assert.match(retryNotice({ error_status: 401, error: 'authentication_failed' }).message, /sign in again/);
+  assert.equal(retryNotice({}).kind, 'unknown');
+});
+
+test('while claude retries, the chat says so: once per kind of trouble, and every stall', async () => {
+  const id = await say('FAKE:retry hello');
+  const notices = w.rt.turns.eventLog(id).since(0).events.filter((e) => e.type === 'notice').map((e) => e.data.message);
+  assert.deepEqual(notices, ["Anthropic's API is overloaded. Retrying in 1 s, attempt 1 of 10.", "Anthropic's API hasn't answered for 3 min. Retrying, attempt 1 of 1."]);
+  const reply = (await w.api('GET', `/v1/chats/${id}`)).json.messages.at(-1);
+  assert.equal(reply.role, 'assistant', 'the turn still ends with the reply');
+});
+
 const OLLAMA = ['ollama', 'gemma4:12b'] as const;
 const insert = { name: 'insert_blocks', arguments: { page: 'AI Test', markdown: '- From a chat' } };
 
@@ -156,6 +216,21 @@ test('a chat can have its own Auto-approve, in place of the settings', async () 
   await settled(chat.id);
   assert.equal(await cards(chat.id), 0, 'no card');
   assert.deepEqual((await w.api('GET', `/v1/chats/${chat.id}`)).json.chat.options.auto, { writes: true, edits: false, deletes: false });
+});
+
+test('a chat-owned delete setting auto-approves whole-page removal', async () => {
+  const title = 'Page deleted by a chat rule';
+  await w.logseq.run({ command: ['upsert', 'page'], graph: 'AI Sandbox', allowWrite: true, options: { page: title } });
+  ollama.chats.length = 0;
+  ollama.script = [{ toolCalls: [{ name: 'remove_pages', arguments: { pages: [title] } }] }, { content: 'Deleted.' }];
+  const { chat, status } = await send({ auto: { writes: false, edits: false, deletes: true } }, ...OLLAMA);
+  assert.equal(status, 202);
+  await settled(chat.id);
+  const requests = w.rt.turns.eventLog(chat.id).since(0).events.filter((event) => event.type === 'approval.request');
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0]?.data.auto, true, 'the chat setting reaches the delete tool');
+  assert.equal(await cards(chat.id), 0, 'no manual review card');
+  assert.equal([...w.logseq.byId.values()].some((node) => node.name === title.toLowerCase()), false);
 });
 
 test('and its own can be stricter than the settings', async () => {

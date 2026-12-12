@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { defaultConfig, mergeConfig } from '../src/config.ts';
-import { GraphReader } from '../src/graph/reader.ts';
-import { Policy } from '../src/policy/policy.ts';
-import { redactRefs } from '../src/policy/redact.ts';
-import { parseRule, parseRules, RuleError } from '../src/policy/rules.ts';
-import { GraphGuard, readTools } from '../src/tools/read.ts';
-import type { ToolDef } from '../src/tools/registry.ts';
+import { defaultConfig, mergeConfig } from '../src/configuration/bridge-configuration/index.ts';
+import { GraphReader } from '../src/graph/graph-reader/index.ts';
+import { Policy } from '../src/policy/privacy-policy/index.ts';
+import { redactRefs } from '../src/policy/privacy-redaction.ts';
+import { parseRule, parseRules, RuleError } from '../src/policy/privacy-rules/index.ts';
+import { GraphGuard, readTools, valueText } from '../src/tools/graph-read-tools.ts';
+import type { ToolDef } from '../src/tools/tool-contracts/index.ts';
 import { FakeLogseq } from './fixtures/fake-graph.ts';
 
 function setup(opts: { deny?: string[]; allow?: string[]; owner?: string } = {}) {
@@ -47,6 +47,34 @@ test('redaction of refs to hidden entities', () => {
   assert.equal(tag.text, 'tagged [hidden] and #diary-2');
 });
 
+test('block links show a readable target and retain an exact id; hidden targets stay redacted', async () => {
+  const { fake, tool } = setup();
+  const source = fake.byId.get(202);
+  const visibleTarget = fake.byId.get(198);
+  const hiddenTarget = fake.byId.get(200);
+  assert.ok(source && visibleTarget && hiddenTarget);
+
+  source.title = `See ((${visibleTarget.uuid})) and [[${visibleTarget.uuid}]]`;
+  source.refs = [visibleTarget.id];
+  const visible = await tool('get_page').run({ title: 'AI Test' }, { locality: 'cloud' });
+  assert.match(visible.text, /See \[\[Apples are red\]\] \(id:a558ac4e-ae05-43f3-af22-f167c5f56975\) and \[\[Apples are red\]\] \(id:a558ac4e-ae05-43f3-af22-f167c5f56975\)/);
+  assert.doesNotMatch(visible.text, /\(\(a558ac4e-ae05-43f3-af22-f167c5f56975\)\)|\[\[a558ac4e-ae05-43f3-af22-f167c5f56975\]\]/);
+
+  source.title = `Do not reveal ((${hiddenTarget.uuid}))`;
+  source.refs = [hiddenTarget.id];
+  const hidden = await tool('get_page').run({ title: 'AI Test' }, { locality: 'cloud' });
+  assert.match(hidden.text, /Do not reveal \[hidden\]/);
+  assert.doesNotMatch(hidden.text, /This one is secret/);
+
+  assert.equal(
+    valueText(
+      { text: visibleTarget.title, raw: visibleTarget.title, target: { id: visibleTarget.id, title: visibleTarget.title, uuid: visibleTarget.uuid, isPage: false }, refs: [] },
+      new Map(),
+    ),
+    '[[Apples are red]] (id:a558ac4e-ae05-43f3-af22-f167c5f56975)',
+  );
+});
+
 test('get_page as cloud: #private and ai-access blocks are gone, with their children', async () => {
   const { tool } = setup();
   const out = await tool('get_page').run({ title: 'ai test' }, { locality: 'cloud' });
@@ -62,8 +90,12 @@ test('get_page as cloud: #private and ai-access blocks are gone, with their chil
   assert.ok(!out.text.includes('Private child'));
   assert.ok(out.sentUuids.includes('a558ac4e-ae05-43f3-af22-f167c5f56975'));
   assert.ok(!out.sentUuids.includes('ef13d15c-eb66-4eb1-ab54-edbae48baa8e'));
-  // Child is indented under its parent, ids are shown.
-  assert.match(out.text, /\n {2}- A child block about apples {2}\[id:54f76cdd-307a-436e-9716-f129841c97e6\]/);
+  // Child is indented under its parent, but ordinary reads stay compact.
+  assert.match(out.text, /\n {2}- A child block about apples/);
+  assert.doesNotMatch(out.text, /\[id:/);
+  // A model can explicitly ask for handles immediately before an exact follow-up.
+  const withIds = await tool('get_page').run({ title: 'ai test', include_ids: true }, { locality: 'cloud' });
+  assert.match(withIds.text, /\n {2}- A child block about apples {2}\[id:54f76cdd-307a-436e-9716-f129841c97e6\]/);
 });
 
 test('get_page as local: #private and local-only are visible, ai-access:none is not', async () => {
@@ -121,7 +153,26 @@ test('search never reveals hidden hits to the model', async () => {
   assert.match(local.text, /Child of secret/);
   assert.ok(!local.text.includes('Totally secret'));
   const apples = await tool('search_blocks').run({ query: 'apples' }, { locality: 'cloud' });
-  assert.match(apples.text, /\(page "AI Test"\)/);
+  assert.match(apples.text, /AI Test › Apples are red/);
+});
+
+test('block search includes a question path, direct answer children and usable ids; raw page UUID links get titles', async () => {
+  const { fake, tool } = setup();
+  const target = fake.byId.get(197);
+  const rawLink = fake.byId.get(202);
+  assert.ok(target && rawLink);
+  rawLink.title = `See [[${target.uuid}]]`;
+
+  const hit = await tool('search_blocks').run({ query: 'Apples are red' }, { locality: 'cloud' });
+  assert.match(hit.text, /AI Test › Apples are red/);
+  assert.match(hit.text, /\[id:a558ac4e-ae05-43f3-af22-f167c5f56975\]/);
+  assert.match(hit.text, /↳ A child block about apples.*\[id:54f76cdd-307a-436e-9716-f129841c97e6\]/);
+
+  const page = await tool('get_page').run({ title: 'AI Test' }, { locality: 'cloud' });
+  assert.match(page.text, /See \[\[AI Test 2\]\]/);
+  assert.doesNotMatch(page.text, new RegExp(target.uuid));
+  const backlinks = await tool('get_backlinks').run({ title: 'AI Test 2' }, { locality: 'cloud' });
+  assert.match(backlinks.text, /\[id:05c4b96b-5012-4826-a902-693efb290e0d\]/);
 });
 
 test('get_block: hidden block looks missing; visible block shows page and children', async () => {

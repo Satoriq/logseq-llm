@@ -3,19 +3,20 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
-import { createRuntime } from '../src/app.ts';
-import type { Graph, Runtime } from '../src/app.ts';
-import { loadOrCreateTokens } from '../src/auth.ts';
-import { dataPaths, defaultConfig, ensureDataDirs, mergeConfig } from '../src/config.ts';
-import type { BridgeEvent } from '../src/events.ts';
-import { GraphReader } from '../src/graph/reader.ts';
-import { MemoryPage } from '../src/memory.ts';
-import { Policy } from '../src/policy/policy.ts';
-import { effortsFor, fitContext, isCloudModel, OllamaProvider } from '../src/providers/ollama.ts';
-import type { OllamaMessage } from '../src/providers/ollama.ts';
-import { LogseqCli } from '../src/tools/cli.ts';
-import { GraphGuard, readTools } from '../src/tools/read.ts';
-import type { ToolDef } from '../src/tools/registry.ts';
+import { createRuntime } from '../src/application/bridge-runtime/index.ts';
+import type { Graph, Runtime } from '../src/application/bridge-runtime/index.ts';
+import type { ChatAttachment } from '../src/chats/chat-store/index.ts';
+import { loadOrCreateTokens } from '../src/security/token-authentication/index.ts';
+import { dataPaths, defaultConfig, ensureDataDirs, mergeConfig } from '../src/configuration/bridge-configuration/index.ts';
+import type { BridgeEvent } from '../src/chats/chat-event-log/index.ts';
+import { GraphReader } from '../src/graph/graph-reader/index.ts';
+import { MemoryPage } from '../src/memory/memory-page/index.ts';
+import { Policy } from '../src/policy/privacy-policy/index.ts';
+import { effortsFor, fitContext, isCloudModel, OllamaProvider } from '../src/providers/ollama-provider/index.ts';
+import type { OllamaMessage } from '../src/providers/ollama-provider/index.ts';
+import { LogseqCli } from '../src/tools/logseq-cli/index.ts';
+import { GraphGuard, readTools } from '../src/tools/graph-read-tools.ts';
+import type { ToolDef } from '../src/tools/tool-contracts/index.ts';
 import { cardTool } from './fixtures/client-runtime.ts';
 import { FakeLogseq, sampleEntities } from './fixtures/fake-graph.ts';
 import { FakeOllama } from './fixtures/fake-ollama.ts';
@@ -30,7 +31,7 @@ before(async () => {
   const paths = dataPaths(await mkdtemp(join(tmpdir(), 'lsai-ollama-')));
   await ensureDataDirs(paths);
   const tokens = await loadOrCreateTokens(paths.tokens);
-  const config = mergeConfig(defaultConfig(), { graph: 'AI Sandbox', ollamaUrl: url, ollamaContext: 8192 });
+  const config = mergeConfig(defaultConfig(), { graph: 'AI Sandbox', ollamaUrl: url, ollamaContext: 16384 });
   const logseq = new FakeLogseq();
   const reader = new GraphReader({ run: logseq.run, graph: 'AI Sandbox' });
   const policy = new Policy({ deny: [], allow: [] });
@@ -44,7 +45,7 @@ before(async () => {
   };
   // The sandbox page "AI Test" stands in for the memory page (it has a #private block).
   const getPage = graph.tools.find((t) => t.name === 'get_page') as ToolDef;
-  graph.memory = new MemoryPage({ title: 'AI Test', read: (locality) => getPage.run({ title: 'AI Test', depth: 2 }, { locality }) });
+  graph.memory = new MemoryPage({ title: 'AI Test', read: (locality) => getPage.run({ title: 'AI Test', depth: 2, include_ids: true }, { locality }) });
   rt = await createRuntime({ config, paths, tokens, graph });
   privateBlock = sampleEntities().find((e) => e.title.includes('secret'))?.uuid as string;
 });
@@ -58,29 +59,47 @@ beforeEach(() => {
   fake.script = [];
   fake.failWith = null;
   fake.hang = false;
+  fake.loaded = [{ name: 'gemma4:12b' }];
 });
 
-async function say(text: string, opts: { chatId?: string; contextUuids?: string[]; effort?: 'auto' | 'off' | 'high' } = {}) {
+async function say(text: string, opts: { chatId?: string; contextUuids?: string[]; effort?: 'auto' | 'off' | 'high'; attachments?: ChatAttachment[] } = {}) {
   const chatId = opts.chatId ?? (await rt.store.create('t')).id;
   const events: BridgeEvent[] = [];
   const off = rt.turns.eventLog(chatId).subscribe((e) => events.push(e));
-  const { done } = await rt.turns.start(chatId, { text, providerId: 'ollama', model: 'gemma4:12b', effort: opts.effort ?? 'auto', contextUuids: opts.contextUuids ?? [] });
+  const { done } = await rt.turns.start(chatId, { text, ...(opts.attachments ? { attachments: opts.attachments } : {}), providerId: 'ollama', model: 'gemma4:12b', effort: opts.effort ?? 'auto', contextUuids: opts.contextUuids ?? [] });
   await done;
   off();
   const stored = await rt.store.messages(chatId);
   return { chatId, events, reply: stored.at(-1) };
 }
 
-test('models: cloud tags and models without tools are never offered', async () => {
+test('models: cloud tags, models without tools and embedding models are never offered', async () => {
   const p = (tags: { name: string; remote_host?: string }[], shows: Record<string, unknown>) => {
     fake.tags = tags;
     fake.shows = shows;
     return new OllamaProvider({ url, contextTokens: 8192, runner: { tools: [] } as never, systemPrompt: async () => '', renderContext: async () => '' }).models();
   };
-  const tools = { capabilities: ['tools'] };
+  const tools = { capabilities: ['completion', 'tools'] };
   const list = await p(
-    [{ name: 'good:latest' }, { name: 'gemma4:cloud' }, { name: 'gemma4:31b-cloud' }, { name: 'sneaky:latest', remote_host: 'https://ollama.com' }, { name: 'plain:latest' }],
-    { 'good:latest': tools, 'gemma4:cloud': tools, 'gemma4:31b-cloud': tools, 'sneaky:latest': tools, 'plain:latest': { capabilities: ['completion'] } },
+    [
+      { name: 'good:latest' },
+      { name: 'gemma4:cloud' },
+      { name: 'gemma4:31b-cloud' },
+      { name: 'sneaky:latest', remote_host: 'https://ollama.com' },
+      { name: 'plain:latest' },
+      { name: 'qwen3-embedding:0.6b' },
+      { name: 'no-completion:latest' },
+    ],
+    {
+      'good:latest': tools,
+      'gemma4:cloud': tools,
+      'gemma4:31b-cloud': tools,
+      'sneaky:latest': tools,
+      'plain:latest': { capabilities: ['completion'] },
+      // What Ollama 0.40.21 reports for it: tools and thinking from Qwen3's template, no completion.
+      'qwen3-embedding:0.6b': { capabilities: ['tools', 'thinking', 'embedding'] },
+      'no-completion:latest': { capabilities: ['tools'] },
+    },
   );
   assert.deepEqual(list.map((m) => m.id), ['good:latest']);
   fake.tags = [{ name: 'gemma4:12b' }];
@@ -114,7 +133,7 @@ test('a turn: the local model reads a #private block, and the result goes back t
 
   const first = fake.chats[0];
   assert.equal(first.model, 'gemma4:12b');
-  assert.equal(first.options.num_ctx, 8192, 'the context is set on every request');
+  assert.equal(first.options.num_ctx, 16384, 'the context is set on every request');
   assert.equal(first.keep_alive, '5m');
   assert.equal(first.stream, true);
   assert.equal('think' in first, false, 'auto sends no think');
@@ -135,6 +154,12 @@ test('a turn: the local model reads a #private block, and the result goes back t
   assert.equal(reply?.parts[0]?.type === 'text' && reply.parts[0].text, 'Let me look. \n\nIt says something secret.');
   assert.ok(events.some((e) => e.type === 'tool.start' && e.data.name === 'get_page'), 'the panel shows the step');
   assert.ok(events.some((e) => e.type === 'thinking.delta'));
+  const trace = events.find((event) => event.type === 'turn.trace')?.data.trace as { steps?: { kind?: string; id?: string; ttftMs?: number; usage?: { inputTokens?: number; outputTokens?: number }; counts?: { contextWindowTokens?: number } }[] } | undefined;
+  const modelSteps = trace?.steps?.filter((step) => step.kind === 'model') ?? [];
+  assert.equal(modelSteps.length, 2, 'each local tool round has an inspectable model span');
+  assert.equal(typeof modelSteps[0]?.ttftMs, 'number');
+  assert.equal(modelSteps[0]?.counts?.contextWindowTokens, 16384);
+  assert.deepEqual(modelSteps[0]?.usage, { inputTokens: 100, outputTokens: 10 });
 });
 
 test('context and memory use the local view, and earlier turns are sent as history', async () => {
@@ -150,6 +175,15 @@ test('context and memory use the local view, and earlier turns are sent as histo
   assert.deepEqual(roles.slice(1, 3), ['user:Hello', 'assistant:First']);
 });
 
+test('a deliberate image is sent to the local model as base64 alongside the prompt', async () => {
+  fake.script = [{ content: 'I can see it.' }];
+  const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL6ZwAAAABJRU5ErkJggg==';
+  await say('Describe this.', { attachments: [{ type: 'image', name: 'pixel.png', mediaType: 'image/png', data }] });
+  const message = fake.chats[0]?.messages.at(-1);
+  assert.deepEqual(message.images, [data]);
+  assert.match(message.content, /Attached image/);
+});
+
 test('think follows the picker', async () => {
   fake.script = [{ content: 'ok' }];
   await say('x', { effort: 'off' });
@@ -158,6 +192,29 @@ test('think follows the picker', async () => {
   await rt.turns.providers().find((p) => p.id === 'ollama')?.models();
   await say('x', { effort: 'high' });
   assert.equal(fake.chats[0].think, true);
+});
+
+test('a local thought reaches the panel in a few pieces, not one per token, then the answer', async () => {
+  fake.script = [{ thinkingChunks: ['one', ' two', ' three', ' four'], content: 'Ready.' }];
+  const { events, reply } = await say('think');
+  const thinking = events.filter((event) => event.type === 'thinking.delta').map((e) => e.data.text);
+  assert.equal(thinking.join(''), 'one two three four', 'all of it, in order');
+  assert.ok(thinking.length < 4, `grouped: ${JSON.stringify(thinking)}`);
+  assert.equal(reply?.parts[0]?.type === 'text' && reply.parts[0].text, 'Ready.');
+});
+
+test('before its first word, a local model says what it is doing', async () => {
+  fake.script = [{ content: 'Hi.' }];
+  const statuses = async () => (await say('hello')).events.filter((e) => e.type === 'status').map((e) => e.data.text);
+  assert.deepEqual(await statuses(), ['Reading the conversation']);
+  fake.loaded = [];
+  assert.deepEqual(await statuses(), ['Loading gemma4:12b into memory'], 'not in memory');
+  fake.loaded = [{ name: 'gemma4:12b', context_length: 2048 }];
+  assert.deepEqual(await statuses(), ['Loading gemma4:12b into memory'], 'in memory at another context size, so Ollama reloads it');
+  fake.loaded = [{ name: 'gemma4:12b' }];
+  fake.chats.length = 0;
+  fake.script = [{ toolCalls: [{ name: 'list_pages', arguments: {} }] }, { content: 'Done.' }];
+  assert.deepEqual(await statuses(), ['Reading the conversation', 'Reading the results']);
 });
 
 test('a write from the local model waits on a card like any other', async () => {
@@ -192,11 +249,25 @@ test('a bad tool call goes back to the model as an error, not a crash', async ()
   assert.equal(reply?.meta?.stopReason, 'end');
 });
 
-test('a model stuck in a loop is stopped, and you are told', async () => {
+test('a model may take as many rounds of tools as it needs', async () => {
+  fake.script = [...Array.from({ length: 30 }, () => ({ toolCalls: [{ name: 'list_pages', arguments: {} }] })), { content: 'All 30 done.' }];
+  const { reply } = await say('go through them all');
+  assert.equal(fake.chats.length, 31);
+  assert.equal(reply?.parts[0]?.type === 'text' && reply.parts[0].text, 'All 30 done.');
+});
+
+test('Stop ends a model that never stops calling tools', async () => {
   fake.script = [{ toolCalls: [{ name: 'list_pages', arguments: {} }] }];
-  const { events } = await say('go');
-  assert.equal(fake.chats.length, 12);
-  assert.ok(events.some((e) => e.type === 'notice' && /rounds of tool calls/.test(String(e.data.message))));
+  const chatId = (await rt.store.create('t')).id;
+  const { done } = await rt.turns.start(chatId, { text: 'loop', providerId: 'ollama', model: 'gemma4:12b', effort: 'auto', contextUuids: [] });
+  while (fake.chats.length < 20) await new Promise((r) => setTimeout(r, 5));
+  rt.turns.cancel(chatId);
+  await done;
+  const n = fake.chats.length;
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(fake.chats.length, n, 'no more requests after Stop');
+  const end = rt.turns.eventLog(chatId).since(0).events.find((e) => e.type === 'turn.end');
+  assert.equal(end?.data.stopReason, 'cancelled');
 });
 
 test('errors reach the chat: from Ollama, a cut-off reply, and Stop', async () => {

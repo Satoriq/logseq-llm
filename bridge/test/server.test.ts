@@ -5,20 +5,22 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { loadOrCreateTokens } from '../src/auth.ts';
-import type { Tokens } from '../src/auth.ts';
-import { AuditLog } from '../src/audit.ts';
-import { ChatStore } from '../src/chats/store.ts';
-import { TurnRunner } from '../src/chats/turns.ts';
-import { dataPaths, ensureDataDirs } from '../src/config.ts';
-import { createBridgeServer, listen, shutdown } from '../src/http/server.ts';
+import { loadOrCreateTokens } from '../src/security/token-authentication/index.ts';
+import type { Tokens } from '../src/security/token-authentication/index.ts';
+import { AuditLog } from '../src/observability/audit-log/index.ts';
+import { ChatStore } from '../src/chats/chat-store/index.ts';
+import { TurnRunner } from '../src/chats/turn-runner/index.ts';
+import { dataPaths, ensureDataDirs } from '../src/configuration/bridge-configuration/index.ts';
+import { createBridgeServer, listen, shutdown } from '../src/http/bridge-http-server/index.ts';
 import type { Server } from 'node:http';
-import { EchoProvider } from '../src/providers/echo.ts';
+import { EchoProvider } from '../src/providers/echo-provider.ts';
 
 const ORIGIN = 'lsp://logseq.com';
 let server: Server;
 let port: number;
 let tokens: Tokens;
+const agentStatus = { supported: true, installed: true, loaded: true, state: 'running', pid: 4242, lastExit: null, bridgeHealthy: true };
+const agentCalls: string[] = [];
 
 type Res = { status: number; headers: IncomingHttpHeaders; body: string; json: any };
 
@@ -97,7 +99,26 @@ before(async () => {
   tokens = await loadOrCreateTokens(paths.tokens);
   const store = new ChatStore(paths.chats);
   const turns = new TurnRunner({ store, providers: [new EchoProvider(1)], audit: new AuditLog(paths.audit), epoch: 'test-epoch' });
-  server = createBridgeServer({ port: 0, allowedOrigins: [ORIGIN], tokens, store, turns });
+  server = createBridgeServer({
+    port: 0,
+    allowedOrigins: [ORIGIN],
+    tokens,
+    store,
+    turns,
+    agentControl: {
+      status: async () => agentStatus,
+      install: async () => {
+        agentCalls.push('install');
+        return { status: agentStatus, scheduled: true, message: 'Launch at login was installed. The bridge is restarting under launchd.' };
+      },
+      restart: async () => {
+        agentCalls.push('restart');
+        return { status: agentStatus, scheduled: true, message: 'The bridge is restarting.' };
+      },
+    },
+    followGraph: async () => {},
+    graphName: () => 'AI Sandbox',
+  });
   port = await listen(server, 0);
 });
 
@@ -144,9 +165,35 @@ test('health without a token is minimal; everything else needs one', async () =>
   assert.equal(full.json.scope, 'plugin');
 });
 
-test('voice token cannot use plugin routes', async () => {
-  const r = await call('GET', '/v1/chats', { headers: { authorization: `Bearer ${tokens.voice}` } });
-  assert.equal(r.status, 403);
+test('an unknown token cannot use plugin routes', async () => {
+  const r = await call('GET', '/v1/chats', { headers: { authorization: `Bearer ${'x'.repeat(43)}` } });
+  assert.equal(r.status, 401);
+});
+
+test('only the plugin can inspect or invoke fixed login-agent controls', async () => {
+  agentCalls.length = 0;
+  assert.equal((await call('GET', '/v1/agent', { headers: { authorization: `Bearer ${'x'.repeat(43)}` } })).status, 401);
+  const shown = await call('GET', '/v1/agent', { headers: auth() });
+  assert.equal(shown.status, 200);
+  assert.deepEqual(shown.json.agent, agentStatus);
+
+  assert.equal((await call('POST', '/v1/agent', { headers: auth(), body: { action: 'install' } })).status, 400);
+  assert.equal((await call('POST', '/v1/agent', { headers: auth(), body: { action: 'shell', command: 'anything' } })).status, 400);
+  assert.deepEqual(agentCalls, []);
+
+  const installed = await call('POST', '/v1/agent', { headers: auth(), body: { action: 'install', confirm: true } });
+  assert.equal(installed.status, 202);
+  assert.equal(installed.json.agent.scheduled, true);
+  const restarted = await call('POST', '/v1/agent', { headers: auth(), body: { action: 'restart' } });
+  assert.equal(restarted.status, 202);
+  assert.deepEqual(agentCalls, ['install', 'restart']);
+});
+
+test('the removed migration and read-comparison routes are gone', async () => {
+  for (const path of ['/v1/plugin-engine/privacy-snapshot?graph=AI%20Sandbox', '/v1/plugin-engine/user-instructions', '/v1/plugin-engine/rule-override']) {
+    assert.equal((await call('GET', path, { headers: auth() })).status, 404, path);
+  }
+  assert.equal((await call('POST', '/v1/graph-parity', { headers: auth(), body: { ids: [1] } })).status, 404);
 });
 
 test('body checks: content type, size, JSON shape', async () => {
@@ -155,7 +202,7 @@ test('body checks: content type, size, JSON shape', async () => {
   assert.equal((await call('POST', '/v1/chats', { headers: auth(), rawBody: '[1,2]' })).status, 400);
   // The server refuses an oversized body before reading all of it. Depending on the OS the client
   // either reads the 413 or gets a reset while still uploading (macOS); both mean "refused".
-  const big = await call('POST', '/v1/chats', { headers: auth(), rawBody: JSON.stringify({ title: 'x'.repeat(2 * 1024 * 1024) }) }).then(
+  const big = await call('POST', '/v1/chats', { headers: auth(), rawBody: JSON.stringify({ title: 'x'.repeat(13 * 1024 * 1024) }) }).then(
     (r) => r.status,
     (e: NodeJS.ErrnoException) => (e.code === 'ECONNRESET' || e.code === 'EPIPE' ? 'reset' : Promise.reject(e)),
   );
@@ -178,7 +225,7 @@ test('end to end: create chat, stream an echo turn over SSE, transcript stored',
   await new Promise((r) => setTimeout(r, 50));
   const sent = await call('POST', `/v1/chats/${chatId}/messages`, {
     headers: auth(),
-    body: { text: 'hello there', provider: 'echo', effort: 'auto', context: { blockUuids: ['6F9619FF-8B86-D011-B42D-00C04FC964FF'] } },
+    body: { text: 'hello there', provider: 'echo', effort: 'auto', context: { items: [{ uuid: '6F9619FF-8B86-D011-B42D-00C04FC964FF', metadata: true, text: false }] } },
   });
   assert.equal(sent.status, 202, sent.body);
   // The first frame gives the bridge's epoch, so a panel notices a restart even in a quiet chat.
@@ -197,7 +244,11 @@ test('end to end: create chat, stream an echo turn over SSE, transcript stored',
   assert.equal(chat.json.messages.length, 2);
   assert.equal(chat.json.messages[0].role, 'user');
   assert.deepEqual(chat.json.messages[0].meta.contextUuids, ['6f9619ff-8b86-d011-b42d-00c04fc964ff']);
+  assert.deepEqual(chat.json.messages[0].meta.contextItems, [{ uuid: '6f9619ff-8b86-d011-b42d-00c04fc964ff', metadata: true, text: false }]);
   assert.equal(chat.json.messages[1].parts[0].text, 'You said: hello there');
+  assert.ok(chat.json.activity.some((event: { type: string }) => event.type === 'turn.start'));
+  assert.ok(chat.json.activity.some((event: { type: string }) => event.type === 'turn.end'));
+  assert.ok(!chat.json.activity.some((event: { type: string }) => event.type === 'text.delta'), 'response text stays in messages, not the activity receipt');
 
   // Long-poll fallback returns the same events.
   const polled = await call('GET', `/v1/chats/${chatId}/events?after=0`, { headers: auth() });
@@ -206,7 +257,61 @@ test('end to end: create chat, stream an echo turn over SSE, transcript stored',
   assert.equal(tail.json.events.length, 0);
 });
 
-test('validation: unknown provider, bad effort, bad context, busy chat, cancel', async () => {
+test('text attachments are stored with the message, and image/type limits are enforced', async () => {
+  const created = await call('POST', '/v1/chats', { headers: auth(), body: { title: 'Attachments' } });
+  const chatId: string = created.json.chat.id;
+  const streamed = readSse(`/v1/chats/${chatId}/events?after=0`, 'turn.end');
+  const sent = await call('POST', `/v1/chats/${chatId}/messages`, {
+    headers: auth(),
+    body: {
+      text: 'Use the attached notes.',
+      attachments: [{ type: 'file', name: 'notes.md', text: '# Local notes\nOnly this message gets these.' }],
+      provider: 'echo',
+      effort: 'auto',
+    },
+  });
+  assert.equal(sent.status, 202, sent.body);
+  await streamed;
+  const stored = await call('GET', `/v1/chats/${chatId}`, { headers: auth() });
+  assert.deepEqual(stored.json.messages[0].parts, [
+    { type: 'text', text: 'Use the attached notes.' },
+    { type: 'file', name: 'notes.md', text: '# Local notes\nOnly this message gets these.' },
+  ]);
+
+  // Text is constrained by the request transport boundary, not a smaller arbitrary character cap.
+  const large = await call('POST', `/v1/chats/${chatId}/messages`, {
+    headers: auth(),
+    body: { attachments: [{ type: 'file', name: 'long-notes.md', text: 'x'.repeat(100_001) }], provider: 'echo', effort: 'auto' },
+  });
+  assert.equal(large.status, 202, large.body);
+
+  const badName = await call('POST', `/v1/chats/${chatId}/messages`, {
+    headers: auth(),
+    body: { attachments: [{ type: 'file', name: 'notes.pdf', text: 'nope' }], provider: 'echo', effort: 'auto' },
+  });
+  assert.equal(badName.status, 400);
+
+  // This is a real one-pixel PNG. Echo deliberately has no vision input, so validation succeeds
+  // and the provider-level capability check gives the useful error.
+  const image = await call('POST', `/v1/chats/${chatId}/messages`, {
+    headers: auth(),
+    body: {
+      attachments: [{ type: 'image', name: 'pixel.png', mediaType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL6ZwAAAABJRU5ErkJggg==' }],
+      provider: 'echo',
+      effort: 'auto',
+    },
+  });
+  assert.equal(image.status, 400);
+  assert.match(image.json.error, /cannot receive image attachments/);
+
+  const malformed = await call('POST', `/v1/chats/${chatId}/messages`, {
+    headers: auth(),
+    body: { attachments: [{ type: 'image', name: 'bad.png', mediaType: 'image/png', data: 'not base64!' }], provider: 'echo', effort: 'auto' },
+  });
+  assert.equal(malformed.status, 400);
+});
+
+test('validation: unknown provider, bad effort, bad context, queued chat, cancel', async () => {
   const chatId: string = (await call('POST', '/v1/chats', { headers: auth(), body: {} })).json.chat.id;
   const base = { headers: auth() };
   assert.equal((await call('POST', `/v1/chats/${chatId}/messages`, { ...base, body: { text: 'x', provider: 'nope' } })).status, 400);
@@ -217,9 +322,31 @@ test('validation: unknown provider, bad effort, bad context, busy chat, cancel',
 
   const long = 'word '.repeat(400);
   assert.equal((await call('POST', `/v1/chats/${chatId}/messages`, { ...base, body: { text: long, provider: 'echo' } })).status, 202);
-  assert.equal((await call('POST', `/v1/chats/${chatId}/messages`, { ...base, body: { text: 'again', provider: 'echo' } })).status, 409);
+  const queued = await call('POST', `/v1/chats/${chatId}/messages`, { ...base, body: { text: 'again', provider: 'echo' } });
+  assert.deepEqual({ status: queued.status, queued: queued.json.queued, position: queued.json.queuePosition }, { status: 202, queued: true, position: 1 });
+  assert.deepEqual((await call('GET', `/v1/chats/${chatId}`, base)).json.queue.map((item: { text: string }) => item.text), ['again']);
   const cancel = await call('POST', `/v1/chats/${chatId}/cancel`, { ...base, body: {} });
   assert.equal(cancel.json.cancelled, true);
-  const events = await readSse(`/v1/chats/${chatId}/events?after=0`, 'turn.end');
-  assert.equal(events.at(-1).data.stopReason, 'cancelled');
+  let state: any = null;
+  for (let i = 0; i < 400; i++) {
+    state = (await call('GET', `/v1/chats/${chatId}`, base)).json;
+    if (!state.busy && state.queue.length === 0 && state.messages.some((message: { role: string; parts: { text: string }[] }) => message.role === 'user' && message.parts[0]?.text === 'again')) break;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(state.busy, false);
+  assert.deepEqual(state.queue, []);
+  const events = (await call('GET', `/v1/chats/${chatId}/events?after=0`, base)).json.events;
+  assert.ok(events.some((event: { type: string }) => event.type === 'turn.queued'));
+  assert.ok(events.some((event: { type: string; data: { stopReason?: string } }) => event.type === 'turn.end' && event.data.stopReason === 'cancelled'));
+});
+
+test('POST /v1/chats can carry a browser-local chat over, always labeled local', async () => {
+  const created = await call('POST', '/v1/chats', { headers: { ...auth(), origin: ORIGIN, 'content-type': 'application/json' }, body: { title: 'Carried over', imported: [{ role: 'user', text: 'hi' }, { role: 'assistant', text: 'hello', locality: 'cloud' }] } });
+  assert.equal(created.status, 201);
+  const chatId = (created.json as { chat: { id: string } }).chat.id;
+  const state = (await call('GET', `/v1/chats/${chatId}`, { headers: { ...auth(), origin: ORIGIN } })).json as { messages: { role: string; meta?: { locality?: string } }[] };
+  assert.deepEqual(state.messages.map((message) => [message.role, message.meta?.locality]), [['user', 'local'], ['assistant', 'local']], 'the panel cannot mark them cloud');
+  for (const imported of ['x', [{ role: 'system', text: 'x' }], [{ role: 'user', text: '  ' }]]) {
+    assert.equal((await call('POST', '/v1/chats', { headers: { ...auth(), origin: ORIGIN, 'content-type': 'application/json' }, body: { title: 'bad', imported } })).status, 400);
+  }
 });

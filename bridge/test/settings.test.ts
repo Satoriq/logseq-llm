@@ -4,16 +4,16 @@ import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import type { Runtime } from '../src/app.ts';
-import type { Tokens } from '../src/auth.ts';
-import type { DataPaths } from '../src/config.ts';
-import { GraphReader } from '../src/graph/reader.ts';
-import { shutdown } from '../src/http/server.ts';
-import { Policy } from '../src/policy/policy.ts';
-import { autoApproveFrom, Settings } from '../src/settings.ts';
-import type { AutoApprove } from '../src/settings.ts';
-import type { ToolContext, ToolDef } from '../src/tools/registry.ts';
-import { writeTools } from '../src/tools/write.ts';
+import type { Runtime } from '../src/application/bridge-runtime/index.ts';
+import type { Tokens } from '../src/security/token-authentication/index.ts';
+import type { DataPaths } from '../src/configuration/bridge-configuration/index.ts';
+import { GraphReader } from '../src/graph/graph-reader/index.ts';
+import { shutdown } from '../src/http/bridge-http-server/index.ts';
+import { Policy } from '../src/policy/privacy-policy/index.ts';
+import { autoApproveFrom, Settings } from '../src/configuration/bridge-settings/index.ts';
+import type { AutoApprove } from '../src/configuration/bridge-settings/index.ts';
+import type { ToolContext, ToolDef } from '../src/tools/tool-contracts/index.ts';
+import { writeTools } from '../src/tools/graph-write-tools/index.ts';
 import { clientRuntime } from './fixtures/client-runtime.ts';
 import { FakeLogseq, sampleEntities } from './fixtures/fake-graph.ts';
 
@@ -65,9 +65,9 @@ test('the panel reads and saves the boxes; the file is private and the change is
   assert.match(await readFile(paths.audit, 'utf8'), /writes=true edits=false deletes=true/);
 });
 
-test('only the panel can change them: not voice, not a connected app, and no tool', async () => {
+test('only the panel can change them: not an unknown token, a connected app, or a tool', async () => {
   const body = { autoApprove: ALL };
-  assert.equal((await http('POST', '/v1/settings', tokens.voice, body)).status, 403);
+  assert.equal((await http('POST', '/v1/settings', 'x'.repeat(43), body)).status, 401);
   assert.equal((await http('POST', '/v1/settings', appToken, body)).status, 401);
   const names = ((await rt.mcp.handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, { client: 'claude-desktop', locality: 'cloud' })).body as any).result.tools.map((t: any) => t.name);
   assert.ok(!names.some((n: string) => /setting|approve/i.test(n)));
@@ -81,12 +81,52 @@ test('a bad value is refused, not half saved', async () => {
   assert.deepEqual((await http('GET', '/v1/settings', tokens.plugin)).json.autoApprove, before_);
 });
 
+test('the panel sees which Codex runs and can switch it; only the two sources are accepted', async () => {
+  const first = (await http('GET', '/v1/settings', tokens.plugin)).json.codex;
+  assert.ok(first.source === 'extension' || first.source === 'cli');
+  assert.equal(first.picked, false);
+  assert.ok(first.install.includes('brew install --cask codex') && first.install.includes('npm install -g @openai/codex'));
+  const switched = await http('POST', '/v1/settings', tokens.plugin, { codexSource: 'cli' });
+  assert.equal(switched.status, 200);
+  assert.equal(switched.json.codex.source, 'cli');
+  assert.equal(switched.json.codex.picked, true);
+  assert.equal(switched.json.codex.path, switched.json.codex.cli?.path ?? null);
+  assert.match(await readFile(paths.audit, 'utf8'), /"tool":"codexSource","outcome":"cli"/);
+  assert.equal((await http('POST', '/v1/settings', tokens.plugin, { codexSource: '/tmp/codex' })).status, 400);
+  assert.equal((await http('POST', '/v1/settings', appToken, { codexSource: 'extension' })).status, 401);
+  assert.equal((await http('GET', '/v1/settings', tokens.plugin)).json.codex.source, 'cli');
+});
+
+test('the API safety deadline defaults to one hour and accepts only whole minutes', async () => {
+  const first = await http('GET', '/v1/settings', tokens.plugin);
+  assert.equal(first.json.apiTimeoutMinutes, 60);
+  const changed = await http('POST', '/v1/settings', tokens.plugin, { apiTimeoutMinutes: 75 });
+  assert.equal(changed.status, 200);
+  assert.equal(changed.json.apiTimeoutMinutes, 75);
+  assert.match(await readFile(paths.audit, 'utf8'), /"tool":"apiTimeoutMinutes","outcome":"75 minutes"/);
+
+  for (const bad of [0, 1.5, 24 * 60 + 1, '60']) {
+    const result = await http('POST', '/v1/settings', tokens.plugin, { apiTimeoutMinutes: bad });
+    assert.equal(result.status, 400);
+  }
+  assert.equal((await http('GET', '/v1/settings', tokens.plugin)).json.apiTimeoutMinutes, 75);
+});
+
+test('only the panel can request a one-turn API timeout override', async () => {
+  const chat = await rt.store.create('No active API reply');
+  const turnId = '11111111-1111-4111-8111-111111111111';
+  const allowed = await http('POST', `/v1/chats/${chat.id}/continue`, tokens.plugin, { turnId });
+  assert.deepEqual(allowed, { status: 200, json: { continued: false } });
+  assert.equal((await http('POST', `/v1/chats/${chat.id}/continue`, 'x'.repeat(43), { turnId })).status, 401);
+  assert.equal((await http('POST', `/v1/chats/${chat.id}/continue`, tokens.plugin, { turnId: 'not-a-turn-id' })).status, 400);
+});
+
 test('boxes are per graph; a damaged file grants nothing beyond config.json', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'lsai-settings-'));
   const file = join(dir, 'settings.json');
-  const test_ = new Settings({ file, graph: 'Test', fallback: OFF });
+  const test_ = new Settings({ file, graph: 'Test', fallback: () => OFF });
   await test_.setAutoApprove(ALL);
-  const other = new Settings({ file, graph: 'Real notes', fallback: OFF });
+  const other = new Settings({ file, graph: 'Real notes', fallback: () => OFF });
   assert.equal(await other.saved(), null, 'another graph starts unticked');
   await other.setAutoApprove({ ...OFF, edits: true });
   assert.deepEqual(await test_.saved(), ALL, 'and saving it leaves the first alone');
@@ -96,6 +136,61 @@ test('boxes are per graph; a damaged file grants nothing beyond config.json', as
   await writeFile(file, '{ not json');
   assert.equal(await test_.saved(), null);
   assert.deepEqual(await test_.autoApprove(), OFF);
+});
+
+test('advanced raw graph access is off by default, per graph, and can be limited to local models', async () => {
+  const file = join(await mkdtemp(join(tmpdir(), 'lsai-settings-')), 'settings.json');
+  const sandbox = new Settings({ file, graph: 'AI Sandbox', fallback: () => OFF });
+  assert.deepEqual(await sandbox.advancedGraphTools(), { enabled: false, localOnly: false });
+  assert.deepEqual(await sandbox.setAdvancedGraphTools({ enabled: true, localOnly: true }), { enabled: true, localOnly: true });
+  const other = new Settings({ file, graph: 'Real notes', fallback: () => OFF });
+  assert.deepEqual(await other.advancedGraphTools(), { enabled: false, localOnly: false }, 'enabling a sandbox does not enable another graph');
+  await assert.rejects(sandbox.setAdvancedGraphTools({ enabled: true, localOnly: 'yes' }), /localOnly/);
+  // Existing saved settings retain their former all-model scope when this switch is introduced.
+  await writeFile(file, JSON.stringify({ advancedGraphTools: { 'AI Sandbox': { enabled: true, banWords: [] } } }));
+  assert.deepEqual(await sandbox.advancedGraphTools(), { enabled: true, localOnly: false });
+  await writeFile(file, JSON.stringify({ advancedGraphTools: { 'AI Sandbox': { enabled: 'yes', banWords: [] } } }));
+  assert.deepEqual(await sandbox.advancedGraphTools(), { enabled: false, localOnly: false }, 'a damaged value fails closed');
+});
+
+test('banned words are one global list; older per-graph raw-tool lists carry over', async () => {
+  const file = join(await mkdtemp(join(tmpdir(), 'lsai-settings-')), 'settings.json');
+  const sandbox = new Settings({ file, graph: 'AI Sandbox', fallback: () => OFF });
+  assert.deepEqual(await sandbox.bannedWords(), []);
+  await writeFile(file, JSON.stringify({ advancedGraphTools: { 'AI Sandbox': { enabled: true, banWords: ['secret'] }, 'Real notes': { enabled: false, banWords: ['SECRET', 'passport'] } } }));
+  assert.deepEqual(await sandbox.bannedWords(), ['secret', 'passport'], 'both graphs\' old lists, without duplicates');
+  // Saving the raw-tool switch drops this graph's old words, so they move to the global list first.
+  await sandbox.setAdvancedGraphTools({ enabled: false, localOnly: false });
+  const other = new Settings({ file, graph: 'Real notes', fallback: () => OFF });
+  assert.deepEqual(await other.bannedWords(), ['secret', 'passport'], 'one list for every graph');
+  assert.deepEqual(await sandbox.setBannedWords([' bank ', 'BANK', '/паспорт\\s*\\d+/', 'account number']), ['bank', '/паспорт\\s*\\d+/', 'account number']);
+  assert.deepEqual(await other.bannedWords(), ['bank', '/паспорт\\s*\\d+/', 'account number']);
+  await assert.rejects(sandbox.setBannedWords(['two\nlines']), /one line/);
+  await assert.rejects(sandbox.setBannedWords(['/(unclosed/']), /isn't a valid regular expression/);
+  await assert.rejects(sandbox.setBannedWords('bank'), /must be a list/);
+});
+
+test('Claude\'s sandbox: off until you choose, and a damaged value counts as off', async () => {
+  const file = join(await mkdtemp(join(tmpdir(), 'lsai-settings-')), 'settings.json');
+  const s = new Settings({ file, graph: 'Test', fallback: () => OFF });
+  assert.equal((await s.sandbox()).enabled, false);
+  const on = { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, autoAllowBashIfSandboxed: false };
+  assert.deepEqual(await s.setSandbox(on), on);
+  assert.deepEqual(await s.sandbox(), on);
+  await assert.rejects(s.setSandbox({ enabled: true }), /"sandbox" needs/);
+  await writeFile(file, JSON.stringify({ sandbox: { enabled: 'yes' } }));
+  assert.equal((await s.sandbox()).enabled, false);
+});
+
+test('simultaneous settings changes preserve each change', async () => {
+  const file = join(await mkdtemp(join(tmpdir(), 'lsai-settings-')), 'settings.json');
+  const s = new Settings({ file, graph: 'Test', fallback: () => OFF });
+  const worker = { writes: false, edits: true, deletes: false };
+  const sandbox = { enabled: true, failIfUnavailable: false, allowUnsandboxedCommands: false, autoAllowBashIfSandboxed: true };
+  await Promise.all([s.setAutoApprove(ALL), s.setWorkerAuto(worker), s.setSandbox(sandbox)]);
+  assert.deepEqual(await s.autoApprove(), ALL);
+  assert.deepEqual(await s.workerAuto(), worker);
+  assert.deepEqual(await s.sandbox(), sandbox);
 });
 
 test('boxes start from config.json', () => {
@@ -147,13 +242,14 @@ test('each box covers its own kind of change, and only that', async () => {
   const add = { page: 'AI Test', markdown: '- plain text' };
   const edit = { edits: [{ uuid, content: 'Apples are green' }] };
   const del = { uuids: [uuid] };
+  const delPage = { pages: ['AI Test 2'] };
 
   const w = await withBoxes({ ...OFF, writes: true });
-  assert.deepEqual([await w.auto('insert_blocks', add), await w.auto('update_blocks', edit), await w.auto('remove_blocks', del)], [true, false, false]);
+  assert.deepEqual([await w.auto('insert_blocks', add), await w.auto('update_blocks', edit), await w.auto('remove_blocks', del), await w.auto('remove_pages', delPage)], [true, false, false, false]);
   const e = await withBoxes({ ...OFF, edits: true });
-  assert.deepEqual([await e.auto('insert_blocks', add), await e.auto('update_blocks', edit), await e.auto('remove_blocks', del)], [false, true, false]);
+  assert.deepEqual([await e.auto('insert_blocks', add), await e.auto('update_blocks', edit), await e.auto('remove_blocks', del), await e.auto('remove_pages', delPage)], [false, true, false, false]);
   const d = await withBoxes({ ...OFF, deletes: true });
-  assert.deepEqual([await d.auto('insert_blocks', add), await d.auto('update_blocks', edit), await d.auto('remove_blocks', del)], [false, false, true]);
+  assert.deepEqual([await d.auto('insert_blocks', add), await d.auto('update_blocks', edit), await d.auto('remove_blocks', del), await d.auto('remove_pages', delPage)], [false, false, true, true]);
 });
 
 test('saved boxes replace autoApply; nothing saved leaves it in charge', async () => {
@@ -166,5 +262,6 @@ test('a warning still gets the card, and memory never skips it, with every box t
   const b = await withBoxes(ALL);
   assert.equal(await b.auto('insert_blocks', { page: 'AI Test', markdown: '- see https://example.com/x' }), false);
   assert.equal(await b.auto('insert_blocks', { page: 'AI Test', markdown: '- ![x](https://example.com/a.png)' }), false);
+  assert.equal(await b.auto('remove_pages', { pages: ['AI Test'] }), false, 'hidden descendants keep a page delete reviewable');
   assert.equal(await b.auto('remember', { text: 'Likes tea' }), false);
 });
