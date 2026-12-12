@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { actionFor, cleanKeys, DEFAULT_KEYS, keyName, parseKeyText } from '../src/keys.ts';
+import { actionFor, cleanKeys, DEFAULT_KEYS, keyName, parseKeyText } from '../src/settings/keyboard-shortcuts/index.ts';
 
 const press = (code: string, mods: Partial<KeyboardEvent> = {}) => ({ metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, code, ...mods });
 

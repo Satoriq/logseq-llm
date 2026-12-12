@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { activate, addTab, allTabs, closeTab, groupOf, groups, moveTab, newGroup, parseLayout, setRatio, zoneAt } from '../src/layout.ts';
-import type { LayoutNode, Split, Tab } from '../src/layout.ts';
+import { activate, addTab, allTabs, closeTab, groupOf, groups, moveTab, newGroup, parseLayout, setRatio, zoneAt } from '../src/workspace/tab-layout/index.ts';
+import type { LayoutNode, Split, Tab } from '../src/workspace/tab-layout/index.ts';
 
 const tab = (id: string): Tab => ({ id, chatId: null });
 /** One group holding tabs a, b, c. */
@@ -120,6 +120,12 @@ test('closing a tab keeps the other splits where you put them', () => {
 test('a saved layout comes back whole', () => {
   const l = setRatio(moveTab(abc(), 'c', 'g1', 'right', 'g2'), '', 0.3);
   assert.deepEqual(parseLayout(JSON.stringify(l)), l);
+});
+
+test('an explicitly selected Plugin-engine tab persists while historical tabs stay Bridge by default', () => {
+  const layout = newGroup('g', { id: 'plugin', chatId: 'engine-chat', engine: 'plugin' });
+  assert.deepEqual(parseLayout(JSON.stringify(layout)), layout);
+  assert.deepEqual(parseLayout(JSON.stringify(newGroup('g', { id: 'legacy', chatId: 'bridge-chat' }))), newGroup('g', { id: 'legacy', chatId: 'bridge-chat' }));
 });
 
 test('damage in a saved layout is dropped, never trusted', () => {

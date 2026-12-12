@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { usageText } from '../src/usage.ts';
+import { usageText } from '../src/shared/usage-summary/index.ts';
 
 const now = new Date(2026, 10, 5, 1, 0);
 const at = (d: Date): number => d.getTime() / 1000;

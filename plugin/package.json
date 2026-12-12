@@ -1,25 +1,55 @@
 {
   "name": "logseq-ai-panel",
-  "version": "0.1.0",
+  "version": "0.1.96",
   "private": true,
-  "description": "AI chat panel for Logseq DB. Talks to the local logseq-ai bridge on 127.0.0.1.",
+  "description": "Local-first AI chat, private graph search, and reviewed AI actions for Logseq DB graphs.",
+  "author": "Satoriq",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Satoriq/logseq-llm.git"
+  },
+  "homepage": "https://github.com/Satoriq/logseq-llm#readme",
+  "bugs": {
+    "url": "https://github.com/Satoriq/logseq-llm/issues"
+  },
+  "keywords": [
+    "logseq",
+    "logseq-plugin",
+    "ai",
+    "rag",
+    "local-first"
+  ],
   "main": "index.html",
   "license": "MIT",
+  "engines": {
+    "node": ">=26"
+  },
   "scripts": {
     "dev": "webpack --mode=development --watch",
-    "build": "webpack --mode=production",
+    "stage:bridge": "node scripts/stage-bridge.mjs",
+    "build": "npm run stage:bridge && npm run typecheck && webpack --mode=production",
+    "build:ui": "tsc --noEmit -p tsconfig.ui.json && webpack --config webpack.ui.config.js --mode=development",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "node --test \"test/**/*.test.ts\""
+    "test": "node --test \"test/**/*.test.ts\"",
+    "test:ui": "playwright test -c playwright.config.ts",
+    "test:ui:update": "playwright test -c playwright.config.ts --update-snapshots",
+    "release:check": "node scripts/package-release.mjs --check",
+    "release:package": "npm run build && npm test && node scripts/package-release.mjs"
   },
   "logseq": {
     "id": "logseq-ai-panel",
     "title": "Logseq AI",
-    "icon": "./icon.svg"
+    "icon": "./icon.svg",
+    "effect": true,
+    "supportsDB": true,
+    "supportsDBOnly": true
   },
   "dependencies": {
+    "@huggingface/transformers": "4.3.2",
     "@logseq/libs": "0.3.4"
   },
   "devDependencies": {
+    "@playwright/test": "1.65.0",
     "ts-loader": "9.6.2",
     "typescript": "5.9.3",
     "webpack": "5.111.1",
