@@ -4921,3 +4921,14 @@ Test in "AI Sandbox". The record lives in the plugin's storage folder, `~/.logse
    ```bash
    cd plugin && node --test test/terms-record.test.ts
    ```
+
+## Panel 0.30.181 (plugin 0.1.152): macOS setup by script only
+
+macOS refused the bundled `logseq-ai-setup.app` from a downloaded release ("Apple could not verify…"), so the three
+macOS apps are gone and the panel offers the copied script instead.
+
+1. `cd plugin && npm test && npm run build`, then reload the plugin in Logseq.
+2. Open **Bridge service** in plugin settings: there are no Install / Turn on buttons, only the install command.
+3. Copy it, run it in Terminal, and check the panel connects: `bash '<plugin folder>/scripts/install-macos.sh'`.
+4. `ls plugin/scripts/*.app` finds nothing; `npm run package:check` (or `node scripts/package-release.mjs --check`)
+   passes without them.

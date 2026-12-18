@@ -12,15 +12,8 @@ test('bridge setup commands use the installed plugin resource path on macOS', ()
     commands.microphoneLauncher,
     "bash '/Users/Alice/Logseq AI/plugin/bridge/scripts/make-logseq-launcher-macos.sh'",
   );
-  assert.deepEqual(commands.serviceFiles, {
-    pairingFile: '/Users/Alice/Logseq AI/plugin/bridge/pairing-request.json',
-    apps: {
-      start: '/Users/Alice/Logseq AI/plugin/scripts/logseq-ai-start.app',
-      setup: '/Users/Alice/Logseq AI/plugin/scripts/logseq-ai-setup.app',
-      uninstall: '/Users/Alice/Logseq AI/plugin/scripts/logseq-ai-uninstall.app',
-      resultFile: '/Users/Alice/Logseq AI/plugin/bridge/setup-result.txt',
-    },
-  });
+  // No one-click apps: Gatekeeper refuses unsigned downloaded apps, so macOS gets the copied script.
+  assert.equal(commands.serviceFiles, undefined);
 });
 
 test('Windows and Linux open their own setup programs, and neither gets the microphone launcher', () => {
@@ -111,7 +104,7 @@ test('a Marketplace install takes its folder from the plugin’s base URL, not f
   const folder = '/Users/Alice/.logseq/plugins/logseq ai#1%20';
   const commands = bridgeSetupCommands(pluginResourceResolver(`${folder}/`, marketplace), 'MacIntel');
   assert.equal(commands.install, `bash '${folder}/scripts/install-macos.sh'`);
-  assert.equal(commands.serviceFiles?.apps?.setup, `${folder}/scripts/logseq-ai-setup.app`);
+  assert.equal(commands.uninstall, `bash '${folder}/scripts/uninstall-macos.sh'`);
 
   for (const baseUrl of [
     undefined,

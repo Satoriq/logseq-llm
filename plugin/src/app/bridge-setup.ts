@@ -47,12 +47,11 @@ const SCRIPT_BY_PLATFORM: Record<SupportedPlatform, { install: string; uninstall
   linux: { install: 'install-linux.sh', uninstall: 'uninstall-linux.sh' },
 };
 
-const APPS_BY_PLATFORM: Record<SupportedPlatform, { start: string; setup: string; uninstall: string }> = {
-  macos: {
-    start: 'scripts/logseq-ai-start.app',
-    setup: 'scripts/logseq-ai-setup.app',
-    uninstall: 'scripts/logseq-ai-uninstall.app',
-  },
+/**
+ * macOS has none: Gatekeeper refuses an unsigned app that came in a download ("Apple could not verify…"),
+ * so the panel offers the copied install script there instead.
+ */
+const APPS_BY_PLATFORM: Partial<Record<SupportedPlatform, { start: string; setup: string; uninstall: string }>> = {
   windows: {
     start: 'scripts/logseq-ai-start.cmd',
     setup: 'scripts/logseq-ai-setup.cmd',
@@ -133,6 +132,8 @@ function commandFor(path: string, platform: SupportedPlatform): string {
 
 function setupApps(resolveResource: ResourceResolver, platform: SupportedPlatform): BridgeSetupApps | null {
   const apps = APPS_BY_PLATFORM[platform];
+  if (!apps) return null;
+
   const start = localPath(resolveResource(apps.start), platform);
   const setup = localPath(resolveResource(apps.setup), platform);
   const uninstall = localPath(resolveResource(apps.uninstall), platform);

@@ -18,14 +18,6 @@ const pluginDirectory = resolve(scriptsDirectory, '..');
 const repositoryDirectory = resolve(pluginDirectory, '..');
 const releaseDirectory = resolve(pluginDirectory, 'release');
 const packageDirectory = resolve(releaseDirectory, 'package');
-/** The ZIP keeps file modes, and Logseq keeps them when it unpacks a Marketplace install. */
-const EXECUTABLE_BITS = 0o111;
-const APPS = [
-  { folder: 'scripts/logseq-ai-start.app', executable: 'start-bridge' },
-  { folder: 'scripts/logseq-ai-setup.app', executable: 'setup-bridge' },
-  { folder: 'scripts/logseq-ai-uninstall.app', executable: 'uninstall-bridge' },
-];
-const APP_EXECUTABLES = APPS.map(({ folder, executable }) => `${folder}/Contents/MacOS/${executable}`);
 /** Beside the two scripts a user runs: what those share, and what the panel's buttons open. */
 const WINDOWS_SUPPORT = [
   'lib.ps1',
@@ -123,8 +115,6 @@ async function validateInputs() {
     'scripts/install-macos.sh',
     'scripts/bridge.sh',
     'scripts/run-in-background.sh',
-    ...APP_EXECUTABLES,
-    ...APPS.map(({ folder }) => `${folder}/Contents/Info.plist`),
     'scripts/uninstall-macos.sh',
     'scripts/install-linux.sh',
     'scripts/uninstall-linux.sh',
@@ -133,10 +123,6 @@ async function validateInputs() {
     ...[...WINDOWS_SUPPORT, ...LINUX_SUPPORT].map((file) => `scripts/${file}`),
     'bridge/scripts/make-logseq-launcher-macos.sh',
   ]);
-  for (const executable of APP_EXECUTABLES) {
-    const { mode } = await stat(resolve(pluginDirectory, executable));
-    expect((mode & EXECUTABLE_BITS) === EXECUTABLE_BITS, `${executable} must be executable: macOS runs it`);
-  }
 }
 
 function artifactName() {
@@ -164,9 +150,6 @@ async function createPackage() {
     'install-macos.sh',
     'bridge.sh',
     'run-in-background.sh',
-    'logseq-ai-start.app',
-    'logseq-ai-setup.app',
-    'logseq-ai-uninstall.app',
     'uninstall-macos.sh',
     'install-linux.sh',
     'uninstall-linux.sh',
@@ -191,7 +174,6 @@ async function createPackage() {
     'build/index.js',
     'bridge/bin/logseq-ai-bridge.ts',
     'core/src/contracts/graph-port.ts',
-    ...APP_EXECUTABLES,
   ]) {
     expect(entries.includes(required), `release ZIP is missing ${required}`);
   }
