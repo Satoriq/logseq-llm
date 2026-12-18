@@ -6,8 +6,11 @@ version packaged with that plugin.
 - `install-macos.sh` registers the Bridge as a macOS LaunchAgent. It runs on the Node inside Logseq (the app's
   helper program with `ELECTRON_RUN_AS_NODE=1`), or on an installed Node 24+ if Logseq's does not work. It
   never downloads one.
-- macOS has no one-click setup apps: Gatekeeper refuses an unsigned app that came in a download, so the panel
-  shows the `install-macos.sh` command to copy into Terminal.
+- `logseq-ai-setup.command` and `logseq-ai-uninstall.command` are what the panel's Bridge service buttons open on
+  macOS; Terminal runs them (an unsigned `.app` from a download is refused by Gatekeeper). Both use
+  `run-in-background.sh`: it runs `install-macos.sh` or `uninstall-macos.sh` with the PATH of your login shell,
+  logs to `~/Library/Application Support/logseq-ai/logs/setup.log` (never the token), writes `started`, `ok` or
+  `failed` to `bridge/setup-result.txt` for the panel, and shows an alert if it fails. They must stay executable.
 - `bridge.sh` runs any Bridge command on the same runtime, for example `bash bridge.sh doctor`.
 - `install-linux.sh` uses an installed Node 24+, else Logseq's own program (found through the `logseq` command it
   installs), else downloads a user-only Node. It then runs the Bridge's own `agent install`: a systemd user service,

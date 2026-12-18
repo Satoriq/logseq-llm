@@ -12,8 +12,14 @@ test('bridge setup commands use the installed plugin resource path on macOS', ()
     commands.microphoneLauncher,
     "bash '/Users/Alice/Logseq AI/plugin/bridge/scripts/make-logseq-launcher-macos.sh'",
   );
-  // No one-click apps: Gatekeeper refuses unsigned downloaded apps, so macOS gets the copied script.
-  assert.equal(commands.serviceFiles, undefined);
+  assert.deepEqual(commands.serviceFiles, {
+    pairingFile: '/Users/Alice/Logseq AI/plugin/bridge/pairing-request.json',
+    apps: {
+      setup: '/Users/Alice/Logseq AI/plugin/scripts/logseq-ai-setup.command',
+      uninstall: '/Users/Alice/Logseq AI/plugin/scripts/logseq-ai-uninstall.command',
+      resultFile: '/Users/Alice/Logseq AI/plugin/bridge/setup-result.txt',
+    },
+  });
 });
 
 test('Windows and Linux open their own setup programs, and neither gets the microphone launcher', () => {
@@ -21,7 +27,6 @@ test('Windows and Linux open their own setup programs, and neither gets the micr
   assert.deepEqual(windows.serviceFiles, {
     pairingFile: 'C:\\plugin\\bridge\\pairing-request.json',
     apps: {
-      start: 'C:\\plugin\\scripts\\logseq-ai-start.cmd',
       setup: 'C:\\plugin\\scripts\\logseq-ai-setup.cmd',
       uninstall: 'C:\\plugin\\scripts\\logseq-ai-uninstall.cmd',
       resultFile: 'C:\\plugin\\bridge\\setup-result.txt',
@@ -31,7 +36,6 @@ test('Windows and Linux open their own setup programs, and neither gets the micr
   assert.deepEqual(linux.serviceFiles, {
     pairingFile: '/plugin/bridge/pairing-request.json',
     apps: {
-      start: '/plugin/scripts/logseq-ai-start.sh',
       setup: '/plugin/scripts/logseq-ai-setup.sh',
       uninstall: '/plugin/scripts/logseq-ai-uninstall.sh',
       resultFile: '/plugin/bridge/setup-result.txt',
@@ -104,7 +108,7 @@ test('a Marketplace install takes its folder from the plugin’s base URL, not f
   const folder = '/Users/Alice/.logseq/plugins/logseq ai#1%20';
   const commands = bridgeSetupCommands(pluginResourceResolver(`${folder}/`, marketplace), 'MacIntel');
   assert.equal(commands.install, `bash '${folder}/scripts/install-macos.sh'`);
-  assert.equal(commands.uninstall, `bash '${folder}/scripts/uninstall-macos.sh'`);
+  assert.equal(commands.serviceFiles?.apps?.setup, `${folder}/scripts/logseq-ai-setup.command`);
 
   for (const baseUrl of [
     undefined,

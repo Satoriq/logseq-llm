@@ -106,7 +106,6 @@ export function createBridgeService(onChanged: () => void): BridgeService | unde
   };
   return new BridgeService({
     files: serviceFiles,
-    disableAutomaticStart: () => logseq.updateSettings({ bridgeAutoStart: false }),
     setupCommand: { platform, terminal, text: install },
     copyCommand: () => copyText(globalThis.parent.document, install),
     openApp: (path) => (platform === 'linux' ? openWithSetupLink(path, linuxLink) : desktopApi.openPath(path)),

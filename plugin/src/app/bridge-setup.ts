@@ -6,9 +6,8 @@ const SLASH_BEFORE_WINDOWS_DRIVE = /^\/([A-Za-z]:\/)/;
 type SupportedPlatform = 'macos' | 'windows' | 'linux';
 export type BridgeSetupPlatform = SupportedPlatform | 'unknown';
 
-/** Programs the system starts when Logseq opens them. Only start may open automatically. */
+/** Scripts the system runs when Logseq opens them, on a button press. */
 export type BridgeSetupApps = {
-  start?: string;
   setup: string;
   uninstall: string;
   /** Where the two write how far they are. */
@@ -47,19 +46,20 @@ const SCRIPT_BY_PLATFORM: Record<SupportedPlatform, { install: string; uninstall
   linux: { install: 'install-linux.sh', uninstall: 'uninstall-linux.sh' },
 };
 
-/**
- * macOS has none: Gatekeeper refuses an unsigned app that came in a download ("Apple could not verify…"),
- * so the panel offers the copied install script there instead.
- */
-const APPS_BY_PLATFORM: Partial<Record<SupportedPlatform, { start: string; setup: string; uninstall: string }>> = {
+type SetupFiles = { setup: string; uninstall: string };
+
+const APPS_BY_PLATFORM: Record<SupportedPlatform, SetupFiles> = {
+  /** Scripts that open in Terminal: Gatekeeper refuses an unsigned .app that came in a download. */
+  macos: {
+    setup: 'scripts/logseq-ai-setup.command',
+    uninstall: 'scripts/logseq-ai-uninstall.command',
+  },
   windows: {
-    start: 'scripts/logseq-ai-start.cmd',
     setup: 'scripts/logseq-ai-setup.cmd',
     uninstall: 'scripts/logseq-ai-uninstall.cmd',
   },
   // Not opened as files but through a link (bridge-service/linux-setup-link.ts).
   linux: {
-    start: 'scripts/logseq-ai-start.sh',
     setup: 'scripts/logseq-ai-setup.sh',
     uninstall: 'scripts/logseq-ai-uninstall.sh',
   },
@@ -132,13 +132,10 @@ function commandFor(path: string, platform: SupportedPlatform): string {
 
 function setupApps(resolveResource: ResourceResolver, platform: SupportedPlatform): BridgeSetupApps | null {
   const apps = APPS_BY_PLATFORM[platform];
-  if (!apps) return null;
-
-  const start = localPath(resolveResource(apps.start), platform);
   const setup = localPath(resolveResource(apps.setup), platform);
   const uninstall = localPath(resolveResource(apps.uninstall), platform);
   const resultFile = localPath(resolveResource(SETUP_RESULT_FILE), platform);
-  return setup && uninstall && resultFile ? { ...(start ? { start } : {}), setup, uninstall, resultFile } : null;
+  return setup && uninstall && resultFile ? { setup, uninstall, resultFile } : null;
 }
 
 function serviceFiles(resolveResource: ResourceResolver, platform: SupportedPlatform): BridgeServiceFiles | null {

@@ -4932,3 +4932,17 @@ macOS apps are gone and the panel offers the copied script instead.
 3. Copy it, run it in Terminal, and check the panel connects: `bash '<plugin folder>/scripts/install-macos.sh'`.
 4. `ls plugin/scripts/*.app` finds nothing; `npm run package:check` (or `node scripts/package-release.mjs --check`)
    passes without them.
+
+## Panel 0.30.182 (plugin 0.1.153): macOS buttons run scripts in Terminal
+
+The buttons are back on macOS. **Install**, **Turn on**, **Reinstall** and **Uninstall** open
+`scripts/logseq-ai-setup.command` or `logseq-ai-uninstall.command` in Terminal, not a `.app`. The plugin no longer
+starts the Bridge by itself on any system, and the **Start Bridge with Logseq** setting is gone: on Windows and
+Linux too, the buttons run the setup scripts (`.cmd`, or `.sh` through the link), and the login service starts it.
+
+1. `cd plugin && npm test && npm run build`, then reload the plugin.
+2. **Bridge service → Install**: Terminal opens, prints "Done", and the card says "Installed and on".
+3. **Reinstall**, then **Uninstall**: the same, and `ls ~/Library/LaunchAgents/local.logseq-ai.bridge.plist` finds nothing after uninstalling.
+4. If macOS refuses the script, the panel offers the copied command; the log is
+   `~/Library/Application Support/logseq-ai/logs/setup.log`.
+5. Restart Logseq with the Bridge uninstalled: no Terminal or other window opens and the Bridge stays off.

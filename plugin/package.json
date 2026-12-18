@@ -1,6 +1,6 @@
 {
   "name": "logseq-ai-panel",
-  "version": "0.1.152",
+  "version": "0.1.153",
   "private": true,
   "description": "Local-first AI chat, private graph search, and reviewed AI actions for Logseq DB graphs.",
   "author": "Satoriq",

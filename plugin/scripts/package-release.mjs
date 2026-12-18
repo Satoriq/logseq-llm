@@ -18,18 +18,18 @@ const pluginDirectory = resolve(scriptsDirectory, '..');
 const repositoryDirectory = resolve(pluginDirectory, '..');
 const releaseDirectory = resolve(pluginDirectory, 'release');
 const packageDirectory = resolve(releaseDirectory, 'package');
+/** What the panel's buttons open on macOS: Terminal runs them. The ZIP keeps their executable bit. */
+const MACOS_SCRIPTS = ['scripts/logseq-ai-setup.command', 'scripts/logseq-ai-uninstall.command'];
 /** Beside the two scripts a user runs: what those share, and what the panel's buttons open. */
 const WINDOWS_SUPPORT = [
   'lib.ps1',
   'bridge.ps1',
   'run-in-background.ps1',
-  'logseq-ai-start.cmd',
-  'start-bridge.ps1',
   'logseq-ai-setup.cmd',
   'logseq-ai-uninstall.cmd',
 ];
 /** What the panel's buttons open on Linux, through a link. */
-const LINUX_SUPPORT = ['logseq-ai-start.sh', 'logseq-ai-setup.sh', 'logseq-ai-uninstall.sh'];
+const LINUX_SUPPORT = ['logseq-ai-setup.sh', 'logseq-ai-uninstall.sh'];
 /** What the panel and the two apps leave beside a Bridge that was set up from this checkout. */
 const SETUP_LEFTOVERS = ['bridge/pairing-request.json', 'bridge/setup-result.txt'];
 const checkOnly = process.argv.includes('--check');
@@ -115,6 +115,7 @@ async function validateInputs() {
     'scripts/install-macos.sh',
     'scripts/bridge.sh',
     'scripts/run-in-background.sh',
+    ...MACOS_SCRIPTS,
     'scripts/uninstall-macos.sh',
     'scripts/install-linux.sh',
     'scripts/uninstall-linux.sh',
@@ -150,6 +151,8 @@ async function createPackage() {
     'install-macos.sh',
     'bridge.sh',
     'run-in-background.sh',
+    'logseq-ai-setup.command',
+    'logseq-ai-uninstall.command',
     'uninstall-macos.sh',
     'install-linux.sh',
     'uninstall-linux.sh',
@@ -174,6 +177,7 @@ async function createPackage() {
     'build/index.js',
     'bridge/bin/logseq-ai-bridge.ts',
     'core/src/contracts/graph-port.ts',
+    ...MACOS_SCRIPTS,
   ]) {
     expect(entries.includes(required), `release ZIP is missing ${required}`);
   }

@@ -48,7 +48,6 @@ export class BridgeService implements BridgeServiceControls {
   #latestRefresh = 0;
   #offersCommand = false;
   #isCancelled = false;
-  #starting = false;
 
   constructor(options: BridgeServiceOptions) {
     this.#options = options;
@@ -73,67 +72,11 @@ export class BridgeService implements BridgeServiceControls {
     const refresh = this.#latestRefresh;
     const detected = await this.#detect();
     // A running action reports the state itself when it ends.
-    if (!this.#starting && refresh === this.#latestRefresh && this.#snapshot.running === null) this.#update(detected);
-  }
-
-  /** Start the bundled server without registering a login service or repairing a stopped one. */
-  async startAutomatically(signal: AbortSignal): Promise<void> {
-    const { files, probe, isInstalled, onChanged } = this.#options;
-    const path = files.apps.start;
-    if (!path || this.#starting || this.#snapshot.running || signal.aborted) return;
-    this.#starting = true;
-    try {
-      const status = await probe();
-      if (
-        status.state !== 'offline' ||
-        status.url !== 'http://127.0.0.1:47615' ||
-        (await isInstalled()) ||
-        signal.aborted
-      )
-        return;
-      this.#update({ state: 'checking', error: null });
-      const linux = this.#options.setupCommand.platform === 'linux';
-      if (linux) this.#options.writeFile(files.apps.resultFile, 'start-requested');
-      try {
-        await this.#startBundled(path, signal);
-      } finally {
-        if (linux) this.#options.writeFile(files.apps.resultFile, 'start-ended');
-      }
-      if (!signal.aborted) onChanged();
-    } catch {
-      if (!signal.aborted) {
-        this.#offersCommand = true;
-        this.#update({ error: 'Automatic startup failed. Use the Bridge service controls or copy the setup command.' });
-      }
-    } finally {
-      this.#starting = false;
-      if (!signal.aborted) await this.refresh();
-    }
-  }
-
-  async #startBundled(path: string, signal: AbortSignal): Promise<void> {
-    const { openApp, probe, report, requestToken, saveToken } = this.#options;
-    let failed = false;
-    // Launch Services can keep the open call pending while the server is already ready.
-    void openApp(path).catch(() => {
-      failed = true;
-    });
-    const ready = await this.#poll(BRIDGE_SERVICE_LIMIT.appStartPolls, async () => {
-      if (signal.aborted || failed) return false;
-      return (await probe()).state === 'online' ? true : null;
-    });
-    if (!ready || signal.aborted) throw new Error(BRIDGE_SERVICE_TEXT.noAnswer);
-    if ((await report()) !== 'refused') return;
-    const secret = await this.#writePairingRequest();
-    const token = await this.#poll(BRIDGE_SERVICE_LIMIT.appStartPolls, async () =>
-      signal.aborted ? '' : requestToken(secret),
-    );
-    if (!token || signal.aborted) throw new Error(BRIDGE_SERVICE_TEXT.noAnswer);
-    saveToken(token);
+    if (refresh === this.#latestRefresh && this.#snapshot.running === null) this.#update(detected);
   }
 
   async run(action: BridgeServiceAction): Promise<void> {
-    if (this.#starting || this.#snapshot.running !== null) return;
+    if (this.#snapshot.running !== null) return;
 
     this.#isCancelled = false;
     this.#offersCommand = false;
@@ -141,7 +84,6 @@ export class BridgeService implements BridgeServiceControls {
     const error = await this.#failureOf(action);
     this.#offersCommand = error !== null && ACTIONS_WITH_COMMAND_FALLBACK.has(action);
     this.#update({ ...(await this.#detect()), running: null, error });
-    if (error === null && action === 'uninstall') this.#options.disableAutomaticStart?.();
     if (error === null && !this.#isCancelled) this.#options.notify(BRIDGE_SERVICE_TEXT.finished[action]);
 
     this.#options.onChanged();

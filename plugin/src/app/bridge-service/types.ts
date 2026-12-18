@@ -50,7 +50,6 @@ export type BridgeServiceOptions = {
   setupCommand: BridgeSetupCommand;
   /** The card shows the command as well, so a clipboard that refuses does no harm. */
   copyCommand: () => Promise<unknown>;
-  disableAutomaticStart?: () => void;
   openApp: (path: string) => Promise<void>;
   writeFile: (path: string, text: string) => void;
   /** The word the setup or uninstall app last wrote about its progress. */

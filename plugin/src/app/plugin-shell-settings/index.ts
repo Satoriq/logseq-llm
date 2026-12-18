@@ -12,14 +12,6 @@ export const PANEL_SIDES: PanelSide[] = ['right', 'left', 'top', 'bottom'];
 
 const connectionSettings: SettingSchemaDesc[] = [
   {
-    key: 'bridgeAutoStart',
-    type: 'boolean',
-    default: true,
-    title: 'Start Bridge with Logseq',
-    description:
-      'Start the bundled Bridge when the plugin loads. Turn this off for browser-only use. Login services are managed separately.',
-  },
-  {
     key: 'bridgeUrl',
     type: 'string',
     default: 'http://127.0.0.1:47615',

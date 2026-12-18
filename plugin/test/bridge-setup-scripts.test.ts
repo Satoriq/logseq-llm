@@ -90,12 +90,6 @@ async function runOnLinux(script: string, user: LinuxUser = {}): Promise<ScriptR
         resolve([error ? Number(error.code) : 0, `${stdout}${stderr}`]),
       );
     });
-    if (user.ticket === 'start-requested') {
-      for (let i = 0; i < 100; i++) {
-        if (await readFile(commandsFile, 'utf8').catch(() => '')) break;
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      }
-    }
     const left = await Promise.all(serviceFiles.map((file) => readFile(file, 'utf8').catch(() => '')));
     return {
       exitCode,
@@ -187,21 +181,4 @@ test('the Windows buttons run only this plugin’s scripts, never download and n
 
   const background = await readFile(join(SCRIPTS, 'run-in-background.ps1'), 'utf8');
   assert.match(background, /'install-windows\.ps1'\) -NoToken -NoDownload/);
-});
-
-test('Linux starts only for a fresh plugin request without changing login services', canRunBash, async () => {
-  const run = await runOnLinux('logseq-ai-start.sh', { ticket: 'start-requested', hasNode: true });
-  assert.deepEqual(run.commands, ['start node']);
-  assert.deepEqual(run.leftovers, ['fixture', 'fixture']);
-  const late = await runOnLinux('logseq-ai-start.sh', { ticket: 'start-ended', hasNode: true });
-  assert.deepEqual(late.commands, ['']);
-});
-test('Windows automatic launcher only starts the bundled Bridge', async () => {
-  const cmd = await readFile(join(SCRIPTS, 'logseq-ai-start.cmd'), 'utf8');
-  const ps = await readFile(join(SCRIPTS, 'start-bridge.ps1'), 'utf8');
-  assert.match(cmd, /%~dp0start-bridge\.ps1/);
-  assert.match(ps, /Find-Runtime/);
-  assert.match(ps, /Find-BridgeScript/);
-  assert.match(ps, /Start-Process .* start'/);
-  assert.doesNotMatch(cmd + ps, /agent install|Invoke-WebRequest|ExecutionPolicy/i);
 });

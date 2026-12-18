@@ -153,18 +153,8 @@ export class PluginApp {
     ];
   }
 
-  async #startBridge(): Promise<void> {
-    const service = this.#bridgeService;
-    if (!service) return;
-    const start = async () => {
-      if (currentSettings().bridgeAutoStart !== false) await service.startAutomatically(this.#listeners.signal);
-    };
-    if (navigator.locks) await navigator.locks.request('logseq-ai-bridge-start', start);
-    else await start();
-  }
-
   async start(): Promise<void> {
-    void this.#startBridge().catch(() => this.#bridgeService?.refresh().catch(() => undefined));
+    void this.#bridgeService?.refresh().catch(() => undefined);
     this.#channels.start();
     void this.#settings.show();
     this.#stopUpdateNotice = watchBridgeUpdate(this.#bridgeService);

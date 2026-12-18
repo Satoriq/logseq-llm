@@ -29,18 +29,11 @@ Developer mode, then choose **Plugins → Load unpacked plugin**.
 
 ### 2. Connect to the bundled Bridge
 
-The desktop plugin starts the Bridge automatically on Windows and Linux and pairs on first launch. On macOS,
-copy the install command from **Bridge service** in plugin settings and run it in Terminal (macOS blocks unsigned
-setup apps).
-No extra runtime is downloaded during automatic startup. On Linux, allow Logseq to open the
-`logseq-ai-setup:` link when prompted. System security settings can block launching on any platform.
-
-Turn off **Start Bridge with Logseq** in plugin settings for browser-only use. This affects future
-plugin loads. The Bridge can stay running after Logseq closes. Custom ports and stopped login services
-remain under manual control.
-
-For startup at OS login, or if automatic startup is blocked, open **Bridge service** in plugin settings
-or **Engine** and choose **Install**. Choose **Connect** for an existing server that needs pairing.
+Open **Bridge service** in plugin settings (or **Engine**) and choose **Install**. It runs the bundled setup
+script for your system: in Terminal on macOS, as a `.cmd` on Windows, and on Linux through a `logseq-ai-setup:`
+link that Logseq asks about first. The script registers the Bridge to start at login and the panel pairs with it.
+No runtime is downloaded. Without it, the panel works browser-only. Choose **Connect** for an existing server
+that needs pairing.
 
 The same place then has **Turn on**, **Reinstall**, **Restart** and **Uninstall**. If a button fails, the card says
 why and offers **Copy setup command**: paste it into a terminal and press Enter.
