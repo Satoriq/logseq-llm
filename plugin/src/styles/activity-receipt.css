@@ -1,0 +1,140 @@
+/* The activity receipt is intentionally small. Its header stays a single aligned row, while
+   action rows have a fixed icon/verb/text grid instead of drifting as verbs change length. */
+#lsai-panel .lsai-run {
+  overflow: visible;
+}
+#lsai-panel .lsai-run-header {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  min-height: 42px;
+  border-radius: inherit;
+}
+#lsai-panel .lsai-run-header .lsai-run-head {
+  flex: 1 1 auto;
+  width: auto;
+}
+#lsai-panel .lsai-run-context {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  flex: 0 0 auto;
+  gap: var(--lsai-space-4);
+  min-height: 25px;
+  margin-right: var(--lsai-space-7);
+  padding: var(--lsai-space-3) var(--lsai-space-6);
+  color: var(--lsai-fg2);
+  font: inherit;
+  font-size: var(--lsai-font-11);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  background: transparent;
+  border: 0;
+  border-radius: var(--lsai-radius-6);
+  cursor: pointer;
+}
+#lsai-panel .lsai-run-context[hidden] {
+  display: none;
+}
+#lsai-panel .lsai-run-context:hover,
+#lsai-panel .lsai-run-context:focus-visible,
+#lsai-panel .lsai-run-context[aria-expanded='true'] {
+  color: var(--lsai-fg);
+  background: var(--lsai-bg3);
+}
+#lsai-panel .lsai-run-context svg {
+  flex: 0 0 auto;
+}
+#lsai-panel .lsai-run-context-pop {
+  position: absolute;
+  z-index: var(--lsai-z-receipt);
+  top: calc(100% + 4px);
+  right: 7px;
+  display: grid;
+  width: min(220px, calc(100vw - 36px));
+  gap: var(--lsai-space-5);
+  padding: var(--lsai-space-9) var(--lsai-space-10);
+  color: var(--lsai-fg);
+  background: var(--lsai-box);
+  border: 1px solid var(--lsai-border);
+  border-radius: var(--lsai-radius-9);
+  box-shadow: var(--lsai-shadow-float);
+}
+#lsai-panel .lsai-run-context-pop-title {
+  font-size: var(--lsai-font-12);
+  font-weight: 700;
+}
+#lsai-panel .lsai-run-context-pop-value {
+  font-size: var(--lsai-font-12);
+  font-variant-numeric: tabular-nums;
+}
+#lsai-panel .lsai-run-context-pop-detail {
+  color: var(--lsai-fg2);
+  font-size: 10.5px;
+}
+#lsai-panel .lsai-run-context-pop-meter {
+  display: block;
+  height: 4px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--lsai-border) 68%, transparent);
+  border-radius: var(--lsai-radius-pill);
+}
+#lsai-panel .lsai-run-context-pop-fill {
+  display: block;
+  height: 100%;
+  min-width: 1px;
+  background: var(--lsai-mark);
+  border-radius: inherit;
+}
+#lsai-panel .lsai-run-trace {
+  padding-right: var(--lsai-space-12);
+  padding-left: var(--lsai-space-12);
+}
+#lsai-panel .lsai-run-trace .lsai-steps-head {
+  min-height: 29px;
+  margin-left: 0;
+  padding: var(--lsai-space-4) 0;
+  appearance: none;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+#lsai-panel .lsai-steps-body {
+  gap: var(--lsai-space-1);
+  padding-left: var(--lsai-space-10);
+}
+#lsai-panel .lsai-step {
+  display: grid;
+  grid-template-columns: 13px 48px minmax(0, 1fr);
+  align-items: baseline;
+  min-height: 28px;
+  padding: var(--lsai-space-3) 0;
+  gap: var(--lsai-space-5);
+}
+#lsai-panel .lsai-step::before {
+  display: none;
+}
+#lsai-panel .lsai-step-icon {
+  align-self: center;
+  width: 13px;
+  height: 13px;
+  color: var(--lsai-fg2);
+}
+#lsai-panel .lsai-step-verb {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#lsai-panel .lsai-step-text {
+  min-width: 0;
+}
+#lsai-panel .lsai-step.lsai-running .lsai-step-icon {
+  color: var(--lsai-mark);
+}
+#lsai-panel .lsai-step.lsai-ok .lsai-step-icon {
+  color: var(--lsai-good);
+}
+#lsai-panel .lsai-step.lsai-fail .lsai-step-icon {
+  color: var(--lsai-bad);
+}

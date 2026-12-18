@@ -1,0 +1,23 @@
+{
+  "name": "logseq-ai-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local bridge between the Logseq AI panel, the models and the logseq CLI.",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node bin/logseq-ai-bridge.ts start",
+    "find:models": "node scripts/find-model-programs.ts",
+    "doctor": "node bin/logseq-ai-bridge.ts doctor",
+    "token": "node bin/logseq-ai-bridge.ts token",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node --test \"test/**/*.test.ts\""
+  },
+  "devDependencies": {
+    "@types/node": "26.6.6",
+    "typescript": "5.9.3"
+  },
+  "license": "MIT"
+}

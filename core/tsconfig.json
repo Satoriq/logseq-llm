@@ -1,0 +1,19 @@
+{
+  "//": "Browser-safe shared core type checking only. Runtime-owned tests stay outside this project.",
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["DOM", "DOM.Iterable", "ES2022"],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "isolatedModules": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "sourceMap": true
+  },
+  "include": ["src/**/*.ts"]
+}

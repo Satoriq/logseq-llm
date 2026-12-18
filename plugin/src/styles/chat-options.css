@@ -1,0 +1,89 @@
+/* The settings of a chat. */
+#lsai-panel .lsai-field {
+  display: flex;
+  align-items: center;
+  gap: var(--lsai-space-12);
+}
+#lsai-panel .lsai-field-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+#lsai-panel .lsai-field-stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--lsai-space-6);
+}
+#lsai-panel .lsai-field-pick {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--lsai-space-8);
+  flex: 0 0 auto;
+  min-width: 130px;
+  max-width: 60%;
+  height: 32px;
+  padding: 0 var(--lsai-space-8) 0 var(--lsai-space-10);
+  font: inherit;
+  font-size: var(--lsai-font-13);
+  color: var(--lsai-fg);
+  background: var(--lsai-bg2);
+  border: 1px solid var(--lsai-border);
+  border-radius: var(--lsai-radius-9);
+  cursor: pointer;
+}
+#lsai-panel .lsai-field-pick span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#lsai-panel .lsai-field-pick svg {
+  flex: 0 0 auto;
+  color: var(--lsai-fg2);
+}
+#lsai-panel .lsai-field-pick:disabled {
+  opacity: 0.6;
+}
+#lsai-panel .lsai-modal-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-top: var(--lsai-space-14);
+}
+#lsai-panel .lsai-modal-actions .lsai-btn2 {
+  white-space: nowrap;
+}
+#lsai-panel .lsai-modal-body .lsai-chat-instructions {
+  width: 100%;
+  min-height: 9em;
+  resize: vertical;
+  line-height: 1.5;
+  font-size: var(--lsai-font-13);
+}
+
+/* Logseq's own focus rings don't belong here: a quiet background shows where the keyboard is. */
+#lsai-panel button:focus,
+#lsai-panel button:focus-visible,
+#lsai-panel input:focus-visible,
+#lsai-panel [tabindex]:focus-visible {
+  outline: none !important;
+  box-shadow: none;
+}
+#lsai-panel .lsai-round:focus-visible,
+#lsai-panel .lsai-pill:focus-visible,
+#lsai-panel .lsai-icon:focus-visible,
+#lsai-panel .lsai-nav:focus-visible {
+  background: var(--lsai-bg3);
+}
+#lsai-panel .lsai-field-pick:focus-visible {
+  border-color: var(--lsai-fg2);
+}
+#lsai-panel .lsai-apply:focus-visible,
+#lsai-panel .lsai-primary:focus-visible,
+#lsai-panel .lsai-send:focus-visible {
+  filter: brightness(1.15);
+}
+#lsai-panel .lsai-reject:focus-visible,
+#lsai-panel .lsai-btn2:focus-visible,
+#lsai-panel .lsai-apply-all:focus-visible {
+  background: var(--lsai-bg3);
+}

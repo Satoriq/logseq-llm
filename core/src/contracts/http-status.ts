@@ -1,0 +1,20 @@
+/** The HTTP statuses the Bridge answers with, and the ones both sides react to. */
+export const HTTP_STATUS = {
+  ok: 200,
+  created: 201,
+  accepted: 202,
+  noContent: 204,
+  multipleChoices: 300,
+  badRequest: 400,
+  unauthorized: 401,
+  forbidden: 403,
+  notFound: 404,
+  methodNotAllowed: 405,
+  requestTimeout: 408,
+  conflict: 409,
+  payloadTooLarge: 413,
+  unsupportedMediaType: 415,
+  tooManyRequests: 429,
+  internalServerError: 500,
+  badGateway: 502,
+} as const;

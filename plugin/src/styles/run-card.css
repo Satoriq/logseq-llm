@@ -1,0 +1,316 @@
+/* A finished response stays prose-first; active work gets one cohesive task card. */
+#lsai-panel .lsai-assistant {
+  gap: var(--lsai-space-10);
+  padding-left: 0;
+}
+#lsai-panel .lsai-assistant .lsai-step::before,
+#lsai-panel .lsai-assistant .lsai-steps-head::before,
+#lsai-panel .lsai-assistant .lsai-card::before,
+#lsai-panel .lsai-assistant .lsai-changes-head::before,
+#lsai-panel .lsai-assistant > .lsai-body::before,
+#lsai-panel .lsai-assistant > .lsai-live::before,
+#lsai-panel .lsai-assistant > .lsai-notice::before,
+#lsai-panel .lsai-assistant > .lsai-error::before,
+#lsai-panel .lsai-assistant .lsai-step::after,
+#lsai-panel .lsai-assistant .lsai-steps-head::after,
+#lsai-panel .lsai-assistant .lsai-card::after,
+#lsai-panel .lsai-assistant .lsai-changes-head::after,
+#lsai-panel .lsai-assistant > .lsai-body::after,
+#lsai-panel .lsai-assistant > .lsai-live::after,
+#lsai-panel .lsai-assistant > .lsai-notice::after,
+#lsai-panel .lsai-assistant > .lsai-error::after {
+  display: none;
+}
+#lsai-panel .lsai-answer {
+  padding: var(--lsai-space-2) var(--lsai-space-2) 0;
+}
+#lsai-panel .lsai-answer .lsai-body {
+  font-size: var(--lsai-font-15);
+  line-height: 1.68;
+}
+#lsai-panel .lsai-body {
+  font-size: var(--lsai-font-15);
+  line-height: 1.65;
+}
+#lsai-panel .lsai-reply-foot {
+  min-height: 24px;
+  padding-top: var(--lsai-space-3);
+  color: var(--lsai-fg2);
+}
+
+#lsai-panel .lsai-run {
+  gap: 0;
+  overflow: hidden;
+  background: var(--lsai-bg2);
+  border: 1px solid var(--lsai-border);
+  border-radius: var(--lsai-radius-15);
+  box-shadow: var(--lsai-shadow-card);
+  transition:
+    border-color 0.18s var(--lsai-ease),
+    box-shadow 0.18s var(--lsai-ease),
+    background-color 0.18s var(--lsai-ease);
+}
+#lsai-panel .lsai-run-working {
+  background: linear-gradient(122deg, var(--lsai-active-bg), var(--lsai-bg2) 38%);
+  border-color: color-mix(in srgb, var(--lsai-mark) 28%, var(--lsai-border));
+}
+#lsai-panel .lsai-run-review {
+  border-color: color-mix(in srgb, var(--lsai-warn) 55%, var(--lsai-border));
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--lsai-warn) 12%, transparent),
+    var(--lsai-shadow-card);
+}
+#lsai-panel .lsai-run-failed {
+  border-color: color-mix(in srgb, var(--lsai-bad) 54%, var(--lsai-border));
+}
+#lsai-panel .lsai-run-stopped {
+  border-color: color-mix(in srgb, var(--lsai-fg2) 45%, var(--lsai-border));
+}
+#lsai-panel .lsai-run-head {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--lsai-space-8);
+  width: 100%;
+  min-height: 44px;
+  padding: var(--lsai-space-8) var(--lsai-space-12);
+  color: var(--lsai-fg);
+  font: inherit;
+  font-size: var(--lsai-font-13);
+  text-align: left;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+#lsai-panel .lsai-run-head:hover {
+  background: color-mix(in srgb, var(--lsai-bg3) 58%, transparent);
+}
+#lsai-panel .lsai-run-head > svg {
+  color: var(--lsai-fg2);
+  transition: transform 0.16s var(--lsai-ease);
+}
+#lsai-panel .lsai-run:not(.lsai-run-open) .lsai-run-head > svg {
+  transform: rotate(-90deg);
+}
+#lsai-panel .lsai-run-marker {
+  width: 8px;
+  height: 8px;
+  border: 2px solid var(--lsai-mark);
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--lsai-mark) 13%, transparent);
+}
+#lsai-panel .lsai-run-review .lsai-run-marker {
+  border-color: var(--lsai-warn);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--lsai-warn) 16%, transparent);
+}
+#lsai-panel .lsai-run-completed .lsai-run-marker {
+  background: var(--lsai-good);
+  border-color: var(--lsai-good);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--lsai-good) 14%, transparent);
+}
+#lsai-panel .lsai-run-failed .lsai-run-marker {
+  background: var(--lsai-bad);
+  border-color: var(--lsai-bad);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--lsai-bad) 14%, transparent);
+}
+#lsai-panel .lsai-run-stopped .lsai-run-marker {
+  background: var(--lsai-fg2);
+  border-color: var(--lsai-fg2);
+  box-shadow: none;
+}
+#lsai-panel .lsai-run-working .lsai-run-marker {
+  animation: lsai-run-pulse 1.7s ease-in-out infinite;
+}
+@keyframes lsai-run-pulse {
+  50% {
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--lsai-mark) 0%, transparent);
+  }
+}
+#lsai-panel .lsai-run-state {
+  font-weight: 720;
+  white-space: nowrap;
+}
+#lsai-panel .lsai-run-summary {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--lsai-fg2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#lsai-panel .lsai-run-count {
+  color: var(--lsai-fg2);
+  font-size: var(--lsai-font-12);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+#lsai-panel .lsai-run-trace {
+  padding: 0 var(--lsai-space-12) var(--lsai-space-10) var(--lsai-space-28);
+  border-top: 1px solid color-mix(in srgb, var(--lsai-border) 70%, transparent);
+}
+#lsai-panel .lsai-run:not(.lsai-run-open) .lsai-run-trace {
+  display: none;
+}
+#lsai-panel .lsai-run:not(.lsai-has-trace) .lsai-run-trace {
+  display: none;
+}
+#lsai-panel .lsai-run-head:disabled {
+  cursor: default;
+  opacity: 1;
+}
+#lsai-panel .lsai-run-head:disabled > svg {
+  visibility: hidden;
+}
+#lsai-panel .lsai-thinking {
+  max-height: 112px;
+  margin-top: var(--lsai-space-8);
+  padding: var(--lsai-space-7) var(--lsai-space-9);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: color-mix(in srgb, var(--lsai-bg3) 64%, transparent);
+  border: 1px solid color-mix(in srgb, var(--lsai-border) 78%, transparent);
+  border-radius: var(--lsai-radius-9);
+}
+#lsai-panel .lsai-thinking-head {
+  position: sticky;
+  top: -7px;
+  z-index: var(--lsai-z-raised);
+  padding: var(--lsai-space-1) 0 var(--lsai-space-5);
+  color: var(--lsai-fg2);
+  font-size: var(--lsai-font-11);
+  font-weight: 680;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  background: color-mix(in srgb, var(--lsai-bg3) 94%, transparent);
+}
+#lsai-panel .lsai-thinking-body {
+  display: grid;
+  gap: var(--lsai-space-4);
+}
+#lsai-panel .lsai-thinking-row {
+  display: flex;
+  align-items: center;
+  min-height: 20px;
+  gap: var(--lsai-space-7);
+  color: var(--lsai-fg2);
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+#lsai-panel .lsai-thinking-dot {
+  width: 5px;
+  height: 5px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--lsai-mark);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--lsai-mark) 12%, transparent);
+}
+#lsai-panel .lsai-run-working .lsai-thinking-row:last-child .lsai-thinking-dot {
+  animation: lsai-step-pulse 1.45s ease-in-out infinite;
+}
+#lsai-panel .lsai-thinking-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#lsai-panel .lsai-thinking-said {
+  margin: -2px 0 var(--lsai-space-2) var(--lsai-space-12);
+  color: var(--lsai-fg2);
+  font-size: var(--lsai-font-12);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  opacity: 0.9;
+}
+#lsai-panel .lsai-run .lsai-slot {
+  margin: 0 var(--lsai-space-12) var(--lsai-space-10);
+}
+#lsai-panel .lsai-run .lsai-body {
+  padding: var(--lsai-space-1) var(--lsai-space-14) var(--lsai-space-8);
+}
+#lsai-panel .lsai-run .lsai-reply-foot {
+  padding: 0 var(--lsai-space-14) var(--lsai-space-10);
+}
+#lsai-panel .lsai-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Summary opens the current action group, then folds it when work advances. Detailed retains a
+   complete, inspectable trace. */
+#lsai-panel .lsai-steps {
+  padding-top: var(--lsai-space-8);
+}
+#lsai-panel .lsai-steps-head {
+  min-height: 28px;
+  padding: var(--lsai-space-3) var(--lsai-space-2);
+  color: var(--lsai-fg2);
+  font-size: 12.5px;
+}
+#lsai-panel .lsai-steps-head:hover {
+  color: var(--lsai-fg);
+}
+#lsai-panel .lsai-steps-body {
+  gap: var(--lsai-space-2);
+}
+#lsai-panel .lsai-step {
+  position: relative;
+  min-height: 29px;
+  padding: var(--lsai-space-4) 0 var(--lsai-space-4) var(--lsai-space-14);
+  gap: var(--lsai-space-7);
+  font-size: var(--lsai-font-13);
+  line-height: 1.45;
+}
+#lsai-panel .lsai-step::before {
+  display: block;
+  left: 0;
+  top: 11px;
+  width: 6px;
+  height: 6px;
+  background: var(--lsai-fg2);
+  box-shadow: none;
+}
+#lsai-panel .lsai-step.lsai-running::before {
+  background: var(--lsai-mark);
+  animation: lsai-step-pulse 1.45s ease-in-out infinite;
+}
+#lsai-panel .lsai-step.lsai-ok::before {
+  background: var(--lsai-good);
+}
+#lsai-panel .lsai-step.lsai-fail::before {
+  background: var(--lsai-bad);
+}
+@keyframes lsai-step-pulse {
+  50% {
+    opacity: 0.42;
+    transform: scale(0.74);
+  }
+}
+#lsai-panel .lsai-step-verb {
+  font-weight: 680;
+}
+#lsai-panel .lsai-step-text {
+  color: var(--lsai-fg2);
+  font-size: inherit;
+}
+#lsai-panel
+  .lsai-steps:not(.lsai-detailed):not(.lsai-collapsed):not(.lsai-steps-expanded)
+  .lsai-step:not(.lsai-running):not(.lsai-fail) {
+  display: none;
+}
+/* A folded action history stays compact; an explicit expander click always reveals it. */
+#lsai-panel .lsai-steps:not(.lsai-detailed):not(.lsai-steps-expanded) > .lsai-steps-head svg {
+  transform: rotate(-90deg);
+}
+#lsai-panel .lsai-running .lsai-step-text,
+#lsai-panel .lsai-live {
+  color: var(--lsai-fg2);
+  background: none;
+  animation: none;
+}

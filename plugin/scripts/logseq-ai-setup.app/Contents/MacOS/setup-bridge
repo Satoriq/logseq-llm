@@ -1,0 +1,5 @@
+#!/bin/bash
+# Opened by the panel's Install, Turn on and Reinstall buttons.
+
+source "$(dirname -- "${BASH_SOURCE[0]}")/../../../run-in-background.sh" || exit 1
+run_in_background install-macos.sh 'Logseq AI could not set up the Bridge' --no-token

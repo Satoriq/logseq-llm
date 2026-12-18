@@ -1,0 +1,98 @@
+#lsai-panel {
+  --lsai-bg: #f4f3ef;
+  --lsai-bg2: #fbfaf7;
+  --lsai-bg3: #efeee9;
+  --lsai-box: #ffffff;
+  --lsai-press: #e4e2dc;
+  --lsai-user: #eeece6;
+  --lsai-user-border: #dfddd6;
+  --lsai-code: #efeee9;
+  --lsai-fg: #252522;
+  --lsai-fg2: #77756e;
+  --lsai-border: #dedcd5;
+  --lsai-link: #716550;
+  --lsai-mark: #282825;
+  --lsai-dot: #8a8880;
+  --lsai-good: #5a9674;
+  --lsai-bad: #bf625a;
+  --lsai-warn: #9a7745;
+  --lsai-warn-bg: #f4ede2;
+  --lsai-on-accent: #fbfaf7;
+  --lsai-shadow-card: 0 1px 2px rgb(33 33 30 / 0.035);
+  --lsai-shadow-float: 0 10px 26px rgb(33 33 30 / 0.09), 0 2px 5px rgb(33 33 30 / 0.04);
+  --lsai-overlay: rgb(25 25 23 / 0.35);
+  --lsai-lift: 0 1px 3px rgb(33 33 30 / 0.06);
+  --lsai-focus: #77756e;
+  --lsai-active-bg: #f2f1ec;
+  --lsai-review-bg: #f5efe5;
+  --lsai-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  background: var(--lsai-bg);
+}
+
+html[data-theme='dark'] #lsai-panel {
+  --lsai-bg: #111111;
+  --lsai-bg2: #181818;
+  --lsai-bg3: #222222;
+  --lsai-box: #202020;
+  --lsai-press: #2a2a29;
+  --lsai-user: #242424;
+  --lsai-user-border: #3a3a38;
+  --lsai-code: #151515;
+  --lsai-fg: #f0efec;
+  --lsai-fg2: #a5a39c;
+  --lsai-border: #353535;
+  --lsai-link: #c9b68e;
+  --lsai-mark: #f0efec;
+  --lsai-dot: #8d8b84;
+  --lsai-good: #82a98c;
+  --lsai-bad: #dc756b;
+  --lsai-warn: #bc965c;
+  --lsai-warn-bg: #29251f;
+  --lsai-on-accent: #171715;
+  --lsai-shadow-card: none;
+  --lsai-shadow-float: 0 12px 30px rgb(0 0 0 / 0.3), 0 2px 5px rgb(0 0 0 / 0.22);
+  --lsai-overlay: rgb(0 0 0 / 0.52);
+  --lsai-lift: none;
+  --lsai-focus: #aaa79d;
+  --lsai-active-bg: #1d1d1b;
+  --lsai-review-bg: #26231e;
+  background: var(--lsai-bg);
+}
+
+/* User-selected colors override the default palette. */
+#lsai-panel[data-lsai-light-bg] {
+  --lsai-bg: var(--lsai-user-light-bg);
+  --lsai-bg2: color-mix(in srgb, var(--lsai-user-light-bg) 95%, white);
+  --lsai-bg3: color-mix(in srgb, var(--lsai-user-light-bg) 84%, #e4e4e7);
+  --lsai-box: color-mix(in srgb, var(--lsai-user-light-bg) 98%, white);
+  --lsai-press: color-mix(in srgb, var(--lsai-user-light-bg) 72%, #d4d4d8);
+  --lsai-user: color-mix(in srgb, var(--lsai-user-light-bg) 68%, #e4e4e7);
+  --lsai-user-border: color-mix(in srgb, var(--lsai-user-light-bg) 70%, var(--lsai-mark));
+  --lsai-code: color-mix(in srgb, var(--lsai-user-light-bg) 86%, #e4e4e7);
+  --lsai-border: color-mix(in srgb, var(--lsai-user-light-bg) 82%, #a1a1aa);
+}
+#lsai-panel[data-lsai-light-fg] {
+  --lsai-fg: var(--lsai-user-light-fg);
+  --lsai-fg2: color-mix(in srgb, var(--lsai-user-light-fg) 58%, var(--lsai-bg));
+}
+html[data-theme='dark'] #lsai-panel[data-lsai-dark-bg] {
+  --lsai-bg: var(--lsai-user-dark-bg);
+  --lsai-bg2: color-mix(in srgb, var(--lsai-user-dark-bg) 87%, white);
+  --lsai-bg3: color-mix(in srgb, var(--lsai-user-dark-bg) 76%, white);
+  --lsai-box: color-mix(in srgb, var(--lsai-user-dark-bg) 91%, white);
+  --lsai-press: color-mix(in srgb, var(--lsai-user-dark-bg) 70%, white);
+  --lsai-user: color-mix(in srgb, var(--lsai-user-dark-bg) 68%, white);
+  --lsai-user-border: color-mix(in srgb, var(--lsai-user-dark-bg) 70%, var(--lsai-mark));
+  --lsai-code: color-mix(in srgb, var(--lsai-user-dark-bg) 68%, black);
+  --lsai-border: color-mix(in srgb, var(--lsai-user-dark-bg) 74%, white);
+}
+html[data-theme='dark'] #lsai-panel[data-lsai-dark-fg] {
+  --lsai-fg: var(--lsai-user-dark-fg);
+  --lsai-fg2: color-mix(in srgb, var(--lsai-user-dark-fg) 62%, var(--lsai-bg));
+}
+
+/* A keyboard focus is visible, but it is a quiet graphite edge rather than a blue halo. */
+#lsai-panel :is(button, input, textarea, [tabindex]):focus-visible {
+  outline: 1px solid var(--lsai-focus) !important;
+  outline-offset: 2px;
+}

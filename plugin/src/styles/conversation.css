@@ -1,0 +1,63 @@
+/* The transcript has breathing room; outgoing and incoming messages have distinct roles. */
+#lsai-panel .lsai-log {
+  padding: var(--lsai-space-28) clamp(var(--lsai-space-16), 3.1cqi, var(--lsai-space-34)) var(--lsai-space-30);
+  gap: var(--lsai-space-24);
+  align-items: stretch;
+  scroll-padding-bottom: 30px;
+}
+#lsai-panel .lsai-log > * {
+  width: var(--lsai-transcript-width);
+  max-width: var(--lsai-transcript-width);
+}
+#lsai-panel .lsai-turn {
+  align-items: flex-end;
+  gap: var(--lsai-space-6);
+}
+#lsai-panel .lsai-turn-head {
+  align-self: flex-end;
+  gap: var(--lsai-space-7);
+  padding: 0 var(--lsai-space-3);
+  color: var(--lsai-fg2);
+  font-size: 11.5px;
+}
+#lsai-panel .lsai-turn-role {
+  color: var(--lsai-fg2);
+  font-weight: 650;
+}
+#lsai-panel .lsai-user {
+  align-self: flex-end;
+  width: fit-content;
+  max-width: var(--lsai-user-width);
+  max-height: 9em;
+  padding: var(--lsai-space-11) var(--lsai-space-13);
+  background: var(--lsai-user);
+  border: 1px solid var(--lsai-user-border);
+  border-radius: var(--lsai-radius-13) var(--lsai-radius-13) var(--lsai-radius-4) var(--lsai-radius-13);
+  box-shadow: none;
+  font-size: var(--lsai-font-15);
+  line-height: 1.52;
+}
+#lsai-panel .lsai-assistant {
+  align-self: flex-start;
+  width: var(--lsai-answer-width);
+  max-width: var(--lsai-answer-width);
+  gap: var(--lsai-space-9);
+  padding-left: 0;
+}
+#lsai-panel .lsai-answer {
+  padding: var(--lsai-space-1) var(--lsai-space-2) 0;
+}
+#lsai-panel .lsai-answer .lsai-body,
+#lsai-panel .lsai-body {
+  font-size: var(--lsai-font-15);
+  line-height: 1.7;
+}
+#lsai-panel .lsai-reply-foot {
+  min-height: 21px;
+  padding-top: var(--lsai-space-2);
+  color: var(--lsai-fg2);
+  font-size: 11.5px;
+}
+#lsai-panel .lsai-copy {
+  border-radius: var(--lsai-radius-5);
+}

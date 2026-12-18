@@ -1,0 +1,72 @@
+/* User intent is compact, readable, and never keeps the rest of the transcript pinned. */
+#lsai-panel .lsai-turn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lsai-space-6);
+}
+#lsai-panel .lsai-turn-head {
+  display: flex;
+  align-items: center;
+  gap: var(--lsai-space-8);
+  padding: 0 var(--lsai-space-3);
+  color: var(--lsai-fg2);
+  font-size: var(--lsai-font-12);
+  line-height: 1;
+}
+#lsai-panel .lsai-turn-role {
+  color: var(--lsai-fg);
+  font-weight: 700;
+}
+#lsai-panel .lsai-time {
+  margin: 0;
+  font-size: inherit;
+}
+#lsai-panel .lsai-user {
+  position: static;
+  align-self: auto;
+  max-height: 8.4em;
+  padding: var(--lsai-space-10) var(--lsai-space-12);
+  background: var(--lsai-user);
+  border-color: var(--lsai-user-border);
+  border-radius: var(--lsai-radius-13);
+  box-shadow: var(--lsai-shadow-card);
+  font-size: var(--lsai-font-15);
+  line-height: 1.5;
+}
+#lsai-panel .lsai-user.lsai-open {
+  position: static;
+}
+
+#lsai-panel .lsai-limit-popup,
+.lsai-limit-popup {
+  position: fixed;
+  z-index: var(--lsai-z-popover);
+  right: 16px;
+  top: 16px;
+  width: min(380px, calc(100% - 32px));
+  max-height: 50vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 14px;
+  background: var(--ls-primary-background-color, Canvas);
+  color: var(--ls-primary-text-color, CanvasText);
+  border: 1px solid currentColor;
+  border-left: 4px solid #cc8630;
+  border-radius: 10px;
+  box-shadow: 0 8px 26px #0002;
+  display: grid;
+  gap: 8px;
+  pointer-events: auto;
+}
+.lsai-limit-popup .lsai-limit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.lsai-limit-popup .lsai-limit-dismiss:last-child {
+  margin-left: auto;
+}
+.lsai-limit-popup .lsai-limit-dismiss {
+  cursor: pointer;
+  text-decoration: underline;
+}

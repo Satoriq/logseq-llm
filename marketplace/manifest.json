@@ -1,0 +1,12 @@
+{
+  "title": "Logseq AI",
+  "description": "Local-first AI chat, private graph search, and reviewed AI actions for Logseq DB graphs.",
+  "author": "Satoriq",
+  "repo": "Satoriq/logseq-llm",
+  "icon": "./plugin/icon.svg",
+  "theme": false,
+  "web": false,
+  "effect": true,
+  "supportsDB": true,
+  "supportsDBOnly": true
+}

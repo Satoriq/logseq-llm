@@ -1,0 +1,51 @@
+name: Publish Logseq plugin release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: plugin
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Full history, to check that the tag is on main. No token left in .git/config.
+          fetch-depth: 0
+          persist-credentials: false
+      # No npm cache: the release is built from fresh downloads.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - name: Check the tag is on main and matches the version
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "Tag $RELEASE_TAG is not on main."; exit 1; }
+          VERSION="$(node -p "require('./package.json').version")"
+          [ "$RELEASE_TAG" = "v$VERSION" ] || { echo "Tag $RELEASE_TAG does not match package.json version $VERSION."; exit 1; }
+      - run: npm ci --ignore-scripts
+      - run: npm --prefix ../bridge run test
+      # Builds (with the plugin type check), runs the plugin tests, then packs the ZIP.
+      - run: npm run release:package
+      - name: Attach Marketplace ZIP to the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          ZIP="release/logseq-ai-panel-${VERSION}.zip"
+          CHECKSUM="${ZIP}.sha256"
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$ZIP" "$CHECKSUM" --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$RELEASE_TAG" "$ZIP" "$CHECKSUM" --title "Logseq AI ${VERSION}" --generate-notes --repo "$GITHUB_REPOSITORY"
+          fi

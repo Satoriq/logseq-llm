@@ -1,0 +1,42 @@
+/* Settings → local chat models: one checklist row per model. */
+.lsai-local-models {
+  display: grid;
+  gap: var(--lsai-space-6);
+}
+.lsai-local-model {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: var(--lsai-space-2) var(--lsai-space-8);
+  padding: var(--lsai-space-6) 0;
+  border-top: 1px solid var(--lx-gray-05, var(--rx-gray-05));
+}
+.lsai-local-model-name {
+  font-weight: 600;
+  cursor: pointer;
+}
+.lsai-local-model-meta {
+  grid-column: 2 / 4;
+  color: var(--lx-gray-11, var(--rx-gray-11));
+  font-size: var(--lsai-font-12);
+}
+.lsai-local-model-status {
+  grid-column: 2 / 3;
+  font-size: var(--lsai-font-12);
+  color: var(--lx-gray-12, var(--rx-gray-12));
+}
+.lsai-local-model-status:empty {
+  display: none;
+}
+.lsai-local-model-status[data-state='error'] {
+  color: var(--ls-error-text-color, var(--lsai-settings-error));
+}
+.lsai-local-model-status[data-state='installed'] {
+  color: var(--lx-accent-11, var(--rx-gray-11));
+}
+.lsai-local-model-actions {
+  grid-column: 3 / 4;
+  grid-row: 1;
+  display: flex;
+  gap: var(--lsai-space-6);
+}

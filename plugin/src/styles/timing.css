@@ -1,0 +1,125 @@
+/* Content-free timing receipt for a completed turn. It deliberately shows counts and stable
+   error codes only: prompts, note fragments, and model output remain in their normal surfaces. */
+#lsai-panel .lsai-turn-inspector {
+  display: grid;
+  gap: var(--lsai-space-7);
+  margin-top: var(--lsai-space-8);
+  padding: var(--lsai-space-8) var(--lsai-space-9);
+  background: var(--lsai-code);
+  border: 1px solid color-mix(in srgb, var(--lsai-border) 82%, transparent);
+  border-radius: var(--lsai-radius-8);
+}
+#lsai-panel .lsai-turn-inspector-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--lsai-space-3) var(--lsai-space-10);
+}
+#lsai-panel .lsai-turn-inspector-title {
+  color: var(--lsai-fg);
+  font-size: var(--lsai-font-11);
+  font-weight: 700;
+  letter-spacing: 0.035em;
+  text-transform: uppercase;
+}
+#lsai-panel .lsai-turn-inspector-summary,
+#lsai-panel .lsai-turn-context-label,
+#lsai-panel .lsai-turn-timeline-at,
+#lsai-panel .lsai-turn-timeline-duration,
+#lsai-panel .lsai-turn-timeline-details {
+  color: var(--lsai-fg2);
+  font-size: var(--lsai-font-11);
+  font-variant-numeric: tabular-nums;
+}
+#lsai-panel .lsai-turn-context {
+  display: grid;
+  gap: var(--lsai-space-4);
+}
+#lsai-panel .lsai-turn-context-meter {
+  display: block;
+  height: 4px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--lsai-border) 68%, transparent);
+  border-radius: var(--lsai-radius-pill);
+}
+#lsai-panel .lsai-turn-context-fill {
+  display: block;
+  height: 100%;
+  min-width: 1px;
+  background: var(--lsai-mark);
+  border-radius: inherit;
+}
+#lsai-panel .lsai-turn-timeline {
+  display: grid;
+  gap: var(--lsai-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+#lsai-panel .lsai-turn-timeline-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 7px minmax(42px, auto) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--lsai-space-6);
+  min-height: 21px;
+}
+#lsai-panel .lsai-turn-timeline-row::after {
+  position: absolute;
+  top: 10px;
+  bottom: -5px;
+  left: 3px;
+  width: 1px;
+  content: '';
+  background: color-mix(in srgb, var(--lsai-border) 72%, transparent);
+}
+#lsai-panel .lsai-turn-timeline-row:last-child::after {
+  display: none;
+}
+#lsai-panel .lsai-turn-timeline-marker {
+  z-index: var(--lsai-z-raised);
+  width: 6px;
+  height: 6px;
+  margin-top: var(--lsai-space-4);
+  background: var(--lsai-good);
+  border-radius: 50%;
+}
+#lsai-panel .lsai-turn-trace-running .lsai-turn-timeline-marker {
+  background: var(--lsai-mark);
+}
+#lsai-panel .lsai-turn-trace-error .lsai-turn-timeline-marker,
+#lsai-panel .lsai-turn-trace-rejected .lsai-turn-timeline-marker {
+  background: var(--lsai-bad);
+}
+#lsai-panel .lsai-turn-trace-cancelled .lsai-turn-timeline-marker,
+#lsai-panel .lsai-turn-trace-skipped .lsai-turn-timeline-marker {
+  background: var(--lsai-fg2);
+}
+#lsai-panel .lsai-turn-timeline-body {
+  display: grid;
+  gap: var(--lsai-space-1);
+  min-width: 0;
+}
+#lsai-panel .lsai-turn-timeline-top {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--lsai-space-8);
+  min-width: 0;
+}
+#lsai-panel .lsai-turn-timeline-operation {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--lsai-fg);
+  font-size: 11.5px;
+  font-weight: 620;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#lsai-panel .lsai-turn-timeline-duration {
+  flex: 0 0 auto;
+}
+#lsai-panel .lsai-turn-timeline-details {
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}

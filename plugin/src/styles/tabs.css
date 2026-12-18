@@ -1,0 +1,252 @@
+/* Tabs and splits. Each group is a row of tabs over one chat; a split halves its space. */
+#lsai-panel .lsai-area {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+}
+#lsai-panel .lsai-area[hidden],
+#lsai-panel .lsai-setup-wrap[hidden],
+#lsai-panel .lsai-view[hidden],
+#lsai-panel .lsai-share[hidden] {
+  display: none;
+}
+#lsai-panel .lsai-setup-wrap {
+  padding: var(--lsai-space-12);
+}
+#lsai-panel .lsai-split {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+#lsai-panel .lsai-split-col {
+  flex-direction: column;
+}
+#lsai-panel .lsai-sash {
+  flex: 0 0 5px;
+  touch-action: none;
+  user-select: none;
+}
+#lsai-panel .lsai-split-row > .lsai-sash {
+  cursor: col-resize;
+  background: linear-gradient(
+    to right,
+    transparent 2px,
+    var(--lsai-border) 2px,
+    var(--lsai-border) 3px,
+    transparent 3px
+  );
+}
+#lsai-panel .lsai-split-col > .lsai-sash {
+  cursor: row-resize;
+  background: linear-gradient(
+    to bottom,
+    transparent 2px,
+    var(--lsai-border) 2px,
+    var(--lsai-border) 3px,
+    transparent 3px
+  );
+}
+#lsai-panel .lsai-sash:hover,
+#lsai-panel .lsai-sash:active {
+  background: var(--lsai-link);
+  opacity: 0.45;
+}
+#lsai-panel .lsai-group {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  container-type: size;
+}
+#lsai-panel .lsai-group-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+}
+#lsai-panel .lsai-view {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+#lsai-panel .lsai-tabs {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--lsai-space-4);
+  padding: var(--lsai-space-6) var(--lsai-space-12);
+  border-bottom: 1px solid var(--lsai-border);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+#lsai-panel .lsai-tabs::-webkit-scrollbar {
+  display: none;
+}
+#lsai-panel .lsai-tab-item {
+  flex: 0 1 180px;
+  min-width: 64px;
+  position: relative;
+}
+#lsai-panel .lsai-tab-item .lsai-tab-close {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+#lsai-panel .lsai-tab {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  height: 30px;
+  padding: 0 var(--lsai-space-28) 0 var(--lsai-space-9);
+  font-size: 13.5px;
+  color: var(--lsai-fg2);
+  border-radius: var(--lsai-radius-7);
+  cursor: pointer;
+  user-select: none;
+  touch-action: none;
+  outline: none;
+}
+#lsai-panel .lsai-tab:hover {
+  background: var(--lsai-bg2);
+}
+#lsai-panel .lsai-tab:focus-visible {
+  background: var(--lsai-bg2);
+}
+#lsai-panel .lsai-tab.lsai-on {
+  color: var(--lsai-fg);
+}
+#lsai-panel .lsai-tab.lsai-on.lsai-focus {
+  background: var(--lsai-bg3);
+  color: var(--lsai-fg);
+  font-weight: 600;
+}
+#lsai-panel .lsai-tab-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#lsai-panel .lsai-tab.lsai-busy .lsai-tab-label::before {
+  content: '● ';
+  color: var(--lsai-dot);
+}
+#lsai-panel .lsai-tab.lsai-attn .lsai-tab-label::before {
+  content: '? ';
+  color: var(--lsai-warn);
+  font-weight: 700;
+}
+#lsai-panel .lsai-tab-close,
+#lsai-panel .lsai-tab-new {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  color: var(--lsai-fg2);
+  background: transparent;
+  border: none;
+  border-radius: var(--lsai-radius-6);
+  cursor: pointer;
+}
+#lsai-panel .lsai-tab-new {
+  margin: 0 var(--lsai-space-2);
+}
+#lsai-panel .lsai-tab-close:hover,
+#lsai-panel .lsai-tab-new:hover {
+  background: var(--lsai-bg3);
+  color: var(--lsai-fg);
+}
+/* This lives on the panel rather than inside .lsai-tabs, whose horizontal scroller clips children. */
+#lsai-panel .lsai-tab-hover {
+  position: absolute;
+  z-index: var(--lsai-z-popover);
+  max-width: min(360px, calc(100% - 16px));
+  padding: var(--lsai-space-6) var(--lsai-space-8);
+  color: var(--lsai-fg);
+  background: var(--lsai-bg2);
+  border: 1px solid var(--lsai-border);
+  border-radius: var(--lsai-radius-7);
+  box-shadow: var(--lsai-shadow-card);
+  font-size: 12.5px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+#lsai-panel.lsai-dragging,
+#lsai-panel.lsai-dragging * {
+  cursor: grabbing !important;
+}
+#lsai-panel .lsai-drop {
+  position: absolute;
+  z-index: var(--lsai-z-drop);
+  pointer-events: none;
+  background: var(--lsai-link);
+  opacity: 0.18;
+  border-radius: var(--lsai-radius-4);
+}
+#lsai-panel .lsai-drop[hidden] {
+  display: none;
+}
+#lsai-panel .lsai-ghost {
+  position: absolute;
+  z-index: var(--lsai-z-drag);
+  pointer-events: none;
+  max-width: 180px;
+  padding: var(--lsai-space-2) var(--lsai-space-8);
+  font-size: var(--lsai-font-12);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: var(--lsai-bg);
+  border: 1px solid var(--lsai-border);
+  border-radius: var(--lsai-radius-4);
+  box-shadow: var(--lsai-shadow-card);
+}
+#lsai-panel .lsai-share {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lsai-space-6);
+  padding: var(--lsai-space-8) var(--lsai-space-12);
+  background: var(--lsai-bg2);
+  border: 1px solid var(--lsai-border);
+  border-radius: var(--lsai-radius-12);
+}
+#lsai-panel .lsai-share-text {
+  font-size: 12.5px;
+}
+#lsai-panel .lsai-share .lsai-actions {
+  justify-content: flex-end;
+}
+#lsai-panel .lsai-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lsai-space-14);
+}
+/* A short or narrow chat keeps its room for messages. */
+@container (max-height: 460px) {
+  #lsai-panel .lsai-foot {
+    padding: var(--lsai-space-4) var(--lsai-space-8) var(--lsai-space-6);
+    gap: var(--lsai-space-2);
+  }
+  #lsai-panel .lsai-composer {
+    padding: var(--lsai-space-6) var(--lsai-space-8) var(--lsai-space-4) var(--lsai-space-10);
+  }
+  #lsai-panel .lsai-composer .lsai-input {
+    min-height: 1.5em;
+  }
+}
+@container (max-width: 330px) {
+  #lsai-panel .lsai-under-page {
+    max-width: 34px;
+  }
+  #lsai-panel .lsai-under-page span {
+    display: none;
+  }
+}

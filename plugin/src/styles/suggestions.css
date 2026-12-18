@@ -1,0 +1,51 @@
+/* The empty state deliberately gives the page a focal point instead of a blank terminal field. */
+#lsai-panel .lsai-empty {
+  align-self: center;
+  width: min(100%, 600px);
+  margin: auto;
+  padding: clamp(var(--lsai-space-20), 5cqi, var(--lsai-space-34));
+  background:
+    radial-gradient(440px 180px at 90% -22%, color-mix(in srgb, var(--lsai-dot) 12%, transparent), transparent 72%),
+    color-mix(in srgb, var(--lsai-bg2) 88%, transparent);
+  border: 1px solid var(--lsai-border);
+  border-radius: var(--lsai-radius-18);
+  box-shadow: var(--lsai-lift);
+}
+#lsai-panel .lsai-empty-title {
+  margin: 0 0 var(--lsai-space-7);
+  color: var(--lsai-fg);
+  font-size: clamp(var(--lsai-font-19), 3.3cqi, var(--lsai-font-24));
+  line-height: 1.18;
+  letter-spacing: -0.025em;
+}
+#lsai-panel .lsai-empty-copy {
+  max-width: 50ch;
+  margin: 0;
+  color: var(--lsai-fg2);
+  font-size: var(--lsai-font-14);
+  line-height: 1.55;
+}
+#lsai-panel .lsai-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--lsai-space-8);
+  margin-top: var(--lsai-space-20);
+}
+#lsai-panel .lsai-empty-action {
+  min-height: 33px;
+  padding: 0 var(--lsai-space-10);
+  color: var(--lsai-fg);
+  font: inherit;
+  font-size: 12.5px;
+  background: color-mix(in srgb, var(--lsai-bg3) 78%, transparent);
+  border: 1px solid var(--lsai-border);
+  border-radius: var(--lsai-radius-8);
+  cursor: pointer;
+  transition:
+    background-color 0.14s var(--lsai-ease),
+    border-color 0.14s var(--lsai-ease);
+}
+#lsai-panel .lsai-empty-action:hover {
+  background: color-mix(in srgb, var(--lsai-dot) 11%, var(--lsai-bg3));
+  border-color: color-mix(in srgb, var(--lsai-dot) 36%, var(--lsai-border));
+}

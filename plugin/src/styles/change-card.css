@@ -1,0 +1,84 @@
+/* A pending change has its own visual weight. Resolved cards remain readable receipts. */
+#lsai-panel .lsai-changes {
+  gap: var(--lsai-space-7);
+}
+#lsai-panel .lsai-changes-head {
+  min-height: 28px;
+  color: var(--lsai-fg2);
+}
+#lsai-panel .lsai-card {
+  overflow: hidden;
+  background: color-mix(in srgb, var(--lsai-bg2) 92%, transparent);
+  border: 1px solid var(--lsai-border);
+  border-radius: var(--lsai-radius-12);
+  box-shadow: var(--lsai-shadow-card);
+}
+#lsai-panel .lsai-card:not(.lsai-done):not(.lsai-card-auto) {
+  background: linear-gradient(130deg, var(--lsai-review-bg), var(--lsai-bg2) 56%);
+  border-color: color-mix(in srgb, var(--lsai-warn) 48%, var(--lsai-border));
+}
+#lsai-panel .lsai-card-top {
+  min-height: 38px;
+  padding: var(--lsai-space-3) var(--lsai-space-6) var(--lsai-space-3) var(--lsai-space-10);
+}
+#lsai-panel .lsai-card-head {
+  min-height: 31px;
+  color: var(--lsai-fg);
+}
+#lsai-panel .lsai-card-head svg {
+  opacity: 0.8;
+}
+#lsai-panel .lsai-card-title {
+  font-size: var(--lsai-font-13);
+}
+#lsai-panel .lsai-card-state {
+  font-weight: 600;
+}
+#lsai-panel .lsai-card-body {
+  margin: 0;
+  padding: var(--lsai-space-10);
+  background: color-mix(in srgb, var(--lsai-bg2) 74%, transparent);
+  border: 0;
+  border-top: 1px solid color-mix(in srgb, var(--lsai-border) 80%, transparent);
+  border-radius: 0;
+}
+#lsai-panel .lsai-card-pre,
+#lsai-panel .lsai-outline,
+#lsai-panel .lsai-pre {
+  background: var(--lsai-code);
+  border-color: color-mix(in srgb, var(--lsai-border) 86%, transparent);
+  border-radius: var(--lsai-radius-9);
+}
+#lsai-panel .lsai-warnings {
+  padding: var(--lsai-space-7) var(--lsai-space-9);
+  background: color-mix(in srgb, var(--lsai-warn-bg) 76%, transparent);
+  border: 1px solid color-mix(in srgb, var(--lsai-warn) 30%, var(--lsai-border));
+  border-radius: var(--lsai-radius-8);
+}
+#lsai-panel .lsai-card-actions {
+  gap: var(--lsai-space-7);
+  padding-top: var(--lsai-space-2);
+}
+#lsai-panel .lsai-note {
+  min-height: 32px;
+  border-bottom: 1px solid var(--lsai-border);
+}
+#lsai-panel .lsai-apply,
+#lsai-panel .lsai-primary,
+#lsai-panel .lsai-reject,
+#lsai-panel .lsai-apply-all {
+  min-height: 32px;
+  padding: 0 var(--lsai-space-11);
+  border-radius: var(--lsai-radius-8);
+}
+#lsai-panel .lsai-apply,
+#lsai-panel .lsai-primary {
+  background: var(--lsai-mark);
+  border-color: transparent;
+  color: var(--lsai-on-accent);
+  font-weight: 650;
+}
+#lsai-panel .lsai-reject,
+#lsai-panel .lsai-apply-all {
+  background: color-mix(in srgb, var(--lsai-bg3) 75%, transparent);
+}
