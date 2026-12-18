@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
-import { installModel, isInstalled, modelCacheUrl, modelInstallState, removeModel } from '../src/engine/gpu/model-install.ts';
+import {
+  installModel,
+  isInstalled,
+  modelCacheUrl,
+  modelInstallState,
+  removeModel,
+} from '../src/engine/gpu/model-install.ts';
 import { ModelInstaller } from '../src/engine/gpu/model-install-client.ts';
 import type { ModelInstallRequest } from '../src/engine/gpu/model-install.ts';
 import type { NativeModelManifest } from '../src/engine/gpu/native-model-manifests.ts';
@@ -52,8 +58,14 @@ test('install downloads only missing files from the pinned commit, under the key
   const progress: number[] = [];
   await installModel(MANIFEST, { cache, verified, fetcher, onProgress: (step) => progress.push(step.bytes) });
   assert.deepEqual(asked, [`https://huggingface.co/org/Tiny-ONNX/resolve/${MANIFEST.commit}/onnx/model.onnx`]);
-  assert.equal(cache.entries.get('https://huggingface.co/org/Tiny-ONNX/resolve/abc1234/onnx/model.onnx'), FILES['onnx/model.onnx']);
-  assert.equal(verified.entries.get('https://huggingface.co/org/Tiny-ONNX/resolve/abc1234/onnx/model.onnx'), MANIFEST.files[1]!.sha256);
+  assert.equal(
+    cache.entries.get('https://huggingface.co/org/Tiny-ONNX/resolve/abc1234/onnx/model.onnx'),
+    FILES['onnx/model.onnx'],
+  );
+  assert.equal(
+    verified.entries.get('https://huggingface.co/org/Tiny-ONNX/resolve/abc1234/onnx/model.onnx'),
+    MANIFEST.files[1]!.sha256,
+  );
   assert.equal(progress.at(-1), MANIFEST.files[0]!.size + MANIFEST.files[1]!.size);
   const state = await modelInstallState(MANIFEST, cache);
   assert.equal(isInstalled(state), true);
@@ -61,7 +73,10 @@ test('install downloads only missing files from the pinned commit, under the key
 });
 
 test('a model without its optional template or processor files still counts as installed', async () => {
-  const manifest: NativeModelManifest = { ...MANIFEST, files: [...MANIFEST.files, { path: 'chat_template.jinja', size: 3, sha256: sha('{{}}') }] };
+  const manifest: NativeModelManifest = {
+    ...MANIFEST,
+    files: [...MANIFEST.files, { path: 'chat_template.jinja', size: 3, sha256: sha('{{}}') }],
+  };
   const cache = new FakeCache();
   for (const file of MANIFEST.files) cache.entries.set(modelCacheUrl(manifest, file), 'x');
   const state = await modelInstallState(manifest, cache);
@@ -69,6 +84,19 @@ test('a model without its optional template or processor files still counts as i
   assert.equal(state.files, 2);
   cache.entries.delete(modelCacheUrl(manifest, MANIFEST.files[1]!));
   assert.equal(isInstalled(await modelInstallState(manifest, cache)), false, 'weights are required');
+});
+
+test('a voice model needs every listed file, vocabulary included', async () => {
+  const manifest: NativeModelManifest = {
+    ...MANIFEST,
+    everyFileRequired: true,
+    files: [...MANIFEST.files, { path: 'vocab.txt', size: 3, sha256: sha('a 0') }],
+  };
+  const cache = new FakeCache();
+  for (const file of MANIFEST.files) cache.entries.set(modelCacheUrl(manifest, file), 'x');
+  assert.equal(isInstalled(await modelInstallState(manifest, cache)), false);
+  cache.entries.set(modelCacheUrl(manifest, manifest.files[2]!), 'a 0');
+  assert.equal(isInstalled(await modelInstallState(manifest, cache)), true);
 });
 
 test('a tampered or truncated file is never stored, and the install fails', async () => {
@@ -84,7 +112,10 @@ test('cancel stops the download; remove deletes every revision of the model and 
   const cache = new FakeCache();
   const controller = new AbortController();
   controller.abort(new Error('Download cancelled.'));
-  await assert.rejects(installModel(MANIFEST, { cache, fetcher: server().fetcher, signal: controller.signal }), /cancelled/);
+  await assert.rejects(
+    installModel(MANIFEST, { cache, fetcher: server().fetcher, signal: controller.signal }),
+    /cancelled/,
+  );
   assert.equal(cache.entries.size, 0);
 
   const verified = new FakeCache();

@@ -1,3 +1,4 @@
+import { apiCatalog } from '../src/providers/api-provider/catalog.ts';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -33,7 +34,11 @@ before(async () => {
   const policy = new Policy({ deny: [], allow: [] });
   const guard = new GraphGuard({ graph: 'AI Sandbox', serverList: logseq.serverList });
   const log = new EventLog('e');
-  runner = new ToolRunner({ tools: readTools({ reader, policy, ensureGraph: () => guard.ensure() }), audit: new AuditLog(auditFile), events: () => log });
+  runner = new ToolRunner({
+    tools: readTools({ reader, policy, ensureGraph: () => guard.ensureGraphOpen() }),
+    audit: new AuditLog(auditFile),
+    events: () => log,
+  });
 });
 
 after(() => api.stop());
@@ -44,7 +49,10 @@ const preset = (id: string): ApiPreset => {
   return {
     ...selectedPreset,
     url,
-    ...(id === 'openrouter' ? { modelCatalog: new OpenRouterModelCatalog(`${url}/models`) } : {}),
+    modelCatalog:
+      id === 'openrouter'
+        ? new OpenRouterModelCatalog(`${url}/models`)
+        : apiCatalog(id as Parameters<typeof apiCatalog>[0], `${url}/models`),
   };
 };
 
@@ -60,19 +68,35 @@ function provider(id: string, over: { key?: string | null; extraModels?: string[
   });
 }
 
-const user = (text: string, extra = {}): StoredMessage => ({ id: text, role: 'user', ts: 0, parts: [{ type: 'text', text }], meta: { locality: 'cloud', ...extra } });
+const user = (text: string, extra = {}): StoredMessage => ({
+  id: text,
+  role: 'user',
+  ts: 0,
+  parts: [{ type: 'text', text }],
+  meta: { locality: 'cloud', ...extra },
+});
 const pictured = (): StoredMessage => ({
   id: 'pictured',
   role: 'user',
   ts: 0,
   parts: [
     { type: 'text', text: 'What is in this image?' },
-    { type: 'image', name: 'pixel.png', mediaType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL6ZwAAAABJRU5ErkJggg==' },
+    {
+      type: 'image',
+      name: 'pixel.png',
+      mediaType: 'image/png',
+      data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL6ZwAAAABJRU5ErkJggg==',
+    },
   ],
   meta: { locality: 'cloud' },
 });
 
-async function run(id: string, model: string, effort: Effort = 'auto', opts: { messages?: StoredMessage[]; signal?: AbortSignal; context?: string } = {}) {
+async function run(
+  id: string,
+  model: string,
+  effort: Effort = 'auto',
+  opts: { messages?: StoredMessage[]; signal?: AbortSignal; context?: string } = {},
+) {
   const events: ProviderEvent[] = [];
   const result = await provider(id, opts.context === undefined ? {} : { context: opts.context }).runTurn({
     chatId: 'c',
@@ -106,7 +130,11 @@ const claudeTool = (name: string, json: string[]) => [
   { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'SIG123' } },
   { type: 'content_block_stop', index: 0 },
   { type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 'toolu_1', name, input: {} } },
-  ...json.map((partial_json) => ({ type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json } })),
+  ...json.map((partial_json) => ({
+    type: 'content_block_delta',
+    index: 1,
+    delta: { type: 'input_json_delta', partial_json },
+  })),
   { type: 'content_block_stop', index: 1 },
   { type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 5 } },
 ];
@@ -127,7 +155,7 @@ test('Claude: the request has the key, version, prompt, tools, caching and effor
   assert.deepEqual(body.cache_control, { type: 'ephemeral' });
   assert.deepEqual(body.thinking, { type: 'adaptive', display: 'summarized' });
   assert.equal(body.fallbacks, 'default');
-  assert.ok(body.max_tokens > 0);
+  assert.equal(body.max_tokens, 128000);
   assert.ok(body.tools.some((t: any) => t.name === 'get_page' && t.input_schema.type === 'object'));
   assert.ok(!('temperature' in body), 'sampling settings are rejected by this API version');
 });
@@ -149,6 +177,26 @@ test('Claude: "off" uses what each model accepts, and Auto sends no effort', asy
   }
 });
 
+test('Claude and OpenAI APIs receive native PDF blocks', async () => {
+  const message = user('Summarize');
+  const data = Buffer.from('%PDF-1.7\n%%EOF').toString('base64');
+  message.parts.push({ type: 'pdf', name: 'report.pdf', data });
+  api.script = [claudeText('ok')];
+  await run('anthropic', 'claude-opus-5-5', 'auto', { messages: [message] });
+  assert.deepEqual(api.requests[0]?.body.messages[0].content[1], {
+    type: 'document',
+    source: { type: 'base64', media_type: 'application/pdf', data },
+  });
+  api.reset();
+  api.script = [[{ type: 'response.completed', response: { output: [], usage: {} } }]];
+  await run('openai', 'gpt-6.1-sol', 'auto', { messages: [message] });
+  assert.deepEqual(api.requests[0]?.body.input[0].content[1], {
+    type: 'input_file',
+    filename: 'report.pdf',
+    file_data: 'data:application/pdf;base64,' + data,
+  });
+});
+
 test('API wires preserve deliberate images in each provider format', async () => {
   api.script = [claudeText('ok')];
   await run('anthropic', 'claude-opus-5-5', 'auto', { messages: [pictured()] });
@@ -156,7 +204,11 @@ test('API wires preserve deliberate images in each provider format', async () =>
   assert.equal(anthropic[0].type, 'text');
   assert.deepEqual(anthropic[1], {
     type: 'image',
-    source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL6ZwAAAABJRU5ErkJggg==' },
+    source: {
+      type: 'base64',
+      media_type: 'image/png',
+      data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL6ZwAAAABJRU5ErkJggg==',
+    },
   });
 
   api.reset();
@@ -183,7 +235,12 @@ test('Claude: a tool loop runs as cloud, and thinking goes back unchanged', asyn
   const assistant = second.messages.at(-2);
   assert.equal(assistant.role, 'assistant');
   assert.deepEqual(assistant.content[0], { type: 'thinking', thinking: 'I should look.', signature: 'SIG123' });
-  assert.deepEqual(assistant.content[1], { type: 'tool_use', id: 'toolu_1', name: 'get_page', input: { title: 'AI Test' } });
+  assert.deepEqual(assistant.content[1], {
+    type: 'tool_use',
+    id: 'toolu_1',
+    name: 'get_page',
+    input: { title: 'AI Test' },
+  });
   const result = second.messages.at(-1);
   assert.equal(result.role, 'user');
   assert.equal(result.content[0].type, 'tool_result');
@@ -220,9 +277,21 @@ test('Claude: after a fallback, only text from before it goes back, and its tool
       { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: 'old', signature: 'S' } },
       { type: 'content_block_stop', index: 0 },
       { type: 'content_block_start', index: 1, content_block: { type: 'text', text: 'Early ' } },
-      { type: 'content_block_start', index: 2, content_block: { type: 'tool_use', id: 'old', name: 'get_page', input: {} } },
-      { type: 'content_block_start', index: 3, content_block: { type: 'fallback', from: { model: 'a' }, to: { model: 'b' } } },
-      { type: 'content_block_start', index: 4, content_block: { type: 'tool_use', id: 'new', name: 'list_pages', input: {} } },
+      {
+        type: 'content_block_start',
+        index: 2,
+        content_block: { type: 'tool_use', id: 'old', name: 'get_page', input: {} },
+      },
+      {
+        type: 'content_block_start',
+        index: 3,
+        content_block: { type: 'fallback', from: { model: 'a' }, to: { model: 'b' } },
+      },
+      {
+        type: 'content_block_start',
+        index: 4,
+        content_block: { type: 'tool_use', id: 'new', name: 'list_pages', input: {} },
+      },
       { type: 'content_block_delta', index: 4, delta: { type: 'input_json_delta', partial_json: '{}' } },
       { type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 1 } },
     ],
@@ -231,7 +300,10 @@ test('Claude: after a fallback, only text from before it goes back, and its tool
   const { notices } = await run('anthropic', 'claude-opus-5-5');
   assert.match(notices[0] ?? '', /another Claude model/);
   const content = api.requests[1]?.body.messages.at(-2).content;
-  assert.deepEqual(content.map((b: any) => b.type), ['text', 'tool_use']);
+  assert.deepEqual(
+    content.map((b: any) => b.type),
+    ['text', 'tool_use'],
+  );
   assert.equal(content[1].id, 'new');
   assert.equal(api.requests[1]?.body.messages.at(-1).content[0].tool_use_id, 'new');
 });
@@ -244,12 +316,24 @@ test('OpenAI: notes are not stored, and output items go back unchanged with the 
   api.script = [
     [
       { type: 'response.created' },
-      { type: 'response.completed', response: { output: [reasoning, { type: 'function_call', call_id: 'call_1', name: 'get_page', arguments: '{"title":"AI Test"}' }], usage: { input_tokens: 7, output_tokens: 2 } } },
+      {
+        type: 'response.completed',
+        response: {
+          output: [
+            reasoning,
+            { type: 'function_call', call_id: 'call_1', name: 'get_page', arguments: '{"title":"AI Test"}' },
+          ],
+          usage: { input_tokens: 7, output_tokens: 2 },
+        },
+      },
     ],
     [
       { type: 'response.output_text.delta', delta: 'Apples' },
       { type: 'response.output_text.delta', delta: ' here' },
-      { type: 'response.completed', response: { output: [{ type: 'message', content: [] }], usage: { input_tokens: 9, output_tokens: 4 } } },
+      {
+        type: 'response.completed',
+        response: { output: [{ type: 'message', content: [] }], usage: { input_tokens: 9, output_tokens: 4 } },
+      },
     ],
   ];
   const { text, result } = await run('openai', 'gpt-6.1-sol', 'high');
@@ -260,7 +344,12 @@ test('OpenAI: notes are not stored, and output items go back unchanged with the 
   assert.equal(first?.body.store, false, 'nothing is kept on the provider');
   assert.equal(first?.body.instructions, 'SYSTEM PROMPT');
   assert.deepEqual(first?.body.reasoning, { effort: 'high' });
-  assert.ok(first?.body.tools.some((t: any) => t.type === 'function' && t.name === 'get_page' && t.parameters.type === 'object'), 'tools are flat in this format');
+  assert.ok(
+    first?.body.tools.some(
+      (t: any) => t.type === 'function' && t.name === 'get_page' && t.parameters.type === 'object',
+    ),
+    'tools are flat in this format',
+  );
 
   const input = api.requests[1]?.body.input;
   assert.deepEqual(input.at(-3), reasoning, 'reasoning goes back unchanged');
@@ -275,7 +364,11 @@ test('OpenAI: Off means none where a model has it; failed and cut-off replies ar
   api.script = [[{ type: 'response.completed', response: { output: [], usage: {} } }]];
   await run('openai', 'gpt-6-luna', 'off');
   assert.deepEqual(api.requests[0]?.body.reasoning, { effort: 'none' });
-  assert.ok(!preset('openai').models.find((m) => m.id === 'gpt-6.1-sol')?.efforts.includes('off'));
+  assert.ok(
+    !preset('openai')
+      .models.find((m) => m.id === 'gpt-6.1-sol')
+      ?.efforts.includes('off'),
+  );
 
   api.reset();
   api.script = [[{ type: 'response.failed', response: { error: { message: 'server broke' } } }]];
@@ -284,14 +377,26 @@ test('OpenAI: Off means none where a model has it; failed and cut-off replies ar
   assert.match(failed.result.error ?? '', /server broke/);
 
   api.reset();
-  api.script = [[{ type: 'response.incomplete', response: { output: [{ type: 'function_call', call_id: 'x', name: 'get_page', arguments: '{' }], usage: {} } }]];
+  api.script = [
+    [
+      {
+        type: 'response.incomplete',
+        response: { output: [{ type: 'function_call', call_id: 'x', name: 'get_page', arguments: '{' }], usage: {} },
+      },
+    ],
+  ];
   const cut = await run('openai', 'gpt-6.1-sol');
   assert.match(cut.notices[0] ?? '', /cut off/);
   assert.equal(api.requests.length, 1, 'no tool ran');
 });
 
 test('Grok uses the same format, and sends no effort', async () => {
-  api.script = [[{ type: 'response.output_text.delta', delta: 'Hi' }, { type: 'response.completed', response: { output: [], usage: {} } }]];
+  api.script = [
+    [
+      { type: 'response.output_text.delta', delta: 'Hi' },
+      { type: 'response.completed', response: { output: [], usage: {} } },
+    ],
+  ];
   const { text } = await run('xai', 'grok-4.7');
   assert.equal(text, 'Hi');
   assert.equal(api.requests[0]?.body.reasoning, undefined);
@@ -305,7 +410,10 @@ const chatStream = (calls: any[][]) => [
   { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
   { choices: [], usage: { prompt_tokens: 8, completion_tokens: 2 } },
 ];
-const chatText = (t: string, finish = 'stop') => [{ choices: [{ delta: { content: t } }] }, { choices: [{ delta: {}, finish_reason: finish }] }];
+const chatText = (t: string, finish = 'stop') => [
+  { choices: [{ delta: { content: t } }] },
+  { choices: [{ delta: {}, finish_reason: finish }] },
+];
 const openRouterCatalogModel = (id: string, overrides: Record<string, unknown> = {}) => ({
   id,
   name: id,
@@ -326,7 +434,9 @@ test('OpenRouter: its live catalog only lists compatible models and their advert
       openRouterCatalogModel('openrouter/auto', { name: 'Not a second Auto' }),
       openRouterCatalogModel('vendor/no-tools', { supported_parameters: ['temperature'] }),
       openRouterCatalogModel('vendor/batch-only', { endpoints: ['/api/v1/batches'] }),
-      openRouterCatalogModel('vendor/no-text-output', { architecture: { input_modalities: ['text'], output_modalities: ['image'] } }),
+      openRouterCatalogModel('vendor/no-text-output', {
+        architecture: { input_modalities: ['text'], output_modalities: ['image'] },
+      }),
       openRouterCatalogModel('unsafe/<model>'),
     ],
   };
@@ -358,7 +468,15 @@ test('OpenRouter: a failed catalog keeps Auto and manually configured models ava
 test('Gemini: a tool call in pieces is put together, and its signature goes back', async () => {
   api.script = [
     chatStream([
-      [{ index: 0, id: 'c1', type: 'function', function: { name: 'get_page', arguments: '{"title"' }, extra_content: { google: { thought_signature: 'TS' } } }],
+      [
+        {
+          index: 0,
+          id: 'c1',
+          type: 'function',
+          function: { name: 'get_page', arguments: '{"title"' },
+          extra_content: { google: { thought_signature: 'TS' } },
+        },
+      ],
       [{ index: 0, function: { arguments: ':"AI Test"}' } }],
     ]),
     chatText('Done.'),
@@ -407,7 +525,11 @@ test('OpenRouter: reasoning effort is strict, and opaque reasoning details go ba
   const assistantMessage = api.requests[1]?.body.messages.at(-2);
   assert.equal(assistantMessage.reasoning_content, 'hmm');
   assert.deepEqual(assistantMessage.reasoning_details, reasoningDetails);
-  assert.deepEqual(events.flatMap((event) => (event.type === 'thinking.delta' ? [event.text] : [])), [], 'OpenRouter reasoning stays inside the tool turn');
+  assert.deepEqual(
+    events.flatMap((event) => (event.type === 'thinking.delta' ? [event.text] : [])),
+    [],
+    'OpenRouter reasoning stays inside the tool turn',
+  );
 
   api.reset();
   api.script = [chatText('ok')];
@@ -416,7 +538,10 @@ test('OpenRouter: reasoning effort is strict, and opaque reasoning details go ba
 });
 
 test('Mistral: tool results carry the name; the content filter and a cut-off reply are reported', async () => {
-  api.script = [chatStream([[{ index: 0, id: 'c1', function: { name: 'list_pages', arguments: '{}' } }]]), chatText('ok')];
+  api.script = [
+    chatStream([[{ index: 0, id: 'c1', function: { name: 'list_pages', arguments: '{}' } }]]),
+    chatText('ok'),
+  ];
   await run('mistral', 'mistral-large-latest');
   assert.equal(api.requests[1]?.body.messages.at(-1).name, 'list_pages');
 
@@ -444,7 +569,16 @@ test('a stream that stops without finishing is an error, in every format', async
 test('a provider is only offered once it has a key', async () => {
   assert.deepEqual(await provider('openai', { key: null }).models(), []);
   assert.equal((await provider('openai').models())[0]?.id, 'gpt-6.1-sol');
-  const noKey = await provider('openai', { key: null }).runTurn({ chatId: 'c', turnId: 't', messages: [user('x')], model: 'm', effort: 'auto', web: false, signal: new AbortController().signal, emit: () => {} });
+  const noKey = await provider('openai', { key: null }).runTurn({
+    chatId: 'c',
+    turnId: 't',
+    messages: [user('x')],
+    model: 'm',
+    effort: 'auto',
+    web: false,
+    signal: new AbortController().signal,
+    emit: () => {},
+  });
   assert.equal(noKey.stopReason, 'error');
   assert.match(noKey.error ?? '', /No API key/);
   assert.equal(api.requests.length, 0);
@@ -458,7 +592,10 @@ test('config can add models, but not change where a key goes', async () => {
   assert.throws(() => mergeConfig(defaultConfig(), { apiModels: { opnai: ['x'] } }), /unknown provider/);
   assert.throws(() => mergeConfig(defaultConfig(), { apiModels: { openai: ['a b'] } }), /model ids/);
   assert.throws(() => mergeConfig(defaultConfig(), { apiUrl: 'https://evil.example' }), /unknown key/);
-  assert.deepEqual(API_PRESETS.map((p) => p.id), API_PROVIDER_IDS);
+  assert.deepEqual(
+    API_PRESETS.map((p) => p.id),
+    API_PROVIDER_IDS,
+  );
   for (const p of API_PRESETS) {
     assert.match(p.url, /^https:\/\//, `${p.id} is https`);
     assert.ok(p.models.length > 0);
@@ -472,7 +609,9 @@ test('a refused key says so; the key never reaches a message, the audit log or a
   assert.match(result.error ?? '', /refused the API key/);
   assert.ok(!(result.error ?? '').includes(KEY));
   assert.ok(!JSON.stringify(events).includes(KEY));
-  await readFile(auditFile, 'utf8').then((a) => assert.ok(!a.includes(KEY))).catch(() => undefined);
+  await readFile(auditFile, 'utf8')
+    .then((a) => assert.ok(!a.includes(KEY)))
+    .catch(() => undefined);
 });
 
 test('rate limits and server errors are retried; other errors are not', async () => {
@@ -497,16 +636,134 @@ test('Stop ends a reply mid-stream', async () => {
   api.script = [[{ choices: [{ delta: { content: 'Working' } }] }]];
   const ac = new AbortController();
   setTimeout(() => ac.abort(), 100);
-  assert.equal((await run('mistral', 'mistral-large-latest', 'auto', { signal: ac.signal })).result.stopReason, 'cancelled');
+  assert.equal(
+    (await run('mistral', 'mistral-large-latest', 'auto', { signal: ac.signal })).result.stopReason,
+    'cancelled',
+  );
 });
 
 test('all earlier turns and the context go along', async () => {
   api.script = [chatText('ok')];
-  const many = Array.from({ length: 60 }, (_, i): StoredMessage => ({ id: String(i), role: i % 2 ? 'assistant' : 'user', ts: 0, parts: [{ type: 'text', text: `m${i}` }], meta: { locality: 'cloud' } }));
+  const many = Array.from({ length: 60 }, (_, i): StoredMessage => ({
+    id: String(i),
+    role: i % 2 ? 'assistant' : 'user',
+    ts: 0,
+    parts: [{ type: 'text', text: `m${i}` }],
+    meta: { locality: 'cloud' },
+  }));
   const uuid = sampleEntities()[0]?.uuid as string;
-  await run('mistral', 'mistral-large-latest', 'auto', { messages: [...many, user('now', { contextUuids: [uuid] })], context: 'THE PAGE' });
+  await run('mistral', 'mistral-large-latest', 'auto', {
+    messages: [...many, user('now', { contextUuids: [uuid] })],
+    context: 'THE PAGE',
+  });
   const sent = api.requests[0]?.body.messages;
   assert.equal(sent.length, 1 + 60 + 1, 'system, every earlier message, the new one');
   assert.match(sent.at(-1).content, /<context>\nTHE PAGE\n<\/context>/);
   assert.match(sent.at(-1).content, /now$/);
+});
+
+test('API catalogs pick up new chat models, filter incompatible entries and keep preset efforts', async () => {
+  for (const [source, id] of Object.entries({
+    openai: 'gpt-future',
+    xai: 'grok-future',
+    deepseek: 'deepseek-future',
+    mistral: 'mistral-future',
+  })) {
+    const first = preset(source).models[0]!;
+    api.catalog = {
+      data: [
+        { id: first.id },
+        { id },
+        { id },
+        { id: 'bad id' },
+        { id: id + '-image' },
+        { id: id + '-plain', capabilities: { function_calling: false } },
+      ],
+    };
+    const models = await provider(source).models();
+    assert.deepEqual(models[0], first);
+    assert.deepEqual(models.slice(preset(source).models.length), [{ id, label: id, efforts: ['auto'] }]);
+    assert.equal(api.catalogRequests.at(-1)?.headers.authorization, `Bearer ${KEY}`);
+  }
+});
+
+test('Anthropic and Gemini traverse provider cursors and use their own key headers', async () => {
+  api.catalog = { data: [{ id: 'claude-next' }], has_more: true, last_id: 'claude-next' };
+  api.catalogPages.set('?after_id=claude-next', { data: [{ id: 'claude-later', display_name: 'Later' }] });
+  assert.equal((await provider('anthropic').models()).at(-1)?.label, 'Later');
+  assert.equal(api.catalogRequests.at(-1)?.headers['x-api-key'], KEY);
+  api.catalog = {
+    models: [{ name: 'models/no-chat', supportedGenerationMethods: ['embedContent'] }],
+    nextPageToken: 'a+b',
+  };
+  api.catalogPages.set('?pageToken=a%2Bb', {
+    models: [{ name: 'models/gemini-future', supportedGenerationMethods: ['generateContent'] }],
+  });
+  const models = await provider('gemini').models();
+  assert.equal(models.at(-1)?.id, 'gemini-future');
+  assert.ok(!models.some((model) => model.id === 'no-chat'));
+  assert.equal(api.catalogRequests.at(-1)?.headers['x-goog-api-key'], KEY);
+});
+
+test('discovery survives an outage and automatically picks up new choices after retry', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const source = provider('openai');
+  api.catalog = { data: [{ id: 'gpt-first' }] };
+  const [initial] = await Promise.all([source.models(), source.models()]);
+  assert.equal(api.catalogRequests.length, 1);
+  assert.equal(initial.at(-1)?.id, 'gpt-first');
+  t.mock.timers.tick(301_000);
+  api.catalogFailures.push({ status: 503 });
+  assert.deepEqual(await source.models(), initial);
+  assert.ok(source.catalogError);
+  api.catalog = { data: [{ id: 'gpt-next' }] };
+  t.mock.timers.tick(11_000);
+  assert.equal((await source.models()).at(-1)?.id, 'gpt-next');
+  assert.equal(source.catalogError, undefined);
+  source.forgetKeyCache();
+  api.catalogFailures.push({ status: 503 });
+  assert.deepEqual(await source.models(), preset('openai').models);
+});
+
+test('catalogs accept a declared 100 MB page but reject anything larger before reading it', async (t) => {
+  const { catalogPage } = await import('../src/providers/catalog-request.ts');
+  let length = 100_000_000;
+  t.mock.method(globalThis, 'fetch', async () => new Response('{}', { headers: { 'content-length': String(length) } }));
+  const read = () => catalogPage(url, {}, new AbortController().signal);
+  assert.deepEqual(await read(), {});
+  length++;
+  await assert.rejects(read(), /catalog unavailable/);
+});
+
+test('manual API retry only resubmits the failed call and Stop cancels before another request', async () => {
+  const { readWorkLimits } = await import('../../core/src/contracts/work-limits.ts');
+  const source = provider('gemini');
+  const request = {
+    model: 'gemini-3.8-flash',
+    chatId: 'chat',
+    turnId: 't',
+    messages: [user('hello')],
+    effort: 'auto' as const,
+    web: false,
+    signal: new AbortController().signal,
+    emit: () => {},
+    limits: readWorkLimits({ retryAttempts: 0 }),
+  };
+  const failure = { status: 429, headers: { 'retry-after': '0' } };
+  api.failures = [failure];
+  api.script = [[], chatText('ok')];
+  const result = await source.runTurn({
+    ...request,
+    askLimit: async (question) => {
+      assert.equal(question.kind, 'retry');
+      assert.match(question.detail, /HTTP 429/);
+      return true;
+    },
+  });
+  assert.equal(result.stopReason, 'end');
+  assert.equal(api.requests.length, 2);
+  assert.deepEqual(api.requests[0]?.body, api.requests[1]?.body);
+  api.failures = [failure];
+  assert.equal((await source.runTurn({ ...request, askLimit: async () => false })).stopReason, 'cancelled');
+  assert.equal(api.requests.length, 3);
 });

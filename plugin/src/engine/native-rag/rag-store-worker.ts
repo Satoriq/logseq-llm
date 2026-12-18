@@ -1,5 +1,6 @@
-import { handleRagStoreRequest, RagVectorStore } from './vector-store.ts';
-import type { RagStoreReply } from './vector-store.ts';
+import { handleRagStoreRequest } from './vector-store-protocol.ts';
+import type { RagStoreReply } from './vector-store-protocol.ts';
+import type { RagVectorStore } from './vector-store.ts';
 
 /**
  * The native RAG vector worker: shard parsing, float16 decoding and scoring

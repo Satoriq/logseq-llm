@@ -20,17 +20,17 @@ dependencies, lockfile or runtime installation.
 
 ## Layout
 
-| Folder | What it owns |
-| --- | --- |
-| `src/contracts/` | Ports and shared shapes: `GraphPort`, storage and lock, runtime identity/digest, provider catalog and lifecycle events, approval cards, audit receipts, tools, the browser engine's privacy snapshot |
-| `src/policy/` | Privacy rule grammar, the fail-closed visibility policy, Local/Cloud/None list normalization, hidden-reference redaction, banned-word matching |
-| `src/approvals/` | `ApprovalQueue` (card state machine with injected clock, IDs and events) and `ContentReview` (banned-word review) |
-| `src/tools/` | Tool contracts, `ToolRunner`, the privacy-filtered read-tool catalog and rendering, editor navigation tools, write-text and property-write helpers |
-| `src/graph/` | Normalized graph entities, EDN serialization, property grammar, query helpers, and `SdkGraphPort` (reads through Logseq's `DB.datascriptQuery`) |
-| `src/rag/` | The contextual chunker used by the browser note index |
-| `src/prompts/`, `src/memory/` | Custom-instruction and rule-override normalizers, memory-page parsing and prompt framing |
-| `src/observability/` | Content-free turn traces |
-| `src/shared/` | Small string helpers and local-model context math |
+| Folder                        | What it owns                                                                                                                                                                                                                                                                                                |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/contracts/`              | Ports and shared shapes: `GraphPort`, storage and lock, runtime identity/digest, provider catalog and lifecycle events, approval cards, audit receipts, tools, the browser engine's privacy snapshot, the Bridge event contract and its parser, and the chat, settings, Codex, API-key and Inbox wire types |
+| `src/policy/`                 | Privacy rule grammar, the fail-closed visibility policy, Local/Cloud/None list normalization, hidden-reference redaction, banned-word matching                                                                                                                                                              |
+| `src/approvals/`              | `ApprovalQueue` (card state machine with injected clock, IDs and events) and `ContentReview` (banned-word review)                                                                                                                                                                                           |
+| `src/tools/`                  | Tool contracts, `ToolRunner`, the privacy-filtered read-tool catalog and rendering, editor navigation tools, write-text and property-write helpers                                                                                                                                                          |
+| `src/graph/`                  | Normalized graph entities, EDN serialization, property grammar, query helpers, and `SdkGraphPort` (reads through Logseq's `DB.datascriptQuery`)                                                                                                                                                             |
+| `src/rag/`                    | The contextual chunker used by the browser note index                                                                                                                                                                                                                                                       |
+| `src/prompts/`, `src/memory/` | Custom-instruction and rule-override normalizers, memory-page parsing and prompt framing                                                                                                                                                                                                                    |
+| `src/observability/`          | Content-free turn traces                                                                                                                                                                                                                                                                                    |
+| `src/shared/`                 | Small string helpers and local-model context math                                                                                                                                                                                                                                                           |
 
 The Bridge reaches most of this through thin compatibility modules under `bridge/src/` (for example
 `bridge/src/policy/privacy-rules/index.ts`), so its import paths stayed stable while code moved here.

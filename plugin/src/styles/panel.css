@@ -1,0 +1,116 @@
+/* Logseq AI panel. Light mode follows Logseq; dark mode uses Claude Code's charcoal transcript style. */
+
+#lsai-panel {
+  /* Transcript uses the whole panel; replies retain a little right-side breathing room. */
+  --lsai-transcript-width: 100%;
+  --lsai-answer-width: 90%;
+  --lsai-user-width: 72%;
+
+  box-sizing: border-box;
+  display: flex;
+  container: lsai-panel / inline-size;
+  background: var(--lsai-bg);
+  color: var(--lsai-fg);
+  font-family: var(--lsai-user-font, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif);
+  font-size: var(--lsai-user-size, var(--lsai-font-14));
+  line-height: 1.5;
+  position: relative;
+  min-width: 0;
+  z-index: var(--lsai-z-panel);
+}
+html[data-theme='dark'] #lsai-panel {
+  color-scheme: dark;
+}
+#lsai-panel:focus {
+  outline: none;
+}
+#lsai-panel *,
+#lsai-panel *::before,
+#lsai-panel *::after {
+  box-sizing: border-box;
+}
+#lsai-panel.lsai-hidden {
+  display: none !important;
+}
+
+/* Right / left: a flex child of #app-container, full height, takes space instead of covering. */
+#lsai-panel.lsai-side-right,
+#lsai-panel.lsai-side-left {
+  flex: 0 0 var(--lsai-size, 420px);
+  width: var(--lsai-size, 420px);
+  height: 100vh;
+}
+#lsai-panel.lsai-side-right {
+  border-left: 1px solid var(--lsai-border);
+}
+#lsai-panel.lsai-side-left {
+  order: -1;
+  border-right: 1px solid var(--lsai-border);
+}
+/* Logseq's round "?" help button is fixed at the bottom right: move it left of the panel. */
+html.lsai-open-right .cp__sidebar-help-btn {
+  right: calc(var(--lsai-panel-size, 420px) + 16px) !important;
+}
+
+/* Keep clear of the macOS window buttons when the panel is on the left. */
+html.is-mac #lsai-panel.lsai-side-left .lsai-head,
+html.is-mac #lsai-panel.lsai-side-left .lsai-side {
+  padding-top: var(--lsai-space-40);
+}
+
+/* Top / bottom: float over the page at full width. */
+#lsai-panel.lsai-side-top,
+#lsai-panel.lsai-side-bottom {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  height: var(--lsai-size, 360px);
+  border: 1px solid var(--lsai-border);
+  border-radius: var(--lsai-radius-10);
+  box-shadow: var(--lsai-shadow-float);
+  z-index: var(--lsai-z-floating);
+}
+#lsai-panel.lsai-side-top {
+  top: 44px;
+}
+#lsai-panel.lsai-side-bottom {
+  bottom: 12px;
+}
+
+/* Resize handle on the inner edge. */
+#lsai-panel .lsai-resize {
+  position: absolute;
+  z-index: var(--lsai-z-resize);
+  background: transparent;
+}
+#lsai-panel .lsai-resize:hover {
+  background: var(--lsai-border);
+}
+#lsai-panel.lsai-side-right .lsai-resize {
+  left: -3px;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+}
+#lsai-panel.lsai-side-left .lsai-resize {
+  right: -3px;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+}
+#lsai-panel.lsai-side-top .lsai-resize {
+  bottom: -3px;
+  left: 0;
+  right: 0;
+  height: 6px;
+  cursor: row-resize;
+}
+#lsai-panel.lsai-side-bottom .lsai-resize {
+  top: -3px;
+  left: 0;
+  right: 0;
+  height: 6px;
+  cursor: row-resize;
+}

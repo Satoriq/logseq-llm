@@ -1,0 +1,67 @@
+/* Settings page: API keys, one row per provider. */
+.lsai-api-key-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lsai-space-8);
+}
+.lsai-api-key-row {
+  display: grid;
+  grid-template-columns: minmax(150px, 190px) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--lsai-space-6) var(--lsai-space-12);
+}
+@media (max-width: 560px) {
+  .lsai-api-key-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.lsai-api-key-name {
+  display: flex;
+  align-items: baseline;
+  gap: var(--lsai-space-8);
+  min-width: 0;
+  font-size: var(--lsai-font-13);
+  font-weight: 600;
+  color: var(--lx-gray-12, var(--rx-gray-12));
+}
+.lsai-api-key-state {
+  font-size: var(--lsai-font-12);
+  font-weight: 400;
+  color: var(--lx-gray-10, var(--rx-gray-10));
+}
+.lsai-api-key-state.is-set {
+  color: var(--lx-accent-11, var(--rx-gray-11));
+}
+.lsai-api-key-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--lsai-space-6);
+  min-width: 0;
+}
+.lsai-api-key-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: var(--lsai-space-3) var(--lsai-space-8);
+  background: var(--lx-gray-01, var(--rx-gray-01));
+  border: 1px solid var(--lx-gray-07, var(--rx-gray-07));
+  border-radius: var(--lsai-radius-5);
+}
+.lsai-api-key-input:focus {
+  border-color: var(--lx-accent-09, var(--rx-gray-09));
+  outline: none;
+}
+.lsai-api-key-placeholder {
+  visibility: hidden;
+}
+.lsai-api-key-status {
+  margin-top: var(--lsai-space-8);
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--lx-gray-11, var(--rx-gray-11));
+}
+.lsai-api-key-status:empty {
+  display: none;
+}
+.lsai-api-key-status.lsai-bad {
+  color: var(--ls-error-text-color, var(--lsai-settings-error));
+}

@@ -1,0 +1,194 @@
+/* The log scrolls; what's in it never shrinks. A long chat otherwise squeezed the running reply,
+   which hides its overflow, down to its border: one line and nothing else. */
+#lsai-panel .lsai-log > * {
+  flex-shrink: 0;
+}
+#lsai-panel .lsai-setup {
+  background: var(--lsai-bg2);
+  border-radius: var(--lsai-radius-8);
+  padding: var(--lsai-space-10) var(--lsai-space-12);
+  display: flex;
+  flex-direction: column;
+  gap: var(--lsai-space-6);
+}
+#lsai-panel .lsai-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--lsai-font-12);
+  overflow-wrap: anywhere;
+}
+#lsai-panel .lsai-setup .lsai-btn2 {
+  align-self: flex-start;
+  margin-top: var(--lsai-space-2);
+}
+
+#lsai-panel .lsai-msg {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+#lsai-panel .lsai-time {
+  align-self: flex-end;
+  margin: 0 var(--lsai-space-8) -10px 0;
+  font-size: var(--lsai-font-12);
+  color: var(--lsai-fg2);
+  font-variant-numeric: tabular-nums;
+}
+/* What you wrote: a box that stays at the top while you read the answer. */
+#lsai-panel .lsai-user {
+  position: sticky;
+  /* Past the log's own padding, or older text shows above it. */
+  top: -14px;
+  z-index: var(--lsai-z-sticky);
+  flex: 0 0 auto;
+  align-self: stretch;
+  background: var(--lsai-user);
+  border: 1px solid var(--lsai-border);
+  border-radius: var(--lsai-radius-9);
+  padding: var(--lsai-space-9) var(--lsai-space-12);
+  font-size: var(--lsai-font-15);
+  white-space: pre-wrap;
+  max-height: 104px;
+  overflow: hidden;
+}
+#lsai-panel .lsai-user.lsai-long {
+  cursor: pointer;
+  -webkit-mask-image: linear-gradient(to bottom, var(--lsai-mask-opaque) 62%, transparent);
+  mask-image: linear-gradient(to bottom, var(--lsai-mask-opaque) 62%, transparent);
+}
+#lsai-panel .lsai-user.lsai-long.lsai-open {
+  position: static;
+  max-height: none;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+/* An answer is a timeline: a dot for each thing it did, on one line, ending at what it says. */
+#lsai-panel .lsai-assistant {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  gap: var(--lsai-space-8);
+  padding-left: var(--lsai-space-20);
+}
+/* Only what just arrived: this class goes when the animation ends, or it would run again whenever a pane is rebuilt. */
+#lsai-panel .lsai-new {
+  animation: lsai-rise 0.22s var(--lsai-ease);
+}
+#lsai-panel .lsai-assistant .lsai-step,
+#lsai-panel .lsai-assistant .lsai-steps-head,
+#lsai-panel .lsai-assistant .lsai-card,
+#lsai-panel .lsai-assistant .lsai-changes-head,
+#lsai-panel .lsai-assistant > .lsai-body,
+#lsai-panel .lsai-assistant > .lsai-live,
+#lsai-panel .lsai-assistant > .lsai-notice,
+#lsai-panel .lsai-assistant > .lsai-error {
+  position: relative;
+}
+#lsai-panel .lsai-assistant .lsai-step::before,
+#lsai-panel .lsai-assistant .lsai-steps-head::before,
+#lsai-panel .lsai-assistant .lsai-card::before,
+#lsai-panel .lsai-assistant .lsai-changes-head::before,
+#lsai-panel .lsai-assistant > .lsai-body::before,
+#lsai-panel .lsai-assistant > .lsai-live::before,
+#lsai-panel .lsai-assistant > .lsai-notice::before,
+#lsai-panel .lsai-assistant > .lsai-error::before {
+  content: '';
+  position: absolute;
+  left: -18px;
+  top: 8px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--lsai-fg2);
+  z-index: var(--lsai-z-raised);
+}
+#lsai-panel .lsai-assistant > .lsai-body::before {
+  top: 9px;
+}
+/* The line: each row carries it down to the next. The answer itself ends it. */
+#lsai-panel .lsai-assistant .lsai-step::after,
+#lsai-panel .lsai-assistant .lsai-steps-head::after,
+#lsai-panel .lsai-assistant .lsai-card::after,
+#lsai-panel .lsai-assistant .lsai-changes-head::after,
+#lsai-panel .lsai-assistant > .lsai-body::after,
+#lsai-panel .lsai-assistant > .lsai-live::after,
+#lsai-panel .lsai-assistant > .lsai-notice::after,
+#lsai-panel .lsai-assistant > .lsai-error::after {
+  content: '';
+  position: absolute;
+  left: -17px;
+  top: 8px;
+  bottom: -12px;
+  width: 1px;
+  background: var(--lsai-border);
+}
+#lsai-panel .lsai-assistant .lsai-step.lsai-ok::before,
+#lsai-panel .lsai-assistant .lsai-card-applied::before {
+  background: var(--lsai-good);
+}
+#lsai-panel .lsai-assistant .lsai-step.lsai-fail::before,
+#lsai-panel .lsai-assistant .lsai-card-failed::before,
+#lsai-panel .lsai-assistant .lsai-card-aborted::before,
+#lsai-panel .lsai-assistant > .lsai-error::before {
+  background: var(--lsai-bad);
+}
+#lsai-panel .lsai-assistant .lsai-card:not(.lsai-done)::before {
+  background: var(--lsai-dot);
+  box-shadow: 0 0 0 0 var(--lsai-dot);
+  animation: lsai-ping 1.8s steps(16) infinite;
+}
+#lsai-panel .lsai-assistant .lsai-step.lsai-running::before,
+#lsai-panel .lsai-assistant > .lsai-live::before {
+  background: var(--lsai-mark);
+  animation: lsai-pulse 1.6s infinite;
+}
+@keyframes lsai-pulse {
+  0%,
+  40% {
+    opacity: 1;
+  }
+  50%,
+  90% {
+    opacity: 0.5;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes lsai-ping {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--lsai-dot) 70%, transparent);
+  }
+  45%,
+  100% {
+    box-shadow: 0 0 0 7px transparent;
+  }
+}
+@keyframes lsai-rise {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes lsai-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes lsai-slide {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}

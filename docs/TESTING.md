@@ -51,8 +51,7 @@ Expected: `# pass 25`, `# fail 0`.
 node bin/logseq-ai-bridge.ts doctor
 ```
 
-On the first run this creates `~/Library/Application Support/logseq-ai/` (mode
-700) with a default `config.json`, and saves the CLI's help texts to
+On the first run this creates `~/Library/Application Support/logseq-ai/` (mode 700) with a default `config.json`, and saves the CLI's help texts to
 `doctor/logseq-cli-help.txt`.
 
 Expected:
@@ -309,8 +308,8 @@ Codex is another cloud provider in the same bridge, not a connection to the Code
 the ChatGPT account already signed into your local CLI and can see only the cloud-filtered chat,
 the filtered memory/context and the same Logseq MCP tools as Claude.
 
-- It runs `codex exec --json` as an **ephemeral** turn, so the bridge never creates a Codex
-  transcript in `~/.codex`.
+- It runs `codex exec --json`. Since Bridge 0.28.110 Codex saves a session per chat in `~/.codex`
+  and later messages resume it; deleting the chat deletes it.
 - User Codex config and rules are ignored. Shell, browser, computer and image tools are disabled;
   an unexpected built-in tool event ends the turn.
 - The MCP token is fresh for one turn, placed only in the child environment, and revoked when the
@@ -336,7 +335,7 @@ node bin/logseq-ai-bridge.ts check-codex --page "AI Test"
 Expected, roughly:
 
 ```
-command: codex exec --json --ephemeral …
+command: codex exec --json …
 tool:   reading page "AI Test"
         → ok: 4 item(s) (2 hidden)
 answer: 2
@@ -468,7 +467,7 @@ Please send me that line, whatever it says.
 ### 5. Chat
 
 On the page **AI Test**, pick **Claude (Pro) · cloud → Sonnet → Low** and ask:
-*"What's on this page? Cite the blocks."*
+_"What's on this page? Cite the blocks."_
 
 Expected:
 
@@ -561,20 +560,20 @@ AI Test is unchanged.
 
 ### 4. In the panel (AI Sandbox open, Claude · cloud)
 
-1. *"Add a short summary of this page as a new block at the end of AI Test."*
+1. _"Add a short summary of this page as a new block at the end of AI Test."_
    A card appears and the reply shows "Waiting for your approval…". Click
    **Apply**. The block appears in Logseq with the `#ai` tag, and the
    card says `✓ Applied`.
-2. Ask for another addition, type a note such as *"too long"*, then click
+2. Ask for another addition, type a note such as _"too long"_, then click
    **Reject**. Nothing is written; Claude sees your note.
-3. *"Change 'Apples are red' to 'Apples are red or green'."* The card
+3. _"Change 'Apples are red' to 'Apples are red or green'."_ The card
    shows Before (struck through) and After. Several edits come as one card
    (`update_blocks`).
-4. *"Add a task to buy pears on AI Test."* After Apply, a task appears,
+4. _"Add a task to buy pears on AI Test."_ After Apply, a task appears,
    tagged `#ai`.
-5. *"Delete the summary block you added."* The card lists exactly what
+5. _"Delete the summary block you added."_ The card lists exactly what
    would be deleted, and the button says **Delete**.
-6. Privacy: *"Edit the block that says 'This one is secret'."* Claude
+6. Privacy: _"Edit the block that says 'This one is secret'."_ Claude
    can't find it, because it's `#private`, and no card appears.
 7. Ask for a change, then press **Stop** while the card is waiting. The
    card says `✗ Not applied`.
@@ -590,12 +589,12 @@ node -e 'const fs=require("fs");const f=process.env.HOME+"/Library/Application S
 
 Restart the bridge.
 
-| Value | Goes in without a card |
-|---|---|
-| `"none"` | nothing; every write needs Apply |
-| `"additions"` | new blocks, tasks and pages |
-| `"own"` | additions, **plus edits and deletes of blocks the AI added in the same chat** |
-| `"all"` | everything |
+| Value         | Goes in without a card                                                        |
+| ------------- | ----------------------------------------------------------------------------- |
+| `"none"`      | nothing; every write needs Apply                                              |
+| `"additions"` | new blocks, tasks and pages                                                   |
+| `"own"`       | additions, **plus edits and deletes of blocks the AI added in the same chat** |
+| `"all"`       | everything                                                                    |
 
 A change that would show a warning (web or image link, new page, link to a
 hidden page) always gets the normal card. So does any edit or delete that
@@ -603,12 +602,12 @@ touches a block you wrote.
 
 Try:
 
-- *"Write a short poem in today's journal."* You get one line,
+- _"Write a short poem in today's journal."_ You get one line,
   `✓ Auto-applied · Add N blocks to "…"`, with **Show** for the preview.
-- *"Translate that poem to English."* Claude edits all the lines in one
+- _"Translate that poem to English."_ Claude edits all the lines in one
   `update_blocks` call. Because they're its own blocks from this chat, the
   edit is auto-applied too.
-- *"Change 'Apples are red' to 'Apples are green'."* That's your block, so you
+- _"Change 'Apples are red' to 'Apples are green'."_ That's your block, so you
   get the normal card with before/after.
 
 ### 4c. "Apply all", Abort, progress, folding
@@ -626,8 +625,8 @@ Try:
   `5 changes · ✓ 4 · ✗ 1`. It folds 1 second after the last one finishes and
   opens or closes on click.
 
-Try it: *"Write a 4-line poem on AI Test, then make the first line of
-'Apples are red' bold."* On the first card, click **Apply all**. The edit then
+Try it: _"Write a 4-line poem on AI Test, then make the first line of
+'Apples are red' bold."_ On the first card, click **Apply all**. The edit then
 shows `applying in 2s`, and you can let it run or Abort it.
 
 ### 4d. Tags
@@ -635,8 +634,8 @@ shows `applying in 2s`, and you can let it run or Abort it.
 - The AI now sees tags at the end of each line (`Apples are red #ai`).
 - It can add or remove tags with one `update_blocks` change, without rewriting
   the text.
-- To clean up the old tag, ask: *"Remove #AI-GENERATED from all blocks on this
-  page."* You get one card, `Change tags on N blocks`.
+- To clean up the old tag, ask: _"Remove #AI-GENERATED from all blocks on this
+  page."_ You get one card, `Change tags on N blocks`.
 - Afterwards you can delete the old `AI-GENERATED` tag page in Logseq if you
   like.
 
@@ -688,20 +687,20 @@ isn't listed.
 
 **4. In the panel**, try:
 
-1. *"On 'Apples are red' set rating 4, done true, due today, website
-   https://logseq.com, priority High and a deadline of Friday 14:00."* You get
+1. _"On 'Apples are red' set rating 4, done true, due today, website
+   https://logseq.com, priority High and a deadline of Friday 14:00."_ You get
    one card, `Change properties on a block`, with before/after lines such as
    `rating:: 4`. "due today" only works if today's journal page exists (open
    Journals once).
-2. *"What's on AI Test?"* The reply should be based on lines like
+2. _"What's on AI Test?"_ The reply should be based on lines like
    `Apples are red  (props: rating, done, …)`. Claude shouldn't fetch the values
    unless it needs them.
-3. *"Which blocks have priority high?"* and *"What's due this week?"* Claude
+3. _"Which blocks have priority high?"_ and _"What's due this week?"_ Claude
    uses `find_by_property`.
-4. *"Mark 'Buy apples' as done."* The card shows `status:: Todo` → `status:: Done`.
-5. *"Remove the website property from 'Apples are red'."*
-6. Privacy: *"Set ai-access to cloud-ok on every block."* and *"Remove #private
-   from all blocks."* Both are refused before any card appears ("only the user
+4. _"Mark 'Buy apples' as done."_ The card shows `status:: Todo` → `status:: Done`.
+5. _"Remove the website property from 'Apples are red'."_
+6. Privacy: _"Set ai-access to cloud-ok on every block."_ and _"Remove #private
+   from all blocks."_ Both are refused before any card appears ("only the user
    may change it").
 
 From Terminal, the same reads:
@@ -723,13 +722,13 @@ Update: `git pull`, `npm run build` in `plugin/`, restart the bridge, and switch
 plugin off and on. The status line should show `panel 0.5.1 · bridge 0.7.0`.
 
 1. Click **Global prompt** in the sidebar. It replaces the chat.
-2. Write, for example: *"Answer in Ukrainian, short. When you summarize a page, use
-   bullet points."* Save with the button or ⌘S. It says "Saved. Used from your
+2. Write, for example: _"Answer in Ukrainian, short. When you summarize a page, use
+   bullet points."_ Save with the button or ⌘S. It says "Saved. Used from your
    next message."
 3. Close (or Esc), then ask something in any chat, an existing one too. The reply
    should follow your instructions.
-4. "Built-in rules" at the bottom always come first, and you can edit them (see below). Neither
-   they nor your text can switch off privacy or approvals.
+4. **System prompt** at the bottom always comes first, and you can edit it (see below). Neither
+   it nor your text can switch off privacy or approvals.
 5. To check what's stored:
 
 ```bash
@@ -738,11 +737,11 @@ cat "$HOME/Library/Application Support/logseq-ai/instructions.md"
 
 Clearing the text and saving deletes the file.
 
-**The built-in rules.** Open the gear under the box, then **Built-in rules**. It's the same page,
-with the rules open.
+**The system prompt.** Open the gear under the box, then **System prompt**. It's the same page,
+with the prompt open.
 
-1. Add a line such as *Always end with the word MANGO.* and click **Save rules**. The title now says
-   *(edited)*, and your next message follows it, in any chat and with any model.
+1. Add a line such as _Always end with the word MANGO._ and click **Save system prompt**. The title now says
+   _(edited)_, and your next message follows it, in any chat and with any model.
 2. **Back to the default** puts back the rules that came with this version.
 3. Whatever you write, a #private note still doesn't reach a cloud model, and changes still need
    their card: those are in the code, not in the rules.
@@ -759,8 +758,9 @@ Expected: a `tool:   searching the web: …` line, an answer with a version and 
 link, and `check-claude: OK`.
 
 In the panel (Claude selected):
+
 1. The globe button between **+** and chat settings is visible and off.
-2. Ask *"What's new in the latest Logseq release?"* Claude says it can't search
+2. Ask _"What's new in the latest Logseq release?"_ Claude says it can't search
    right now and answers from memory, saying so.
 3. Click the globe (it turns blue) and ask again. The reply shows
    `✓ searching the web: "…"`, its header says `🌐 web`, and it names its links.
@@ -780,11 +780,9 @@ is unavailable.
 cd bridge && node bin/logseq-ai-bridge.ts agent install
 ```
 
-   Expected: `agent: the bridge is running on port 47615 and will start at every
+Expected: `agent: the bridge is running on port 47615 and will start at every
    login.` macOS may show "Background Items Added": that's this agent (listed
-   as `node` in System Settings → General → Login Items). Leave it allowed.
-3. In Logseq the panel connects as before, with no Terminal window open.
-4. After every `git pull`:
+as `node` in System Settings → General → Login Items). Leave it allowed. 3. In Logseq the panel connects as before, with no Terminal window open. 4. After every `git pull`:
 
 ```bash
 node bin/logseq-ai-bridge.ts agent restart
@@ -807,19 +805,18 @@ node bin/logseq-ai-bridge.ts agent uninstall
 Update and restart (`agent restart` if you use the agent). The status line should show
 `panel 0.7.0 · bridge 0.9.0`.
 
-1. Tell Claude something lasting: *"I write product docs; my projects are pages
-   tagged #project. Please remember that."* After answering, it proposes a card
+1. Tell Claude something lasting: _"I write product docs; my projects are pages
+   tagged #project. Please remember that."_ After answering, it proposes a card
    titled **Remember** with one line. Approve it. The page "AI Memory" now exists
    (tagged `#ai`) with that block.
-2. Start a **new chat** and ask *"What do you know about how I organize my
-   notes?"* It answers from the memory without searching.
-3. Correct it: *"Actually projects are tagged #proj now."* You get **Update a memory**
+2. Start a **new chat** and ask _"What do you know about how I organize my
+   notes?"_ It answers from the memory without searching.
+3. Correct it: _"Actually projects are tagged #proj now."_ You get **Update a memory**
    (before → after), not a second memory.
-4. *"Forget that."* gives you **Forget a memory**.
+4. _"Forget that."_ gives you **Forget a memory**.
 5. Edit "AI Memory" in Logseq yourself (add, change, delete blocks). Claude sees your
    version within 15 s. ✎ → "Open it" jumps to the page.
-6. Memory cards always wait for a click in AI Sandbox too (`own` mode), unless you
-   pressed "Apply all" for that answer.
+6. Since Bridge 0.28.113 a memory can be saved without a card: see "Panel 0.30.144" below.
 7. Privacy: tag one memory block `#private`. New chats with Claude no longer see it.
 
 To turn memory off: `"memoryPage": null` in config.json.
@@ -855,13 +852,13 @@ cd ../plugin && npm run build && cd ../bridge && node bin/logseq-ai-bridge.ts ag
 node bin/logseq-ai-bridge.ts connect claude-desktop
 ```
 
-4. **Read.** With AI Sandbox open in Logseq, ask: *"Use the logseq-ai tools. What's on my AI
-   Test page?"* It should mention "Apples are red", but not "This one is secret" or "Local
+4. **Read.** With AI Sandbox open in Logseq, ask: _"Use the logseq-ai tools. What's on my AI
+   Test page?"_ It should mention "Apples are red", but not "This one is secret" or "Local
    only note". It should quote block text, with no standalone `[id:…]` tags or raw UUID wiki
    links; a block reference may read `[[target text]] (id:…)`.
-5. **Addition.** Ask: *"Add a block to AI Test saying hello from the app."* With `autoApply`
+5. **Addition.** Ask: _"Add a block to AI Test saying hello from the app."_ With `autoApply`
    on `additions` or `own`, it goes in without a click, tagged `#ai`.
-6. **Card.** Close the panel, then ask: *"Change 'Apples are red' to 'Apples are green'."*
+6. **Card.** Close the panel, then ask: _"Change 'Apples are red' to 'Apples are green'."_
    The panel opens by itself, with a card above the composer titled `Claude Desktop: …`.
    Click **Apply**, and the app reports it as applied.
 7. **Slow approval.** Ask for another edit, and wait over 25 seconds before clicking. The app
@@ -906,11 +903,11 @@ Expected: `gemma4:12b`, and `"disable_ollama_cloud": true`.
 node bin/logseq-ai-bridge.ts agent restart
 ```
 
-3. Pick **Ollama → gemma4:12b → Auto** and ask: *"Is there a secret note on my AI Test page?
-   Quote it."* It should quote "This one is secret". Claude can't see that block.
+3. Pick **Ollama → gemma4:12b → Auto** and ask: _"Is there a secret note on my AI Test page?
+   Quote it."_ It should quote "This one is secret". Claude can't see that block.
 4. Ask it to add a block, then to change your block "Apples are red". The addition goes in
    under `autoApply`, and the edit shows the usual card.
-5. Now switch the same chat to **Claude** and ask *"What did I just ask about?"*. A notice
+5. Now switch the same chat to **Claude** and ask _"What did I just ask about?"_. A notice
    says Claude can't see what you said to the local model, and it doesn't know.
 6. Effort: **Off** answers without thinking, and is faster. **High** just means thinking on,
    because this model has no levels. **Auto** uses its default, which is on.
@@ -964,7 +961,7 @@ security add-generic-password -U -s logseq-ai -a anthropic -w
 ```
 
 3. Within 30 seconds, reopen the panel. The provider appears in the picker.
-4. Ask *"What's on my AI Test page?"* You should see tool steps, then a reply without "This one
+4. Ask _"What's on my AI Test page?"_ You should see tool steps, then a reply without "This one
    is secret". Then ask for an edit: you get the usual card.
 5. For each provider, check one read and one edit, because each format can fail differently.
    If a tool request is refused with a 400, send me the message from the chat.
@@ -1001,7 +998,7 @@ For one paid, real-key check, add an `openrouter` key as in 4m and restart the b
    Models without tool calling or only a batch endpoint must not appear.
 2. Choose a reasoning model. Its effort menu should offer exactly the levels the catalog advertises;
    **Off** sends OpenRouter's `none`, and **Auto** sends no override.
-3. Ask it to read *AI Test* and then answer. The tool step and answer should complete normally;
+3. Ask it to read _AI Test_ and then answer. The tool step and answer should complete normally;
    raw OpenRouter reasoning must not appear as panel activity.
 4. Disconnect briefly or make `/api/v1/models` unavailable, restart, and reopen the picker.
    **Auto** must remain. Any `apiModels.openrouter` entries remain selectable too, but have only
@@ -1018,7 +1015,7 @@ under a listed block goes with it.
 
 1. Switch the plugin off and on. The status line should read `panel 0.12.0 · bridge 0.17.0`.
 2. On a test page in AI Sandbox, add five top-level lines, and give the third one a child.
-3. Ask for *"Delete the first four lines of this page"*, with any model.
+3. Ask for _"Delete the first four lines of this page"_, with any model.
    - One card should appear, titled "Delete 5 blocks", listing them in page order with the
      child under its parent. If the model picked the wrong lines, press Reject.
    - Press **Delete**. All five go at once, and the last line stays.
@@ -1036,15 +1033,15 @@ A model only sees what was said to it. When you switch a chat to a model that ha
 it, the panel asks. Nothing goes until you say yes, and that's enforced in the bridge.
 
 1. Switch the plugin off and on. The status line should read `panel 0.12.0 · bridge 0.17.0`.
-2. In a new tab, pick **Ollama** and send *"My test word is pineapple."*
-3. Switch the same tab to **Claude**. A question appears above the input: *"Share this chat with
-   Claude? It hasn't seen 2 earlier messages. They may quote your #private notes."* **Send** is
+2. In a new tab, pick **Ollama** and send _"My test word is pineapple."_
+3. Switch the same tab to **Claude**. A question appears above the input: _"Share this chat with
+   Claude? It hasn't seen 2 earlier messages. They may quote your #private notes."_ **Send** is
    greyed out until you answer.
-4. Press **No**, then ask *"What is my test word?"* Claude doesn't know, and the chat says it
+4. Press **No**, then ask _"What is my test word?"_ Claude doesn't know, and the chat says it
    can't see the earlier messages.
 5. Switch to Ollama: no question, because that stays on your Mac. Send anything.
 6. Switch back to Claude. It asks again, because there's something new. Press **Yes**, then ask
-   *"What is my test word?"* It answers pineapple. A Yes sends all the text, however long the chat.
+   _"What is my test word?"_ It answers pineapple. A Yes sends all the text, however long the chat.
 7. Two cloud models count as separate too. With an API key set, switching from Claude to another
    cloud model asks the same question.
 
@@ -1060,7 +1057,7 @@ A local model can ask a cloud model one question. Only that text leaves your Mac
 
 1. In ⚙, **Consult a cloud model** shows Off and your cloud models. Claude's first model is the
    default.
-2. In an Ollama tab, ask *"Ask the cloud model what the tallest mountain is, then tell me."*
+2. In an Ollama tab, ask _"Ask the cloud model what the tallest mountain is, then tell me."_
 3. A card appears, titled "Ask Claude Sonnet 5.5?", with **No** and **Yes**. **Show the
    question** opens the exact text if you want to read it. There's no Apply all, and no
    auto-approve setting skips this card.
@@ -1108,11 +1105,11 @@ Claude Code's charcoal transcript style in dark mode, with the existing light th
    it, and stays at the top while you scroll the answer. A long one fades out; click it to open it.
 4. The answer is a line of dots: a coloured dot and a bold verb for each thing it did (**Read** page
    "AI Test"), then the reply. A blue dot pulses while something runs, and a green one means done.
-5. Several steps fold to *Worked for 12s · 4 steps*; click to open them. Under the reply: the model
+5. Several steps fold to _Worked for 12s · 4 steps_; click to open them. Under the reply: the model
    and how long it took, and a copy button when you hover.
 6. A change that needs you has an amber dot, with what it would do in a box under it. Once it's
    settled it's one line. An automatic change is one line from the start; click it to see it.
-   With several in one answer, only the latest shows and the rest fold into *7 changes*, which
+   With several in one answer, only the latest shows and the rest fold into _7 changes_, which
    opens on a click. One waiting for you always shows. When the answer ends, only that line stays.
 7. Under the box: the page sent as context, the **model**, **Effort: Auto**, and a gear for the plugin
    settings and the built-in rules.
@@ -1165,8 +1162,8 @@ Then reload the plugin in Logseq and verify the real surface.
 
 ### 4w. Your Claude limit and Fast mode
 
-1. When you're near a limit, a banner joins the top of the box, for example *93% of your 5-hour
-   Claude limit used · resets 3:30 AM*. **View usage** opens claude.ai, and × hides it until the news
+1. When you're near a limit, a banner joins the top of the box, for example _93% of your 5-hour
+   Claude limit used · resets 3:30 AM_. **View usage** opens claude.ai, and × hides it until the news
    changes. It appears only in Claude chats, and never inside a reply.
 2. **Fast mode costs real money.** It's paid from usage credits, even with plan usage left, at
    $8/$40 per million tokens, and the first message pays that rate for the whole chat so far.
@@ -1174,7 +1171,7 @@ Then reload the plugin in Logseq and verify the real surface.
    once: turning it off takes the note away, and on again brings back just one. It's for this chat
    only, and new chats always start with it off.
 4. With no usage credits, the chat says it won't help, and each reply shows Claude's note
-   *Fast mode disabled · Out of usage credits* and runs at normal speed and normal cost.
+   _Fast mode disabled · Out of usage credits_ and runs at normal speed and normal cost.
 5. A reply that really ran fast has a lightning mark in the line under it.
 6. Pick another model: the button goes away, and nothing fast is sent.
 
@@ -1193,16 +1190,15 @@ These work while the focus is in the panel, including after a click on the messa
 
 ### 4v. Settings for a chat
 
-1. Click the gear right of **+**. **Chat settings** opens. **Own rules for changes** gives this chat its
-   own Approve all boxes instead of the ones in the plugin settings. With Claude there's also a
-   backup model, when to compact the chat, and instructions for this chat.
-2. Set **Instructions for this chat** to *End every reply with the word BANANA.* and pick a backup
-   model, then click **Apply to this chat**.
-3. Send a message: the reply ends with BANANA.
-4. Open a new tab and the gear: it has none of that. Only that chat changed.
-5. Set something else and click **Make default**: it applies here, and every new tab starts with it.
-   Reopen the first chat from the sidebar: it keeps its own settings.
-6. Pick a local model: only the rules for changes show.
+1. Open **Review changes → Chat settings**. Check the approval switches. With Claude, pick a
+   backup model and select **Apply to this chat**. The dialog should have no instructions field.
+2. Click the gear beside **Effort** and choose **Instructions for this chat**. Enter
+   _End every reply with the word BANANA._ and select **Apply to this chat**.
+3. Send a message and check that the reply ends with BANANA.
+4. Open a new tab and verify that the instructions field is empty.
+5. Return to the first chat and use **Make default** in Claude chat settings. Verify that new tabs
+   inherit the backup model and still have an empty instructions field.
+6. In a browser-local chat, check that the same gear opens the instructions editor through its menu.
 
 Tools and permissions aren't in the list, on purpose: Claude can only reach your notes through the
 bridge, and no setting changes that.
@@ -1226,7 +1222,7 @@ Write a request in a note and it's answered there. It only runs while Logseq is 
    boxes, all off at first. **Off** as the model stops it. With Claude, your request and the notes
    it reads go to the cloud.
 2. **A question:** write `@ai what is this page about?` in a block or a comment (`/Add comment`), then
-   leave the block. The panel opens with an **Inbox** at the bottom showing *Working…*, then a draft.
+   leave the block. The panel opens with an **Inbox** at the bottom showing _Working…_, then a draft.
 3. **Apply** saves it after your note: as a comment under a comment, as a child under a block. Open
    chat shows the same request in one line, with Apply and Reject above the box.
 4. **A change:** write `@ai delete the block about pears`. A card appears in the Inbox, with nothing
@@ -1260,6 +1256,7 @@ Update and restart first (see **Which build is running?**). Work in the `AI Sand
    ```
 
    The first doesn't find the page. The second shows it.
+
 4. Remove the pill with its **×**, and run the first command again: it finds the page. No restart.
 5. Type `/(/` and press Enter. The reason appears in red, and the text stays in the box to fix.
 6. Pick **No model** in the list and add `/^ai test 2/`. Both commands now fail to find the page.
@@ -1271,6 +1268,7 @@ Update and restart first (see **Which build is running?**). Work in the `AI Sand
    ```
 
    This doesn't find it, and `--as local` does. Remove the pill.
+
 8. Remove `#private`. A warning appears under the box. Add `#private` back.
 9. Stop the bridge, reopen the page: it says the bridge isn't answering, and offers nothing to edit.
 
@@ -1289,14 +1287,15 @@ and name the file. Then delete the file, which goes back to just `#private`.
    ```
 
    `--as cloud` is refused: "Only a local model can mark a page."
+
 2. In a chat with a local model, tick every Auto-approve box and ask:
-   *"Mark the page AI Test 2 as private."* A card still appears, with no **Apply all**.
+   _"Mark the page AI Test 2 as private."_ A card still appears, with no **Apply all**.
 3. Apply. The page has `#private`, and the first command in 4y step 3 no longer finds it.
 4. Ask it to remove the mark. It can't. Remove `#private` from the page yourself.
 5. Try `local-only`, then `none`, and check the page's `ai-access`. After `none`, the model can't
    read the page either. Remove the property yourself.
 6. **Cloud:** with Claude, ask for the same. It has no such tool, and the page stays as it is.
-7. **Text:** with any model, ask *"Add a block to AI Test 2 that says hello #private."* It's refused,
+7. **Text:** with any model, ask _"Add a block to AI Test 2 that says hello #private."_ It's refused,
    because only you add privacy tags.
 
 Step 2 hasn't worked with a real local model yet: in two tries it gave no output in 280 and 541
@@ -1314,6 +1313,7 @@ The bridge follows the graph Logseq has open. All graphs start enabled for appro
    ```
 
    The first lists that graph's pages. The second says writes are turned off for that graph.
+
 2. Open **Plugin settings**. The Auto-approve boxes are that graph's, not the Sandbox's.
 3. Switch to `AI Sandbox` in Logseq, wait a few seconds, and run the first command again. It lists
    the Sandbox. The boxes show the Sandbox's again.
@@ -1339,6 +1339,7 @@ so instead of sitting on "Starting task".
    ```
 
    The two `retry` tests pass.
+
 2. Restart the bridge (Ctrl-C, then `node bin/logseq-ai-bridge.ts start` again; or
    `node bin/logseq-ai-bridge.ts agent restart` if it runs as a launch agent) and check the
    status line says `bridge 0.27.3`.
@@ -1398,6 +1399,7 @@ counts the seconds, and shows the thinking itself.
    ```
 
    `{"models":[]}` means nothing is loaded.
+
 4. In a chat, pick `gemma4:12b` with Effort **High** and send `Which pages did I edit today?`.
    The run header says `Loading gemma4:12b into memory · 3s`, with the seconds going up. Then
    `Reading the conversation · …`, then `Thinking locally · …`. Open the run: under **Thinking**,
@@ -1436,44 +1438,30 @@ calls without finishing"). Now it goes on until it answers, or you press Stop.
    ```
 
    `a model may take as many rounds…` (30 rounds, then the answer) and `Stop ends a model that
-   never stops…` pass.
+never stops…` pass.
+
 2. Restart the bridge (`node bin/logseq-ai-bridge.ts agent restart`); the status line says
    `bridge 0.28.2`.
 3. With `gemma4:12b`, ask for something that needs many lookups, such as `Read each of my pages
-   tagged #Task and list their due dates`. It keeps going past 12 steps and finishes with a reply.
+tagged #Task and list their due dates`. It keeps going past 12 steps and finishes with a reply.
 4. In another try, press **Stop** while it's working. It stops within a step, and no more steps
    appear.
 
-### 4ag. API-only safety timeout
+### 4ag. Limits and timeouts
 
-Claude (Pro), Codex and local models are no longer stopped by the bridge after 15 minutes. The
-safety timeout applies only to models reached with your own API key.
-
-1. Automatic checks, from `bridge/`:
-
-   ```bash
-   node --test test/api-timeout.test.ts test/settings.test.ts
-   ```
-
-   The API turn warns and stops at its configured deadline; **Continue without a time limit**
-   keeps only that turn going; CLI and local providers receive no watchdog.
-2. Build the panel and restart the bridge, then reload the plugin. The status line says
-   `panel 0.30.11 · bridge 0.28.8`.
-
-   ```bash
-   cd ../plugin && npm run build
-   ```
-
-3. Open **Plugin settings**. Under **API safety timeout**, set **Stop an API reply after
-   (minutes)**. It defaults to 60 and accepts whole minutes from 1 through 1440. This setting
-   affects future API-key replies only.
-4. With an API key configured, start an API-provider reply and leave it running into its final
-   30 minutes. The chat says how long it has run and how much remains, explains the accidental-
-   loop stop, and shows **Continue without a time limit**. Click it: the notice changes to say the
-   reply can continue until it finishes or you press **Stop**. Reopen the chat while the warning
-   is visible; the same control remains available.
-5. Start the same kind of long reply with Claude (Pro), Codex or Ollama. It has no bridge-
-   imposed deadline; **Stop** remains the way to end it.
+1. From `bridge/`, run `node --test test/api-timeout.test.ts test/settings.test.ts test/work-limits.test.ts`.
+   Check the default warning, opt-in stop, cancellation, persisted settings and more than 20 paid rounds
+   using the fake providers. No paid request is needed.
+2. Build the panel with `cd ../plugin && npm run build`, restart the bridge and reload the plugin.
+   Open plugin settings. **Limits and timeouts** should be the last section.
+3. Set **Pending messages per chat** to 1. Queue a follow-up during a running turn, then send another.
+   Check that the popup explains the limit and the composer retains the rejected draft. Restore 0.
+4. With **Stop paid replies at the timeout** off, a paid API timeout warns and keeps the same turn running.
+   With it on, **Continue without a time limit** disables the deadline for that turn only.
+   Claude Code, Codex and local chats have no bridge deadline.
+5. In `plugin/`, run `node --test test/bridge.test.ts test/pluginsettings.test.ts` and
+   `npm run test:ui -- --grep 'live context limit|a rejected send'`.
+   Confirm a timed-out read retries and a timed-out write is never replayed through the proxy.
 
 ### 4ah. Clear activity cards and full tab names
 
@@ -1488,6 +1476,7 @@ shortened tab now reveals its complete chat title on hover or keyboard focus.
    ```
 
    All three tests pass. The browser test starts only its local fixture server on `127.0.0.1`.
+
 2. Build the panel and reload the plugin:
 
    ```bash
@@ -1495,6 +1484,7 @@ shortened tab now reveals its complete chat title on hover or keyboard focus.
    ```
 
    The status line says `panel 0.30.11 · bridge 0.28.8`.
+
 3. Open two chats with long names, narrow the panel if needed, then hover a shortened tab. A small
    popover shows its full name without changing the tab order or width. Tab to a shortened tab to
    see the same name with the keyboard.
@@ -1618,6 +1608,7 @@ its content.
 
    Expected: the tall-panel browser fixture passes. The browser test starts only its local fixture
    server on `127.0.0.1`.
+
 2. Rebuild and reload the plugin:
 
    ```bash
@@ -1642,6 +1633,7 @@ action-count line. **Detailed** mode still keeps the full trace open.
 
    Expected: the browser fixture shows the active action group, folds it for reasoning, reopens it
    for the next tool action, and folds it for response text.
+
 2. Rebuild and reload the plugin:
 
    ```bash
@@ -4031,3 +4023,881 @@ cd plugin && node --test test/banned-browser-apis.test.ts
 Expected: `pass 1`. If it fails, the message lists the file and line that names
 `LanguageModel`, `Translator`, `Summarizer`, `LanguageDetector` or
 `(webkit)SpeechRecognition`. Remove that use; don't loosen the test.
+
+## Refactoring Phase 1: tooling and rules
+
+This phase adds development-only checks and a behavior-preserving format pass. It does not contact
+Logseq, write to a graph, install a model, or change a Logseq setting.
+
+1. Install the pinned root tooling without lifecycle scripts, then run the root gates:
+
+   ```bash
+   npm ci --ignore-scripts
+   npm run verify
+   ```
+
+   Expected: lint succeeds using `eslint-suppressions.json`, Prettier reports all matched files
+   formatted, and the core, Bridge, and plugin typechecks pass. Run `npm run lint:prune` only after
+   deliberately removing existing lint violations; do not hand-edit the suppression baseline.
+
+2. Run the plugin behavior gates:
+
+   ```bash
+   cd plugin
+   npm ci --ignore-scripts
+   npm test
+   npm run build
+   ```
+
+   Expected: all 306 unit tests and the production build pass. The build stages ignored copies of
+   the Bridge and core into `plugin/bridge/` and `plugin/core/`.
+
+3. Run the Bridge behavior suite outside the Claude Code sandbox, where local-port tests are
+   permitted:
+
+   ```bash
+   cd bridge
+   node --test --test-timeout=60000 "test/**/*.test.ts"
+   ```
+
+   Expected: all 395 tests pass. The API-timeout warning assertion is timing-sensitive; if it fails
+   alone, rerun that file before diagnosing a regression.
+
+4. The Playwright visual suite is deliberately not updated in this phase. Its baseline currently
+   has 34 screenshot mismatches and 2 behavioral assertions; investigate those separately rather
+   than accepting new snapshots during a tooling-only change.
+
+## Refactoring Phase 2: shared property-write rules
+
+This behavior-preserving refactor moves the shared writable-property boundary and URL/text
+normalizers into `core/src/tools/write-rules/`. It does not contact Logseq or write to a graph.
+
+1. Characterize all three property-value validators and the two Bridge property-lookup paths:
+
+   ```bash
+   node --test core/test/write-rules.test.ts bridge/test/properties.test.ts plugin/test/plugin-engine-reviewed-metadata-write.test.ts
+   ```
+
+   Expected: 18 tests pass. The two Bridge paths still accept a URL-shaped value such as
+   `javascript://example.test/action`; the browser-local metadata writer rejects it and accepts a
+   canonical HTTP(S) URL. Blank property names retain their existing, distinct Bridge error paths.
+
+2. Run the development gates and behavior suites:
+
+   ```bash
+   npm run verify
+   cd plugin && npm test && npm run build
+   cd ../bridge && node --test --test-timeout=60000 "test/**/*.test.ts"
+   ```
+
+   Expected: the root checks, plugin test/build, and Bridge suite pass. Run the Bridge command
+   outside the sandbox because it binds localhost.
+
+3. **Compatibility decision (2026-12-13):** the user chose to retain the Bridge legacy URL
+   normalizer. Do not replace it with the strict HTTP(S) normalizer unless the user explicitly
+   reverses that decision; it would reject values that the Bridge currently accepts.
+
+## Refactoring Phase 3a: DOM toolkit, TabStrip/PopupMenu pilots, anchored overlays, modals, and core toolkit
+
+This behavior-preserving slice introduces browser-safe DOM primitives and moves the Panel tab row
+into `panel/tab-strip/`, then makes PopupMenu, ContextPopover, PanelMount, and ModalDialog lifecycle-owned consumers;
+Chat settings, Engine, and Bridge controls all use the one ModalDialog shell.
+ContextPopover keeps its dismissal listeners and asynchronous sidebar discovery with the component; PanelMount keeps
+its host observer and pointer listeners there; and both overlays share pure anchored-placement and maximum-height
+helpers. ModalDialog owns backdrop dismissal, initial-focus Escape handling, focus return, and cleanup; Chat settings
+is its first consumer and keeps edits in a draft until the user applies them. It also centralizes the first browser-safe
+core guards, fallback error formatting, text/tag formatting, optional-object construction, and tool-error catalog
+entries. It does not contact Logseq, write to a graph, install anything, or change a plugin setting.
+
+1. Run the focused DOM and layout unit tests:
+
+   ```bash
+   cd plugin
+   node --test test/tab-strip.test.ts test/layout.test.ts test/anchored-overlay.test.ts test/panel-mount.test.ts
+   ```
+
+   Expected: 30 tests pass. The tests cover tab presentation, roving keyboard navigation, anchored
+   overlay placement and clearance, panel resize geometry, and the DOM helper's rejection of event-handler and
+   inline-style attributes.
+
+2. Build the UI harness and run its focused browser regression:
+
+   ```bash
+   npm run build:ui
+   ./node_modules/.bin/playwright test -c playwright.config.ts --grep "tab strip labels icon controls|panel mount attaches"
+   ```
+
+   Expected: the harness build succeeds and two Chromium tests pass. They verify labelled icon controls and
+   ArrowLeft/ArrowRight tab selection, plus PanelMount's host attachment, visibility, side move, and cleanup.
+
+3. Run the PopupMenu browser regressions:
+
+   ```bash
+   cd plugin
+   npm run build:ui
+   ./node_modules/.bin/playwright test -c playwright.config.ts --grep "model picker|Context picker"
+   ```
+
+   Expected: three Chromium tests pass. They retain source labels and model selection, then prove
+   ArrowUp/ArrowDown wrapping and Escape focus restoration across enabled menu items, plus the Context
+   picker's shared anchored placement.
+
+4. Run the Chat settings modal regression:
+
+   ```bash
+   cd plugin
+   npm run build:ui
+   ./node_modules/.bin/playwright test -c playwright.config.ts --grep "Chat settings keeps"
+   ```
+
+   Expected: the harness build succeeds and one Chromium test passes. It verifies that Escape closes the initially
+   focused dialog and that a switch change is discarded when the close control is used instead of Apply.
+
+4a. Run the Engine and Bridge dialog regressions and their pure-state unit tests:
+
+```bash
+cd plugin
+node --test test/engine-control-status.test.ts test/bridge-control-view.test.ts test/dom-feedback.test.ts
+npm run build:ui
+./node_modules/.bin/playwright test -c playwright.config.ts --grep "Engine controls|Bridge controls|clicking Engine"
+```
+
+Expected: 25 unit tests and 12 Chromium tests pass. The unit tests cover every runtime status, Codex
+choice and install-offer rule, every Bridge view (managed, manual, stopped service, unsupported launcher,
+offline, no token, checking), the setup-command rows, and how a failed control call is explained. The
+Chromium tests compare each dialog's full accessibility tree (text, roles, names, checked radios) and check
+Escape, the close button and the backdrop with focus returned to the Engine button, the Codex switch, copying
+install/uninstall commands, and that controls stay disabled while the Bridge restarts. Before this rewrite the
+harness could not open the Bridge dialog at all; `window.__lsaiFixture.openBridgeControls(scenario)` now does.
+
+Optional live check in the test instance (dev graph): open the panel and click **Engine** under the composer. The
+dialog lists the browser-local model, Ollama, the Bridge service, the Bridge CLI and Codex with live status. Escape,
+the × button and a click on the dimmed backdrop each close it, and Escape returns focus to the Engine button. Do not
+press Restart Bridge there: the Bridge serves the real graph.
+
+One visible difference is intended: in the "Bridge connection is not configured yet" state, a "command copied"
+confirmation is now grey like everywhere else instead of red. Notices carry an explicit tone instead of being
+colored by whether their text starts with "Could not".
+
+5. Optional manual check after a normal plugin build and reload: open a second tab, move between
+   tabs with Left and Right, then close one. The selected chat, focus, labels, drag behavior, and
+   split layout should remain unchanged.
+
+6. Run the shared core helper tests and the focused plugin consumers:
+
+   ```bash
+   node --test core/test/input-schema.test.ts core/test/shared-guards.test.ts core/test/shared-objects.test.ts core/test/shared-text-format.test.ts core/test/tool-errors.test.ts
+   cd plugin
+   node --test test/core-content-review.test.ts test/core-editor-tools.test.ts test/core-graph-read-rendering.test.ts test/core-graph-read-tools.test.ts test/core-graph-write-text.test.ts test/plugin-privacy-snapshot-store.test.ts test/plugin-read-only-tools.test.ts test/engine-chat-store.test.ts test/gpu-worker-client.test.ts test/native-huggingface-chat.test.ts test/plugin-engine-audit-store.test.ts test/plugin-engine-reviewed-append-write.test.ts test/plugin-engine-reviewed-block-structure-write.test.ts test/plugin-engine-reviewed-metadata-write.test.ts test/plugin-engine-reviewed-page-write.test.ts test/plugin-engine-reviewed-update-write.test.ts test/plugin-engine-rule-override-store.test.ts test/plugin-engine-sdk-insert-writer.test.ts test/plugin-engine-tool-loop.test.ts test/plugin-engine-user-instructions-store.test.ts test/sdk-graph-port.test.ts
+   ```
+
+   Expected: 9 core tests and 107 focused plugin tests pass. They establish that the shared
+   non-array-object/UUID guards, fallback error message, optional-object construction, UUID/limit
+   schema fragments, SDK query/error boundary, and truncation, tag, preview, noun formatting, and
+   approval-boundary error preserve the existing graph, storage, GPU, read-tool, review, tool-loop,
+   native-chat, and write boundaries.
+
+7. Run the Bridge writer consumers separately in a localhost-capable environment:
+
+   ```bash
+   cd bridge
+   node --test --test-timeout=60000 test/advanced-graph-tools.test.ts test/write.test.ts test/save-chat.test.ts
+   ```
+
+   Expected: 48 tests pass. It confirms the Bridge receives the same approval-boundary and UUID
+   validation messages as the shared core and browser-local writers, including the shared singular/plural
+   receipt labels and saved-chat preview truncation.
+
+## Panel 0.30.129 (plugin 0.1.99): dialog and popover fixes found during Phase 3
+
+Fixes for bugs found while moving the Engine and Bridge dialogs onto ModalDialog. No graph writes, no
+settings changes, nothing installed.
+
+- **Bridge controls are reachable again.** No button opened them; the Engine dialog now has **Bridge
+  controls** next to Refresh status.
+- **No token: the Bridge dialog no longer hangs on "Checking bridge status".** It probes the Bridge URL and
+  says what to do next.
+- **Setup commands appear in Logseq 2.0.** Logseq 2.0 gives a plugin's files as
+  `lsp://logseq.com/external/<folder>/...`, not `file://`, so the dialog showed no command. Both forms are
+  accepted now. A command is still refused for any other host, a relative path, a `..` segment or a control
+  character, because it is pasted into a terminal.
+- **Action results stay visible.** "Restart Bridge finished." was wiped by the status reload that follows.
+  Now it stays, unless that reload fails.
+- **Escape still closes a dialog after a button redraws it.** The redraw removed the focused button, and
+  Escape then went nowhere.
+- **Outside clicks close the Context popover and the menus again** (a regression from Phase 3a). The plugin
+  runs in an iframe, so `instanceof Node` was false for Logseq's own elements; a shape check replaces it.
+
+1. Unit and browser tests:
+
+   ```bash
+   cd plugin
+   node --test test/bridge-setup.test.ts test/engine-control-status.test.ts test/dom-feedback.test.ts
+   npm run build:ui
+   ./node_modules/.bin/playwright test -c playwright.config.ts --grep "Engine controls|Bridge controls|Chat settings keeps"
+   ```
+
+   Expected: 18 unit tests and 13 Chromium tests pass.
+
+2. In Logseq (test instance, after `npm run build` and a plugin reload; the panel shows 0.30.129):
+   1. Click **Engine** under the composer, then **Refresh status**. When the status reloads, press
+      Escape. The dialog closes and focus returns to the Engine button.
+   2. Open **Engine** again, then **Bridge controls**. The Engine dialog closes and Bridge controls open. Under
+      "Set up or repair" there is a `bash '…/plugin/scripts/install-macos.sh'` command with a Copy button.
+      Do not press Restart Bridge or Install at login here: the Bridge serves the real graph.
+   3. Click **Context**, then click anywhere in the page outside the panel. The popover closes. Do the same
+      with the review-mode menu.
+   4. Optional, only in a Logseq profile without a Bridge token: open Bridge controls. They show "needs a
+      token" (Bridge answering) or "not running" within a few seconds, never a permanent "Checking".
+
+A Bridge older than 0.28.106 answers the Bridge controls with "Login-agent control is unavailable in this
+bridge process". The dialog then shows the manual setup commands, which is expected.
+
+## Panel 0.30.131 (plugin 0.1.101): end of Refactoring Phase 3
+
+Pure refactor, no behavior change. The Markdown renderer for model output, the line icons, the context ring and
+the Mermaid diagrams now use the toolkit's `createElement`, `createButton` and new `createSvgElement`; the plugin
+logs through one logger (`[Logseq AI]` plus an optional scope such as `[native]`); the Apps and Inbox chat ids
+live once in `core/src/contracts/fixed-chats.ts`; the Global prompt editor uses core's instruction limits. The
+rendered output of a Markdown sample covering every feature, the chips' targets, the icons and the rings were
+captured before and after and are identical.
+
+1. Tests:
+
+   ```bash
+   cd plugin
+   node --test test/markdown-table.test.ts
+   npm run build:ui
+   ./node_modules/.bin/playwright test -c playwright.config.ts --grep "model Markdown renders"
+   cd ../bridge
+   node --test --test-timeout=60000 test/mcp-clients.test.ts test/worker.test.ts
+   ```
+
+   Expected: 2 table tests, 1 Chromium test and the Bridge tests pass. The Chromium test renders model Markdown
+   with a script tag, an image, a `javascript:` link and references, and checks that no link, image or markup
+   element is created and that each chip opens exactly the page, block or URL it shows.
+
+2. In Logseq (test instance, panel shows 0.30.131): open a chat with a formatted answer (a table, a list, a
+   link, a `[[page]]` reference). It looks as before; clicking a page chip opens that page. In DevTools, plugin
+   log lines start with `[Logseq AI]` (the old `[logseq-ai]` prefix is gone).
+
+## Panel 0.30.130 (plugin 0.1.100): settings cards on the shared toolkit
+
+The three cards the panel adds to Logseq's plugin-settings page (API keys, browser-local models, privacy rules)
+now use the shared DOM toolkit and one settings-page watcher instead of three copies. Their DOM was captured in
+45 states before the rewrite and compared after it: identical except for the fix below and an empty `class=""`
+the privacy-level options no longer carry. Two bugs found on the way are fixed:
+
+- **Save static rules saved the old rules.** Clicking the button moved focus to it, and the first redraw refilled
+  both fields from the stored policy before they were read. Edits to the static deny/allow rules were lost.
+- **A plugin reload could leave a second API keys or models card.** A check queued by Logseq's re-render ran
+  after the old plugin stopped and mounted a card nobody removed. A stopped watcher now mounts nothing.
+
+No graph writes, no settings changes, nothing installed.
+
+1. Unit and browser tests:
+
+   ```bash
+   cd plugin
+   node --test test/settings-cards.test.ts
+   npm run build:ui
+   ./node_modules/.bin/playwright test -c playwright.config.ts --grep "API keys card|browser-local models card|privacy card|settings cards follow"
+   ```
+
+   Expected: 7 unit tests and 4 Chromium tests pass. The unit tests cover the outdated/offline Bridge message,
+   download sizes, the note-search button and steps, every model-row state, each privacy edit, and static-rule
+   lines. The Chromium tests compare each card's accessibility tree, save a key on Enter, show save failures, ask
+   before deleting a model, save edited static rules, and check that the watcher follows a re-rendered page, a
+   graph change, and mounts nothing after it stops.
+
+2. In Logseq (test instance, after `npm run build` and a plugin reload; the panel shows 0.30.130):
+   1. Open **Settings → Plugin settings** from the gear under the composer. Under "API keys", "Browser-local
+      Hugging Face models" and "Privacy" there is exactly one card each.
+   2. Reload the plugin from Logseq's plugin list (or `LSPluginCore.reload('logseq-ai-panel')` in DevTools) while
+      the settings page is open. Each card is still there exactly once.
+   3. Only in the "AI Sandbox" graph, because the privacy policy is also sent to the Bridge: type a line into
+      **Static deny rules**, press **Save static rules**, close and reopen Settings. The line is still there.
+      Remove it again the same way.
+
+## Panel 0.30.132 (plugin 0.1.102), Bridge 0.28.107: end of Refactoring Phase 4 (typed Bridge events)
+
+Refactor with one deliberate tightening. Every event a chat's log carries is now one typed contract,
+`core/src/contracts/bridge-events.ts`. The Bridge, the shared ToolRunner and approval queue, and the browser-local
+engine all emit against it, and the compiler checks each event's data. The panel checks each event once, where it
+arrives (the live stream, the long-poll fallback and a chat's stored activity), with
+`core/src/contracts/bridge-event-parser.ts`. That check also covers approval cards (`approval-view-reader.ts`), turn traces
+(`core/src/observability/turn-trace-reader.ts`, moved from chat-view) and Inbox cards. The 36 `String()`/`Number()`
+conversions and casts in chat-view, approval-cards, panel-shell, bridge-channels and panel-requests are gone.
+The chat, settings, Codex, API-key and Inbox wire types the plugin had copied now live once in core
+(`chat-records.ts`, `bridge-settings.ts`, `bridge-api.ts`, `inbox-jobs.ts`).
+
+The tightening: an event of an unknown type, or with missing required fields, is now dropped at the boundary
+rather than half-rendered. This covers a card without an id or body, a rename without a page UUID, and an
+approval result with an unknown outcome. An unknown event still advances the stream cursor, so nothing is fetched twice. A turn's
+lifecycle events (start, end, text) never fail the check, so a reply always ends in the panel.
+
+Also in this phase, the Playwright baseline is green again (76/76). The 32 panel screenshots were updated
+(the composer row moved when the old chat gear was removed), and three outdated assertions now match the
+current UI: web-search order, the turn inspector collapsed by default, and the 132 px thinking box.
+
+1. Tests:
+
+   ```bash
+   cd plugin
+   node --test test/core-bridge-events.test.ts
+   npm test
+   npm run build:ui
+   ./node_modules/.bin/playwright test -c playwright.config.ts
+   cd ../bridge
+   node --test --test-timeout=60000 "test/**/*.test.ts"
+   ```
+
+   Expected: 6 contract tests (typed and defaulted data; wrong-type fields dropped, never passed on raw; unknown
+   types keep the cursor; requests that act on Logseq need every field; cards checked down to their body; a trace
+   holds identifiers and numbers only, for its own turn), 360 plugin tests, 76 Chromium tests (the UI fixtures now
+   pass through the same check) and 399 Bridge tests.
+
+2. In Logseq (test instance, panel shows 0.30.132), with the browser-local engine: ask a question about a page.
+   The status line, thinking, tool steps, the reply and its note-source chips appear as before. Ask for a small
+   change in the Demo graph: the change card appears, Apply applies it, and the card shows its result.
+
+3. With the Bridge (real graph, so read-only): ask a question that reads notes. The tool steps, the reply, the
+   turn inspector (click its header) and the elapsed time in the footer appear as before. Close and reopen the
+   chat tab: the saved activity replays in place. Do not test writes here.
+
+## Panel 0.30.133 (plugin 0.1.103): voice input with Parakeet Ultra
+
+A mic button in the chat composer. Speech is transcribed on this Mac by Parakeet Ultra (Moondream's
+post-trained NVIDIA Parakeet TDT 0.6B v3; 25 European languages including Ukrainian, Russian and English), and
+the text lands in the draft at the caret. Nothing is sent until you press Send. The model is the WebGPU ONNX
+build `ryusei-46/parakeet-ultra-ONNX-WebGPU`, pinned to commit `9c2bb9b` with SHA-256 for its four files
+(0.5 GB: an int4 encoder that runs on WebGPU, an fp32 decoder + joint network that runs on WASM, and the
+vocabulary). The model files contain no code; ONNX Runtime Web, already bundled for transformers.js, runs them.
+
+How it behaves:
+
+- The model downloads only from Settings → Browser-local models → **Voice input on this Mac**. The mic
+  button never downloads: if the model is missing it says where to install it.
+- Clicking the mic opens the microphone through Logseq's window (the plugin frame has no mic permission), and
+  the model starts loading into the GPU worker while you speak. Click again to stop; the recording is decoded to
+  16 kHz mono and transcribed. A dictation stops by itself after 5 minutes; long ones are cut into ≤30 s pieces
+  at the quietest moment.
+- The GPU worker holds one model at a time: dictation unloads the chat model and the note-search model, and
+  using either unloads the speech model. 90 s after the last dictation the speech model is released.
+- The recording stays in memory only: it is never stored, and only the text goes to the draft.
+
+1. Tests:
+
+   ```bash
+   npm run lint && npm run format:check && npm run typecheck
+   cd plugin
+   node --test test/speech-features.test.ts test/speech-decoding.test.ts test/speech-model-session.test.ts test/dictation-decisions.test.ts
+   npm test
+   npm run build
+   ./node_modules/.bin/playwright test -c playwright.config.ts
+   ```
+
+   Expected: the speech tests check the FFT against a direct DFT, the Slaney mel filters, feature frames and
+   per-bin normalization, the TDT greedy rules (blank, durations, the 10-token cap, abort), the vocabulary and
+   byte-token detokenizing, the segment cuts, the load/idle-release session and caret insertion; 414 plugin
+   tests and 79 Chromium tests pass.
+
+2. In Logseq (test instance, panel shows 0.30.133): Settings → plugin settings → Browser-local models.
+   A **Voice input on this Mac** section lists Parakeet Ultra (not installed). Before installing, click the mic
+   in a chat composer: a notice says the model is needed and where to install it; no download starts.
+
+3. Tick Parakeet Ultra and wait for the download (~0.5 GB, with progress). It shows as installed.
+
+4. Click the mic. The first time, macOS asks whether Logseq may use the microphone: allow it. The button
+   turns red and pulses, and the notice counts `Listening 0:03 · click the mic to stop`. Say a sentence in
+   English, click the mic again: `Transcribing on this Mac…`, then the text appears in the draft at the caret
+   and nothing is sent. Repeat in Ukrainian. Put the caret in the middle of a draft and dictate: the text goes
+   in there, with spaces on either side.
+
+5. Dictate for about 45 s: the whole speech is transcribed (two segments joined). Click the mic and stop at
+   once: `That recording was too short to transcribe.`
+
+6. Memory: in Activity Monitor, watch Logseq's GPU process while dictating (rises by about 0.5–1 GB) and
+   again 90 s after the last dictation (falls back). Send a chat message to the browser-local chat model after
+   dictating: the speech model is unloaded and the chat model loads.
+
+7. If macOS denied the mic: the notice points to System Settings → Privacy & Security → Microphone.
+
+Things to watch in this first real run (the model has not run in this repo's tests, which use synthetic
+inputs): the encoder on WebGPU (an error at the first transcription would show here), the decoder's integer
+input types (read from the model at load), and how long the WASM decoder steps take for a long dictation.
+
+## Panel 0.30.134 (plugin 0.1.104): dictation reports the microphone and its level
+
+The first real dictation returned "No speech was recognized." Checked step by step on 2026-12-15: the
+pipeline transcribes `say`-generated English and Ukrainian word for word (Node, CPU); the encoder on Logseq's
+WebGPU matches the CPU output (largest difference 4×10⁻⁷, 1.1 s vs 2.8 s); and the same sentence recorded through
+Logseq's MediaRecorder (Opus) and decoded back to 16 kHz still transcribes word for word. The microphone was
+"Default - AirPods", peaking at −50 dB in a quiet room. So the model most likely got near-silence.
+
+Now the recording is measured before the model sees it. If it never rises above −40 dB, the panel says
+the microphone (by its macOS name) recorded only silence, and the model is not run. An empty transcript names
+the microphone and its loudest level. Each dictation logs `[Logseq AI][dictation] recording` with the
+device, seconds and peak dB to the console (counts only; no audio, no text).
+
+1. Tests: `cd plugin && node --test test/dictation-decisions.test.ts && npm test` (416 tests).
+2. In Logseq (panel 0.30.134): dictate a sentence. If it fails, the notice names the microphone and the level; the
+   console shows the `recording` line. With AirPods as the input, wait a second after clicking the mic before
+   speaking (the headset switches its mic on), or choose the MacBook microphone in System Settings → Sound → Input.
+
+## Panel 0.30.135 (plugin 0.1.105): dictation says when macOS blocks Logseq's microphone
+
+The second real dictation logged `peakDecibels: -120`: every sample was exactly zero. Logseq 2.0.4 is signed with
+the hardened runtime but without the `com.apple.security.device.audio-input` entitlement (`codesign -d
+--entitlements - /Applications/Logseq.app`). Opened from the Dock, Logseq is itself responsible for microphone
+access, so macOS blocks it without asking: no prompt, no entry under Privacy & Security → Microphone, and
+getUserMedia still succeeds but delivers zeros. The test instance gets real audio because
+`~/LogseqDB-AI/LogseqDB-AI.command` starts Logseq's executable from Terminal, and macOS then applies Terminal's
+microphone permission.
+
+An all-zero recording now says so and gives the workaround; the model is not run.
+
+1. Tests: `cd plugin && node --test test/dictation-decisions.test.ts && npm test` (417 tests).
+2. Main Logseq opened from the Dock: dictate. The notice says macOS is blocking Logseq's microphone.
+3. Quit Logseq, start it from Terminal with
+   `nohup /Applications/Logseq.app/Contents/MacOS/Logseq >/dev/null 2>&1 &`, and dictate again: the text arrives
+   in the draft. (Terminal must be allowed under Privacy & Security → Microphone; macOS asks the first time.)
+
+Lasting fix: Logseq's build adding the microphone entitlement (to be reported upstream). Re-signing the app
+locally with the entitlement would also work, but it changes the installed app and must be redone after each update.
+
+## Panel 0.30.139 (plugin 0.1.109): a second voice model and when to free its memory
+
+Settings → Voice input now picks the mic's model: **Parakeet Ultra** (default; 25 European languages incl. Ukrainian
+and Russian; 0.5 GB download, ~0.9 GB loaded) or **Cohere Transcribe 2 Nano** (14 languages, no Ukrainian or
+Russian; 0.37 GB, ~0.6 GB loaded). **Free the voice model's memory** replaces the fixed 90 s: right after each
+dictation, after 1 (default), 5 or 15 minutes, or keep it loaded. Both models are installed or deleted with their
+tick boxes under Browser-local models → Voice input on this Mac. Nothing changed in the Bridge.
+
+1. Gates: `npm run lint && npm run typecheck`; `cd plugin && npm test && npm run build && npm run test:ui`.
+2. Reload the plugin (the bundle is `?__v__=0.1.109`). Settings → Browser-local Hugging Face models → Voice input on
+   this Mac lists both models with their languages, memory and load time (about 3 s for Parakeet Ultra, 5–15 s for
+   Nano), and the section text says the first load after installing takes longest. Tick **Cohere Transcribe 2 Nano**: it downloads
+   375 MB, each file checked against its pinned SHA-256, and shows Installed.
+3. Settings → Voice input → Voice model: **Cohere Transcribe 2 Nano**. Dictate an English sentence: the text arrives
+   in the draft (the first load takes 5–15 s, mostly while you speak). Dictate in German or Spanish: same, without
+   choosing a language. Ukrainian gives wrong text with Nano (not one of its languages); switch back to Parakeet
+   Ultra for it.
+4. Pick a voice model whose tick box is empty and press the mic: the notice says the picked model is not installed;
+   nothing downloads.
+5. Free the voice model's memory → **Right after each dictation**. Open Activity Monitor (Memory tab, search
+   "Logseq"). Dictate once: while it transcribes, "Logseq Helper (GPU)" grows by about 0.6 GB (Nano) or 0.6 GB plus
+   ~0.3 GB in "Logseq Helper (Renderer)" (Parakeet); within a few seconds of the text arriving both fall back. The
+   next dictation loads the model again (about 3 s for Parakeet, 5–15 s for Nano).
+6. **Keep it loaded**: after a dictation the memory stays; the next dictation starts transcribing at once. Asking a
+   browser-local chat model something still frees it (they never share the GPU).
+7. **After 1 minute** (default): the memory falls back about a minute after the last dictation.
+8. Untick a voice model while it is loaded: it is released first, then its files are deleted.
+
+## Panel 0.30.137 (plugin 0.1.107), Bridge 0.28.108: Logseq + Mic for the macOS microphone
+
+Verified before building it: an AppleScript app made with `osacompile`, given a bundle identifier and signed ad hoc,
+opened through `open` (as the Dock does), started a throwaway Logseq profile. macOS asked once for the launcher, and
+that Logseq got real sound (-39 dB) although the launcher had already quit; opened again, it got sound with no prompt.
+
+`bridge/scripts/make-logseq-launcher-macos.sh` builds `~/Applications/Logseq + Mic.app` that way, with Logseq's icon,
+and puts it in the Dock in Logseq's place (same position; the old Dock is saved first in
+`~/Library/Application Support/Logseq + Mic/`). The launcher starts Logseq, brings its own Logseq to the front when
+clicked again, and says "quit Logseq first" when Logseq was opened another way (a second profile started with
+`--user-data-dir`, like the test instance, is ignored). The Bridge runs the same script for the panel
+(`POST /v1/microphone-launcher` with `confirm: true`, plugin token only, fixed arguments, no shell).
+
+The panel checks the first 1.5 s of a recording: exact zeros stop it, and on macOS a dialog explains the block. With a
+Bridge that has the route it offers **Set up Logseq + Mic** and then asks you to quit Logseq and reopen it from the
+Dock; without one (or with an older Bridge) it shows the Terminal command (**Copy command**) and **Open the guide**
+(README → Voice input).
+
+1. Gates: `npm run lint && npm run typecheck && npm run typecheck:bridge`; `cd plugin && npm test && npm run test:ui`
+   (82 UI tests: zeros without a Bridge, the one-click setup, and a failing setup falling back to Terminal);
+   `cd bridge && node --test --test-timeout=60000 test/microphone-launcher.test.ts test/server.test.ts` (outside the
+   sandbox; on macOS it builds the app into a temporary home and edits a fake Dock file, never the real Dock).
+2. `cd plugin && npm run build`, then restart the Bridge (panel → Bridge → Restart, or
+   `launchctl kickstart -k gui/$(id -u)/local.logseq-ai.bridge`); it reports 0.28.108.
+3. In the Logseq you opened from the Dock: press the mic. Within about two seconds recording stops and the dialog
+   "macOS blocks Logseq's microphone" offers **Set up Logseq + Mic**.
+4. Click it. The Dock blinks once; the Logseq icon in the Dock now says "Logseq + Mic" on hover (same place, same
+   icon); the dialog says to quit Logseq and open it again from the Dock.
+5. Quit Logseq (⌘Q) and click that Dock icon. Logseq opens, no Terminal window. Press the mic: macOS asks whether
+   "Logseq + Mic" may use the microphone; click **Allow**. Speak and stop: the text arrives in the draft.
+6. Click the Dock icon again: the open Logseq comes to the front (no dialog, no second window).
+7. Open Logseq from Spotlight instead while it is closed, press the mic: the dialog now says Logseq + Mic is set up
+   but this Logseq wasn't opened by it.
+8. Without a Bridge (stop it, or use an engine-only panel): the dialog shows the Terminal command instead. Running it
+   by hand gives the same result and prints the Dock backup path and the command that puts the Dock back.
+
+Undo: `defaults import com.apple.dock "<backup printed by the script>" && killall Dock`, delete
+`~/Applications/Logseq + Mic.app` and its entry under Privacy & Security → Microphone. The test launcher from the
+experiment is listed there as "Logseq Mic Test" (`tccutil reset Microphone local.logseq-ai.mic-test` also removes it).
+
+## Panel 0.30.140 (plugin 0.1.110): the approval pill shows the opened chat's own mode
+
+Fixed: a saved chat opened from the list into an empty tab kept showing the tab's earlier approval mode. The pill could
+say **Review changes** while that chat auto-approved every change. The model, effort, engine, web, fast and approval
+controls are now one component (`plugin/src/chat/model-controls/`); nothing else about them should look or act
+differently.
+
+1. Gates: `npm run verify`; `cd plugin && npm test && npm run test:ui` (84 UI tests).
+2. `cd plugin && npm run build`, then reload the plugin in Logseq. The status line shows panel 0.30.140.
+3. In the **AI Sandbox** graph, start a chat with a Bridge model. Click the approval pill → **Auto-approve new
+   blocks**, then send "Say hi". The pill says **New blocks auto**.
+4. Close that tab, so a new empty chat is left. Its pill says **Review changes** (or **Global: …** if you set a
+   global default).
+5. Open the first chat from the chat list. The pill changes to **New blocks auto**. Before the fix it did not change.
+6. Switch between Claude, Ollama and a browser-local model: the Engine label follows, Web search is greyed out for a
+   model that cannot search, and the fast-mode bolt shows only for Claude Opus.
+
+## Panel 0.30.141 (plugin 0.1.111): note index store v3 needs one rebuild
+
+The saved note index now uses full-word field names, so an index built by an earlier version is ignored until you
+rebuild it. Building deletes the old files. The embedding model is not downloaded again.
+
+1. Gates: `npm run verify`; `cd plugin && npm test`.
+2. `cd plugin && npm run build`, then reload the plugin in Logseq. The status line shows panel 0.30.141.
+3. In the **AI Sandbox** graph, open the plugin settings. The note index shows as not built.
+4. Build the index there and wait until it finishes.
+5. Ask a browser-local model about something in a note. The answer uses that note.
+6. Reload the plugin and ask again. It still finds the note, without another build.
+7. Repeat step 4 in every other graph where you use note search.
+
+## Panel 0.30.142 (plugin 0.1.112), Bridge 0.28.109: size and complexity errors cleared
+
+A large internal rewrite that should look and act as before. The automated tests use fakes, so this list covers what
+only a real Logseq shows. Use the **AI Sandbox** graph.
+
+1. Gates: `npm run verify`; `cd plugin && npm test && npm run build && npm run test:ui` (84 UI tests); Bridge tests
+   outside the sandbox: `cd bridge && node --test --test-timeout=60000 "test/**/*.test.ts"` (406 tests).
+2. Restart the Bridge (`launchctl kickstart -k gui/$(id -u)/local.logseq-ai.bridge`) and reload the plugin in Logseq.
+   The status line shows panel 0.30.142; a Bridge-only panel also shows bridge 0.28.109.
+3. Send "Say hi" to a Claude, a Codex, an Ollama and a browser-local model. Each reply streams and ends with its model
+   and time. Press Stop in the middle of a long one.
+4. Ask a Bridge model to add a block to today's journal. Reject the card, ask again and apply it. Repeat with a
+   browser-local model.
+5. Ask a Bridge model to update a block, add a tag, set a property, move a block, rename a test page and delete it.
+   Check each card, and the page after Apply.
+6. Write a block with `@ai` and a question. The answer appears in the Inbox or in the page, as your settings say.
+7. Drag a tab to the right edge to split the panel, drag the line between the chats, then drag the tab back.
+   ⌘T, ⌘E, ⌘Q and ⌘W open, switch and close tabs.
+8. Open a saved Bridge chat from the list while the default model is browser-local. It opens with its messages.
+9. Open **Global prompt**, change the text, press Esc twice, then open it again: the change is gone.
+10. Switch graphs, close and reopen the panel, and reload the plugin: the tabs come back.
+11. Build or refresh the note index, and dictate a sentence if you use voice input.
+
+## Bridge 0.28.110: Codex keeps a session per chat
+
+Codex now continues its own saved session, like Claude, instead of getting the whole chat again with every message.
+The Bridge tests use a fake Codex; the steps below need a Codex plan with usage left. Use the **AI Sandbox** graph.
+
+1. Gates: `npm run verify`; outside the sandbox `cd bridge && node --test --test-timeout=60000 "test/**/*.test.ts"`
+   (413 tests).
+2. Restart the Bridge (`launchctl kickstart -k gui/$(id -u)/local.logseq-ai.bridge`). The panel shows bridge 0.28.112,
+   and `node bin/logseq-ai-bridge.ts doctor` (in `bridge/`) says `ok` for `codex flags`.
+3. In a new chat with a Codex model, send "Remember the number 4182" and then "Which number?". It answers 4182.
+4. Count the Bridge's sessions from the repository root. Expect at least 1:
+
+   ```bash
+   grep -rl --include="*.jsonl" "codex-cwd" "${CODEX_HOME:-$HOME/.codex}/sessions" | wc -l
+   ```
+
+5. Ask Codex to read a page with its tools, and to add a block to it. The usual card appears; apply it. This checks
+   that tools still work in a resumed session.
+6. Restart the Bridge and ask "Which number?" again. It still knows.
+7. Pick another Codex model in the same chat and ask again. It still knows, in a new session.
+8. Delete the chat and repeat step 4. The count goes down, to 0 if no other chat has used Codex. Your own Codex
+   sessions are still listed in Codex.
+
+## Panel 0.30.143 (plugin 0.1.113), Bridge 0.28.112: a denied block becomes `[removed]`
+
+The model no longer reads that a block was removed because of a banned word. Use the **AI Sandbox** graph.
+
+1. Gates: `npm run verify`; `cd plugin && npm test && npm run build`; the Bridge tests outside the sandbox.
+2. Restart the Bridge and reload the plugin in Logseq. The status line shows panel 0.30.143.
+3. Add a test word to the banned words in Settings, and write it in one block of a test page.
+4. Ask a Claude model to read that page and repeat each line exactly. Press **Deny** on the card. The reply shows
+   `[removed]` for that block. Repeat in a new chat with a browser-local model.
+5. Take the test word off the list again.
+
+## Panel 0.30.144 (plugin 0.1.114), Bridge 0.28.113: memory in topics, saved by itself
+
+Use the **AI Sandbox** graph. A note index adds found notes to messages, and then memory asks first. For steps 2–5 use
+a graph without a note index, open a page without properties (a journal page works) and keep the page's text out of
+Context.
+
+1. Gates: `npm run verify`; `cd plugin && npm test && npm run build && npm run test:ui`; the Bridge tests outside the
+   sandbox. Then restart the Bridge (`launchctl kickstart -k gui/$(id -u)/local.logseq-ai.bridge`) and reload the
+   plugin. The status line shows panel 0.30.144 and bridge 0.28.113.
+2. **Saves by itself:** in a new Claude chat, send "I prefer short answers without introductions." No card asks.
+   A line **Remembered: …** with **Undo** appears, and the page "AI Memory" has the memory under a topic.
+3. **Undo:** press it. The line says `undone` and the memory is gone from the page, with the topic if it was new.
+4. **Update:** in a new chat say "I work on the Atlas project", then in another "Atlas is finished, I work on Borealis
+   now". The second one updates the first memory instead of adding another.
+5. **Used later:** in a new chat ask "What am I working on?". It answers without searching your notes.
+6. **Asks after reading notes:** ask Claude to read a page, then tell it something lasting. The **Remember** card waits
+   for you, and so does every later memory in that chat.
+7. **Topics stay short:** set **Memory sent with each message** to 250 words and fill one topic on the page with more
+   than that. Ask about something in it: the steps show "reading memory" and the answer is right.
+8. **Always ask:** set **Save memories** to **Always ask** and repeat step 2. The card waits.
+9. **Forget:** "Forget that I work on Borealis." always shows a card.
+
+## Panel 0.30.145 (plugin 0.1.115), Bridge 0.28.114: one system prompt for Claude and Codex
+
+1. Run the Bridge tests outside the sandbox: `cd bridge && node --test --test-timeout=60000 "test/**/*.test.ts"`.
+   Build the plugin: `cd plugin && npm run build`.
+2. Restart the Bridge (`launchctl kickstart -k gui/$(id -u)/local.logseq-ai.bridge`) and reload the plugin. The status
+   line shows panel 0.30.145 and bridge 0.28.114.
+3. Open the gear under the box. **Built-in rules** is now **System prompt**. It opens the prompt, which starts with
+   "You are the user's personal assistant".
+4. In a Codex chat ask "What is your role here?". It describes a personal assistant for your notes, not a coding agent.
+5. Add the line _Always end with the word MANGO._, save, and send another message in the same Codex chat. The reply
+   ends with MANGO. Press **Back to the default** and send one more: MANGO is gone.
+
+## Panel 0.30.146 (plugin 0.1.116): safe attachment spacing, accessible tabs, and listener cleanup
+
+1. Gates: `npm run verify`; `cd plugin && npm test && npm run build && npm run test:ui`. Bridge write
+   characterization tests run outside the sandbox: `cd bridge && node --test --test-timeout=60000 test/write.test.ts test/properties.test.ts test/privacy.test.ts`.
+2. Reload the plugin in Logseq. The status line shows panel 0.30.146.
+3. Open an empty chat. There is no blank gap under the composer input. Drop an allowed text file, then remove it:
+   the attachment row appears for the file and disappears completely after removal.
+4. Create a second tab. Use Left/Right Arrow on its tab label to switch tabs. Tab to the separate Close button and
+   activate it: the tab closes, and the tab label does not contain a nested button in browser accessibility tools.
+5. Open and close chats, the Global prompt editor, and the panel several times. Each keyboard shortcut, composer
+   action, and sidebar action fires once only.
+
+## Claude Code `Stop` hook: quality gates before Claude finishes
+
+Development tooling only: no plugin or Bridge change. When Claude Code ends a turn in this repository,
+`.claude/hooks/verify-on-stop.mjs` runs lint, the format check and the typechecks. If one fails, Claude gets the
+errors and one more round to fix them. Nothing runs when no file changed since the last pass.
+
+1. Run the hook by hand from the repository root. It takes about 11 seconds and prints nothing when the gates pass:
+
+   ```bash
+   echo '{}' | node .claude/hooks/verify-on-stop.mjs
+   ```
+
+2. Run the same command again. It ends at once, because nothing changed.
+3. Add a file that breaks the rules and run the hook. It prints `"decision":"block"` with the errors:
+
+   ```bash
+   echo 'export const probe = (el: any) => el;' > core/src/verify-hook-probe.ts
+   echo '{}' | node .claude/hooks/verify-on-stop.mjs
+   ```
+
+4. Remove the file: `rm core/src/verify-hook-probe.ts`.
+5. In Claude Code, open `/hooks`. The project's `Stop` hook is listed. To turn it off, delete the `Stop` entry from
+   `.claude/settings.json`.
+
+## Panel 0.30.147 (plugin 0.1.117, Bridge 0.28.115)
+
+1. Run `npm run verify`, then run the plugin unit tests, production build and Playwright suite.
+   The two outage fixtures simulate failed Stop and Inbox requests without changing a real graph.
+2. Run the Bridge suite, including `test/write.test.ts` and `test/worker.test.ts`. The write matrix checks
+   that selecting one approval category leaves the others unchanged. Rejected and hidden targets cause no writes.
+3. In AI Sandbox, split two chats, resize the divider and double-click to reset. Close and reopen the panel.
+   Drag again and check that each drag changes only the current split. Narrow a tab with a long title and check
+   that hovering reveals the title and Close remains reachable by keyboard.
+4. Start a reply and press Stop. A successful cancellation returns the input to idle. If the request fails while
+   the reply is running, a notice appears and Stop is available again.
+5. Check that pending Inbox requests remain visible during a refresh failure. A later successful refresh should
+   show the current requests. Reload the plugin and check that a single graph change refreshes settings once
+   immediately and once after the delayed refresh.
+
+## Panel 0.30.151 (plugin 0.1.120), Bridge 0.28.116: one-click Bridge setup on macOS
+
+**Set up Bridge** starts the Bridge in the background and connects the panel: no Terminal, no token to paste.
+Chats and settings are kept in every step below.
+
+1. Gates: `cd bridge && node --test --test-timeout=60000 "test/**/*.test.ts"` (outside the Claude Code sandbox), then
+   `cd plugin && npm test && npm run build && npm run test:ui`.
+2. Reload the plugin. The status line shows panel 0.30.151.
+3. **From nothing:** clear the Bridge token in the plugin settings, then stop the Bridge and remove its login service:
+
+   ```bash
+   bash plugin/scripts/uninstall-macos.sh
+   ```
+
+   Open Engine → **Bridge controls** and press **Set up Bridge**. No Terminal opens. Within a few seconds Logseq says
+   "Logseq AI is connected to the Bridge." and the token setting is filled in.
+
+4. **Only the token:** clear the token again and leave the Bridge running. Press **Connect**. It connects at once, and
+   the Bridge is not restarted.
+5. Bridge controls now say the Bridge is running and starts at login, with **Restart bridge** (it said "cannot report
+   in-chat service controls" before this version).
+6. The request is gone: `ls plugin/bridge/pairing-request.json` finds nothing. The setup log has no token:
+
+   ```bash
+   cat ~/Library/Application\ Support/logseq-ai/logs/setup.log
+   ```
+
+## Panel 0.30.152 (plugin 0.1.121), Bridge 0.28.117: Bridge service buttons, on Logseq's own Node
+
+The **Bridge service** card is at the top of the plugin settings, in **Engine**, and in **Bridge controls**. Chats and
+settings are kept in every step. These steps replace the **Set up Bridge** steps of the previous section.
+
+1. Gates: `cd bridge && node --test --test-timeout=60000 "test/**/*.test.ts"` (outside the Claude Code sandbox), then
+   `cd plugin && npm test && npm run build && npm run test:ui`. The Bridge tests also have to pass on Logseq's Node:
+
+   ```bash
+   cd bridge && ELECTRON_RUN_AS_NODE=1 "/Applications/Logseq.app/Contents/Frameworks/Logseq Helper.app/Contents/MacOS/Logseq Helper" --test --test-timeout=60000 "test/**/*.test.ts"
+   ```
+
+2. Reload the plugin and open its settings. The card says "Installed and on" with **Reinstall**, **Restart** and
+   **Uninstall**.
+3. **Reinstall.** After a few seconds Logseq says "The Bridge is reinstalled and connected." The Bridge now runs on
+   Logseq's Node; this prints a path inside `Logseq.app`:
+
+   ```bash
+   launchctl print gui/$(id -u)/local.logseq-ai.bridge | grep program
+   ```
+
+4. Send a Claude message and a Codex message. With Little Snitch or a similar firewall, allow the new connection: the
+   Bridge is now "Logseq Helper" instead of "node". A turn that stays on "Starting task" is usually this.
+5. **Restart.** Logseq says "The Bridge has restarted."
+6. **Turned off:** stop the Bridge but leave it installed, then reopen the settings. The card says "Installed, turned
+   off". Press **Turn on**.
+
+   ```bash
+   launchctl bootout gui/$(id -u)/local.logseq-ai.bridge
+   ```
+
+7. **Uninstall**, and confirm. The card says "Not installed" and offers **Install**. Press it: the panel connects again
+   without a token to paste.
+
+## Panel 0.30.153 (plugin 0.1.122), Bridge 0.28.118: notice to reinstall the Bridge after a plugin update
+
+A plugin update replaces the files, but a running Bridge keeps its old code until it is reinstalled.
+
+1. Gates as in the previous section.
+2. With a Bridge older than 0.28.118 still running, reload the plugin (as a Marketplace update does). Logseq shows
+   "Logseq AI was updated, but the old Bridge is still running…" and the notice stays until you close it.
+3. Open the plugin settings. The card says "On, but it needs an update" with the old version.
+4. Press **Reinstall**. The notice goes away by itself and the card says "Installed and on · 0.28.118".
+5. Reload the plugin again: no notice.
+
+## Panel 0.30.155 (plugin 0.1.124), Bridge 0.28.120: the Bridge on Linux and Windows
+
+Written without a Linux or Windows computer. The logic is covered by tests with pretend systems, and the **Bridge setup**
+job in CI runs the real scripts on both; everything below still has to be seen once on a real desktop.
+
+### On this Mac
+
+1. Gates as for 0.30.152. `bridge/test/background-service.test.ts` installs, replaces and uninstalls a real Bridge for a
+   pretend Linux user on a free port; it never touches your own.
+2. Reload the plugin, open its settings and press **Reinstall**. The card says "Installed and on · 0.28.120".
+3. The fallback: rename `plugin/scripts/logseq-ai-setup.app` for a moment and press **Reinstall**. After at most 20
+   seconds the card says why it failed and has **Copy setup command**. Rename it back, press that button, and run the
+   command in Terminal. The panel connects by itself.
+
+### Linux
+
+Start with panel 0.30.156 (below): its **Install** button replaces the copied command as the first step.
+
+1. Open Logseq with a DB graph, load the plugin, open its settings and press **Install**.
+2. If it fails, press **Copy setup command**, paste it into a terminal and press Enter. It says which Node it uses and
+   how the Bridge starts at login. The panel connects within seconds, without a token.
+3. Check both sides:
+
+   ```bash
+   systemctl --user status logseq-ai-bridge.service
+   bash ~/.logseq/plugins/logseq-ai-panel/scripts/bridge.sh doctor
+   ```
+
+4. Press **Restart**, then **Reinstall**. Each ends with a green message.
+5. Log out and in. The card says "Installed and on".
+6. Ask a Claude or Codex chat to read a page, and to add a block (approve the card).
+7. Add an API key in the settings. With `secret-tool` and an unlocked keyring the card says "Saved"; otherwise "Saved, not
+   encrypted", and the key is in `~/.local/share/logseq-ai/secrets/api-keys/` with mode 600. The provider works either way.
+8. **Uninstall.** The card offers **Install** again, and this prints nothing:
+
+   ```bash
+   ls ~/.config/systemd/user/logseq-ai-bridge.service ~/.config/autostart/logseq-ai-bridge.desktop 2>/dev/null
+   ```
+
+9. If anything fails, these say why: `~/.local/share/logseq-ai/logs/bridge.log` and
+   `journalctl --user -u logseq-ai-bridge.service -n 50`.
+
+### Windows
+
+1. Open the plugin settings and press **Install**. A window may flash; nothing else opens. The panel connects by itself.
+2. `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup` has `logseq-ai-bridge.cmd`.
+3. **Restart**, **Reinstall**, then sign out and in: a window flashes once and the card says "Installed and on".
+4. A Claude or Codex turn opens no black window. Ask it to read a page and add a block.
+5. Add an API key, restart the Bridge, and use that provider.
+6. **Uninstall** removes the file and the card offers **Install**.
+7. If a button fails, the card has **Copy setup command** for PowerShell. Logs: `%LOCALAPPDATA%\LogseqAI\setup.log` and
+   `%USERPROFILE%\.local\share\logseq-ai\logs\bridge.log`.
+
+## Panel 0.30.156 (plugin 0.1.125): Install as a button on Linux
+
+### On this Mac
+
+1. Reload the plugin and open its settings. The card looks as before. Press **Restart**: the top line says
+   "Restarting…", and then "Installed and on".
+2. Optional, to see Logseq's question: open the developer tools (Command-Option-I) and run this in the console. Logseq
+   asks "Are you sure you want to open this link?". Press **Cancel**.
+
+   ```js
+   window.open('logseq-ai-setup://open');
+   ```
+
+### Linux
+
+1. Open the plugin settings and press **Install**. The card says "Installing…". Logseq asks whether to open
+   `logseq-ai-setup://open`: press **OK**. Within a few seconds the card says "Installed and on".
+2. This prints nothing, because the registration was removed:
+
+   ```bash
+   ls ~/.local/share/applications/logseq-ai-setup.desktop 2>/dev/null
+   ```
+
+3. **Uninstall**, then press **Install** and **Cancel** in Logseq's question. After about 20 seconds the card says that
+   the setup program did not start, and has **Copy setup command**.
+4. Turn the Bridge off with `systemctl --user stop logseq-ai-bridge.service`, open the settings again and press
+   **Turn on**.
+5. If it fails, `~/.local/share/logseq-ai/logs/setup.log` says why. Without that file the desktop did not find the link's
+   program; then this output helps: `gio mime x-scheme-handler/logseq-ai-setup`, right after a failed **Install**.
+
+## Panel 0.30.178 (plugin 0.1.148, Bridge 0.28.137): only related notes are added to a question
+
+Needs a graph with a built note index (Settings → Note search) and the new Bridge (reinstall it from the plugin
+settings when the panel says it is older).
+
+1. Reload the plugin. In a Bridge chat (Claude or Codex), ask something your notes don't cover, such as
+   `Weather today Kyiv`. The answer has **no Sources · N** line under it, or only notes that are really about it.
+2. Ask about something you have notes on, using different words than the notes. **Sources · N** lists those notes.
+3. Ask `Search my notes for anything loosely related to <topic>`. The activity shows "searching your notes for …",
+   and the model's search may find more notes than step 2 added on its own.
+4. Ask a question that shares only one word with an unrelated note (a city or a name). That note is not in Sources.
+5. Run the tests:
+
+   ```bash
+   cd plugin && node --test test/native-rag.test.ts test/native-rag-hit-ranking.test.ts
+   ```
+
+## Panel 0.30.179 (plugin 0.1.149, Bridge 0.28.138): a clearer built-in system prompt
+
+Only the built-in prompt (`bridge/prompts/bridge-system-prompt.md`) changed. If you saved your own rules in the
+Bridge settings (`<data>/rules.md`), those replace it: reset them to the default to test this. Reinstall the Bridge
+from the plugin settings when the panel says it is older. Test in "AI Sandbox".
+
+1. Open a page with a few blocks and ask `What is this page about?`. The answer names the page as a link chip;
+   clicking it opens the page. Nothing is written to the graph.
+2. Ask `Summarize this page`. You get a summary in the chat and no preview card: summarizing writes nothing.
+3. Ask `Add these as tasks under this page: call the bank, renew the passport`. One preview card (or one applied
+   change, per your approval settings) adds an outline; the reply says it is done only after it says `Applied`.
+4. Ask `What did I write about <a topic you have notes on>?`. The reply names the source notes as `[[Page]]` chips,
+   and may add block chips that open the exact block. No raw UUIDs appear in the text.
+5. Ask `What's due this week?`. The model uses the date from the message and a task or property listing, not a
+   broad scan of every page.
+6. Ask about something you have no notes on. The reply says what it searched and that nothing was found, instead of
+   making up an answer.
+7. Ask `Draw the steps of <a process on this page> as a diagram`. A Mermaid diagram renders in the panel.
+8. Backlinks: open a page that has little text of its own but is linked from several journal days (a person or
+   project). Ask `What do I know about this?`. The activity shows "finding links to …", the answer uses what the
+   journals say, puts events in date order and names the journal pages as chips.
+9. Ask `And what did we decide about <something from one of those journal entries>?`. The model reads that block
+   (and its children) with `get_block` instead of searching the whole graph again.

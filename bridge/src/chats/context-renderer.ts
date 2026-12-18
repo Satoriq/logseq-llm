@@ -2,14 +2,29 @@ import { createHash } from 'node:crypto';
 import { splitTextUnits } from '../policy/banned-words/index.ts';
 import { chainOf, isPage } from '../graph/graph-entities/index.ts';
 import type { GNode } from '../graph/graph-entities/index.ts';
-import { buildTree, GraphReadCollector, hiddenRefTargets, nodeIdTag, propertyLines, renderOutline, tagSuffix, timestampLines, visibleOutline } from '../tools/graph-read-rendering.ts';
+import {
+  buildTree,
+  GraphReadCollector,
+  hiddenRefTargets,
+  nodeIdTag,
+  propertyLines,
+  renderOutline,
+  tagSuffix,
+  timestampLines,
+  visibleOutline,
+} from '../tools/graph-read-rendering.ts';
+import type { GraphReadSession } from '../tools/graph-read-rendering.ts';
 import type { PropertyView, ReadToolDeps } from '../tools/graph-read-contracts.ts';
 import type { ToolOutput } from '../tools/tool-contracts/index.ts';
 import type { ContextItem, Locality } from './chat-store/index.ts';
 
+/** Room kept for the line that says the context was cut. */
+const TRUNCATION_NOTE_CHARS = 55;
+
 /** A deliberate "full page" still needs a bounded prompt; tools remain available for more. */
 const FULL_TEXT_DEPTH = 20;
-const MAX_CONTEXT_CHARS = 30_000;
+export const MAX_CONTEXT_CHARS = 30_000;
+const PART_SEPARATOR = '\n\n';
 
 /** A content-free record of exactly which requested view the model has already received. */
 export type AttachedContextVersion = {
@@ -28,10 +43,12 @@ export type IncrementalAttachedContext = {
   removals: string[];
   /** Selected items omitted because this recipient already has the identical rendered view. */
   unchanged: number;
+  truncated?: boolean;
 };
 
-const UPDATE_HEADER = '[Context updates — unchanged selected pages were already provided in this chat]\n';
-const UNAVAILABLE_CONTEXT = '[Previously supplied selected context is no longer available. Do not rely on its earlier contents.]';
+const UPDATE_HEADER = '[Context updates — unchanged outline text was already provided in this chat]\n';
+const UNAVAILABLE_CONTEXT =
+  '[Previously supplied selected context is no longer available. Do not rely on its earlier contents.]';
 
 function versionKey(item: Pick<ContextItem, 'uuid' | 'metadata' | 'text'>): string {
   return `${item.uuid.toLowerCase()}:${item.metadata ? 'm' : ''}${item.text ? 't' : ''}`;
@@ -61,25 +78,35 @@ function versionFor(item: ContextItem, pieces: readonly ContextPiece[]): Attache
 }
 
 /** Compare as a multiset, so two identical bullets still count as two separate page pieces. */
-function changedPieces(pieces: readonly ContextPiece[], earlier: readonly string[]): { changed: ContextPiece[]; removed: number } {
+function changedPieces(
+  pieces: readonly ContextPiece[],
+  earlier: readonly string[],
+): { changed: ContextPiece[]; removed: number } {
   const remaining = new Map<string, number>();
-  for (const fingerprint of earlier) remaining.set(fingerprint, (remaining.get(fingerprint) ?? 0) + 1);
+  for (const earlierPiece of earlier) remaining.set(earlierPiece, (remaining.get(earlierPiece) ?? 0) + 1);
   const changed: ContextPiece[] = [];
+
   for (const piece of pieces) {
     const count = remaining.get(piece.fingerprint) ?? 0;
     if (count === 0) changed.push(piece);
     else remaining.set(piece.fingerprint, count - 1);
   }
+
   return { changed, removed: [...remaining.values()].reduce((total, count) => total + count, 0) };
 }
 
 /** Keep a page title as a compact breadcrumb when only one of its blocks changed. */
 function changedContextText(rendered: string, changed: readonly ContextPiece[], removed: number): string {
-  const label = rendered.split('\n')[0] || 'Selected context';
+  const firstLine = rendered.split('\n')[0] ?? '';
+  const label = firstLine === '' ? 'Selected context' : firstLine;
   const body = changed.map((piece) => piece.text).filter((text) => text !== label);
+
   if (removed > 0) {
-    body.push(`[${removed} previously supplied ${removed === 1 ? 'piece was' : 'pieces were'} changed or removed; use the current page if it matters.]`);
+    body.push(
+      `[${removed} previously supplied ${removed === 1 ? 'piece was' : 'pieces were'} changed or removed; use the current page if it matters.]`,
+    );
   }
+
   return `${label}\n[Changed parts]${body.length > 0 ? `\n${body.join('\n')}` : ''}`;
 }
 
@@ -87,68 +114,114 @@ function fullPropertyView(dependencies: ReadToolDeps): PropertyView {
   return dependencies.propertyMode ?? 'names';
 }
 
-async function renderPage(
-  dependencies: ReadToolDeps,
-  collector: GraphReadCollector,
-  page: GNode,
-  item: ContextItem,
-): Promise<string> {
-  if (!collector.visible(page, [])) return '';
-  collector.use(page);
+async function renderPage(session: GraphReadSession, page: GNode, item: ContextItem): Promise<string> {
+  const { dependencies, collector } = session;
+  if (!collector.isVisible(page, [])) return '';
+
+  collector.markSent(page);
   const refs = await hiddenRefTargets(dependencies, collector, [page]);
   const lines: string[] = [];
+
   if (item.metadata) {
     lines.push(`Page "${page.title}"${tagSuffix(page, refs)}${nodeIdTag(page, false)}`);
     lines.push(...propertyLines(page, '', refs), ...timestampLines(page, ''));
   }
+
   if (!item.text) return lines.join('\n');
   if (!item.metadata) lines.push(`Page text "${page.title}"${nodeIdTag(page, false)}`);
-  const outline = visibleOutline(buildTree(page, await dependencies.reader.pageBlocks(page.id)), page.id, [page], collector, FULL_TEXT_DEPTH);
-  const body = await renderOutline(dependencies, collector, outline, fullPropertyView(dependencies), '', false);
+
+  const tree = buildTree(page, await dependencies.reader.pageBlocks(page.id));
+  const outline = visibleOutline(tree, { id: page.id, chain: [page], maxDepth: FULL_TEXT_DEPTH }, collector);
+  const body = await renderOutline(session, outline, {
+    view: fullPropertyView(dependencies),
+    includeIds: false,
+    fullText: true,
+  });
   lines.push(...(body.length > 0 ? body : ['(no visible blocks)']));
   return lines.join('\n');
 }
 
-async function renderBlock(
-  dependencies: ReadToolDeps,
-  collector: GraphReadCollector,
-  block: GNode,
-  item: ContextItem,
-): Promise<string> {
+async function renderBlock(session: GraphReadSession, block: GNode, item: ContextItem): Promise<string> {
+  const { dependencies, collector } = session;
   const parents = chainOf(block);
-  if (!collector.visible(block, parents)) return '';
+  if (!collector.isVisible(block, parents)) return '';
+
   const page = parents.at(-1);
   if (!page || !isPage(page)) return '';
-  collector.use(block);
+
+  collector.markSent(block);
   const refs = await hiddenRefTargets(dependencies, collector, [block, ...parents]);
   const lines: string[] = [];
+
   if (item.metadata) {
     lines.push(`Block on page "${page.title}"${tagSuffix(block, refs)}${nodeIdTag(block, false)}`);
     lines.push(...propertyLines(block, '', refs), ...timestampLines(block, ''));
   }
+
   if (!item.text) return lines.join('\n');
   if (!item.metadata) lines.push(`Block text on page "${page.title}"${nodeIdTag(block, false)}`);
+
   const tree = buildTree(page, await dependencies.reader.pageBlocks(page.id));
+  const root = { id: block.id, chain: [block, ...parents], maxDepth: FULL_TEXT_DEPTH };
+  const children = visibleOutline(tree, root, collector);
   // The selected block always has its property values, matching get_block. Its descendants use
   // the configured normal property view, matching a page read.
-  lines.push(...(await renderOutline(dependencies, collector, [{ node: block, depth: 0 }], 'values', '', false)));
-  const children = visibleOutline(tree, block.id, [block, ...parents], collector, FULL_TEXT_DEPTH);
-  lines.push(...(await renderOutline(dependencies, collector, children, fullPropertyView(dependencies), '  ', false)));
+  const view = fullPropertyView(dependencies);
+  lines.push(
+    ...(await renderOutline(session, [{ node: block, depth: 0 }], {
+      view: 'values',
+      includeIds: false,
+      fullText: true,
+    })),
+  );
+  lines.push(...(await renderOutline(session, children, { view, includeIds: false, fullText: true, indent: '  ' })));
   return lines.join('\n');
 }
 
 /** Render one selected page/block after its UUID has crossed the untrusted panel boundary. */
-async function renderItem(
-  dependencies: ReadToolDeps,
-  collector: GraphReadCollector,
-  item: ContextItem,
-): Promise<string> {
+async function renderItem(session: GraphReadSession, item: ContextItem): Promise<string> {
   if (!item.metadata && !item.text) return '';
-  const node = (await dependencies.reader.byUuids([item.uuid]))[0];
+
+  const node = (await session.dependencies.reader.byUuids([item.uuid]))[0];
   if (!node || node.createdFromProperty !== null) return '';
-  return isPage(node)
-    ? renderPage(dependencies, collector, node, item)
-    : renderBlock(dependencies, collector, node, item);
+
+  const output = await (isPage(node) ? renderPage(session, node, item) : renderBlock(session, node, item));
+  if (!output || !item.source) return output;
+
+  const label = { main: 'Current', sidebar: 'Sidebar', pin: 'Pinned' }[item.source];
+  return `[${label}] ${output}`;
+}
+
+/** Joins context parts up to a character limit, and says so when something was cut or left out. */
+class ContextBudget {
+  readonly #parts: string[] = [];
+  readonly #limit: number;
+  #used = 0;
+
+  constructor(limit: number) {
+    this.#limit = limit;
+  }
+
+  get text(): string {
+    return this.#parts.join(PART_SEPARATOR);
+  }
+
+  add(part: string): 'added' | 'truncated' | 'omitted' {
+    const separatorChars = this.#parts.length === 0 ? 0 : PART_SEPARATOR.length;
+    const remaining = this.#limit - this.#used - separatorChars;
+
+    if (remaining <= 0 || (part.length > remaining && remaining < TRUNCATION_NOTE_CHARS)) return 'omitted';
+
+    if (part.length > remaining) {
+      const kept = part.slice(0, Math.max(0, remaining - TRUNCATION_NOTE_CHARS));
+      this.#parts.push(`${kept}\n[context truncated: prompt limit reached]`);
+      return 'truncated';
+    }
+
+    this.#parts.push(part);
+    this.#used += separatorChars + part.length;
+    return 'added';
+  }
 }
 
 /**
@@ -162,24 +235,86 @@ export async function renderAttachedContext(
 ): Promise<ToolOutput> {
   await dependencies.ensureGraph();
   const collector = new GraphReadCollector(dependencies.policy, locality);
-  const parts: string[] = [];
-  let used = 0;
-  for (const item of items.slice(0, 20)) {
-    const rendered = await renderItem(dependencies, collector, item);
-    if (rendered === '') continue;
-    const remaining = MAX_CONTEXT_CHARS - used;
-    if (remaining <= 0) {
-      parts.push('[additional selected context omitted: prompt limit reached]');
-      break;
-    }
-    if (rendered.length > remaining) {
-      parts.push(`${rendered.slice(0, Math.max(0, remaining - 55))}\n[context truncated: prompt limit reached]`);
-      break;
-    }
-    parts.push(rendered);
-    used += rendered.length + 2;
+  const budget = new ContextBudget(MAX_CONTEXT_CHARS);
+
+  for (const item of items) {
+    const rendered = await renderItem({ dependencies, collector }, item);
+    if (rendered !== '' && budget.add(rendered) !== 'added') break;
   }
-  return collector.output(parts.join('\n\n'));
+
+  return collector.output(budget.text);
+}
+
+/** What to send for one item compared with what this recipient already has. */
+type ItemChange =
+  | { kind: 'none' }
+  | { kind: 'unchanged' }
+  | { kind: 'unavailable' }
+  | { kind: 'changed'; text: string; version: AttachedContextVersion };
+
+function itemChange(item: ContextItem, rendered: string, earlier: AttachedContextVersion | undefined): ItemChange {
+  if (rendered === '') return { kind: earlier ? 'unavailable' : 'none' };
+
+  const pieces = contextPieces(rendered);
+  const version = versionFor(item, pieces);
+  // Open pages are metadata-only unless the user explicitly requests text for this turn.
+  if (!earlier || item.source === 'main' || item.source === 'sidebar') {
+    return { kind: 'changed', text: rendered, version };
+  }
+
+  const { changed, removed } = changedPieces(pieces, earlier.pieces);
+  if (changed.length === 0 && removed === 0) return { kind: 'unchanged' };
+
+  return { kind: 'changed', text: changedContextText(rendered, changed, removed), version };
+}
+
+/** Collects the parts to send and what may be remembered once they are delivered. */
+class ContextUpdateCollector {
+  // Reserve a small truthful header when the payload contains a mix of fresh and already-known
+  // pages. It tells the model not to mistake an update for a complete page snapshot.
+  readonly #budget: ContextBudget;
+  #truncated = false;
+  constructor(maxChars = MAX_CONTEXT_CHARS) {
+    this.#budget = new ContextBudget(Math.max(0, maxChars - UPDATE_HEADER.length));
+  }
+  readonly #sentUuids = new Set<string>();
+  readonly #updates: AttachedContextVersion[] = [];
+  readonly #removals: string[] = [];
+  #unchanged = 0;
+
+  /** False when the prompt limit is reached and later items must be left out. */
+  add(item: ContextItem, change: ItemChange): boolean {
+    if (change.kind === 'none') return true;
+
+    if (change.kind === 'unchanged') {
+      this.#unchanged += 1;
+      return true;
+    }
+
+    const result = this.#budget.add(change.kind === 'unavailable' ? UNAVAILABLE_CONTEXT : change.text);
+    if (result !== 'added') this.#truncated = true;
+    if (result === 'omitted') return false;
+
+    // This is the selected page/block UUID, rather than an over-broad list of unchanged children.
+    this.#sentUuids.add(item.uuid.toLowerCase());
+    // Even a cut notice is enough to invalidate this old view next time. A partial view of a changed
+    // item is deliberately retried next time rather than remembered as complete.
+    if (change.kind === 'unavailable') this.#removals.push(versionKey(item));
+    else if (result === 'added') this.#updates.push(change.version);
+
+    return result === 'added';
+  }
+
+  result({ header, hiddenCount }: { header: string; hiddenCount: number }): IncrementalAttachedContext {
+    const body = this.#budget.text;
+    return {
+      output: { text: body === '' ? '' : `${header}${body}`, sentUuids: [...this.#sentUuids], hiddenCount },
+      updates: this.#updates,
+      removals: this.#removals,
+      unchanged: this.#unchanged,
+      ...(this.#truncated ? { truncated: true } : {}),
+    };
+  }
 }
 
 /**
@@ -189,81 +324,33 @@ export async function renderAttachedContext(
 export async function renderAttachedContextUpdates(
   dependencies: ReadToolDeps,
   items: readonly ContextItem[],
-  locality: Locality,
-  known: readonly AttachedContextVersion[],
+  recipient: {
+    locality: Locality;
+    maxChars?: number;
+    known: readonly AttachedContextVersion[];
+    stage?: (stage: 'ensure-graph' | 'render-item' | 'collect-updates') => void;
+  },
 ): Promise<IncrementalAttachedContext> {
+  recipient.stage?.('ensure-graph');
   await dependencies.ensureGraph();
-  const knownByKey = new Map(known.map((entry) => [versionKey(entry), entry]));
-  const parts: string[] = [];
-  const sentUuids = new Set<string>();
-  const updates: AttachedContextVersion[] = [];
-  const removals: string[] = [];
-  let used = 0;
+  recipient.stage?.('collect-updates');
+  const knownByKey = new Map(recipient.known.map((entry) => [versionKey(entry), entry]));
+  const updates = new ContextUpdateCollector(recipient.maxChars);
   let hiddenCount = 0;
-  let unchanged = 0;
-  let previouslyKnown = false;
-  // Reserve a small truthful header when the payload contains a mix of fresh and already-known
-  // pages. It tells the model not to mistake an update for a complete page snapshot.
-  const bodyLimit = MAX_CONTEXT_CHARS - UPDATE_HEADER.length;
+  let hasKnownItem = false;
 
-  for (const item of items.slice(0, 20)) {
+  for (const item of items) {
     if (!item.metadata && !item.text) continue;
-    const collector = new GraphReadCollector(dependencies.policy, locality);
-    const key = versionKey(item);
-    const earlier = knownByKey.get(key);
-    if (earlier !== undefined) previouslyKnown = true;
-    const rendered = await renderItem(dependencies, collector, item);
+
+    const collector = new GraphReadCollector(dependencies.policy, recipient.locality);
+    const earlier = knownByKey.get(versionKey(item));
+    hasKnownItem ||= earlier !== undefined && item.source !== 'main' && item.source !== 'sidebar';
+    recipient.stage?.('render-item');
+    const rendered = await renderItem({ dependencies, collector }, item);
+    recipient.stage?.('collect-updates');
     hiddenCount += collector.hidden;
-    if (rendered === '') {
-      if (!earlier) continue;
-      const separator = parts.length === 0 ? '' : '\n\n';
-      const remaining = bodyLimit - used - separator.length;
-      if (remaining <= 0) {
-        parts.push('[additional selected context omitted: prompt limit reached]');
-        break;
-      }
-      if (UNAVAILABLE_CONTEXT.length > remaining) {
-        parts.push(`${UNAVAILABLE_CONTEXT.slice(0, Math.max(0, remaining - 55))}\n[context truncated: prompt limit reached]`);
-        // The short notice is still enough to invalidate this old view next time.
-        removals.push(key);
-        sentUuids.add(item.uuid.toLowerCase());
-        break;
-      }
-      parts.push(UNAVAILABLE_CONTEXT);
-      used += separator.length + UNAVAILABLE_CONTEXT.length;
-      removals.push(key);
-      sentUuids.add(item.uuid.toLowerCase());
-      continue;
-    }
-    const pieces = contextPieces(rendered);
-    const version = versionFor(item, pieces);
-    const difference = earlier ? changedPieces(pieces, earlier.pieces) : { changed: pieces, removed: 0 };
-    if (earlier && difference.changed.length === 0 && difference.removed === 0) {
-      unchanged += 1;
-      continue;
-    }
-
-    const delta = earlier ? changedContextText(rendered, difference.changed, difference.removed) : rendered;
-
-    const separator = parts.length === 0 ? '' : '\n\n';
-    const remaining = bodyLimit - used - separator.length;
-    if (remaining <= 0) {
-      parts.push('[additional selected context omitted: prompt limit reached]');
-      break;
-    }
-    if (delta.length > remaining) {
-      parts.push(`${delta.slice(0, Math.max(0, remaining - 55))}\n[context truncated: prompt limit reached]`);
-      sentUuids.add(item.uuid.toLowerCase());
-      // A partial view is deliberately retried next time rather than remembered as complete.
-      break;
-    }
-    parts.push(delta);
-    used += separator.length + delta.length;
-    updates.push(version);
-    // This is the selected page/block UUID, rather than an over-broad list of unchanged children.
-    sentUuids.add(item.uuid.toLowerCase());
+    if (!updates.add(item, itemChange(item, rendered, earlier))) break;
   }
 
-  const text = parts.length === 0 ? '' : `${previouslyKnown ? UPDATE_HEADER : ''}${parts.join('\n\n')}`;
-  return { output: { text, sentUuids: [...sentUuids], hiddenCount }, updates, removals, unchanged };
+  return updates.result({ header: hasKnownItem ? UPDATE_HEADER : '', hiddenCount });
 }

@@ -62,7 +62,11 @@ function clock(...values: number[]): () => number {
   };
 }
 
-function store(raw: FakeFileStorage, lock = new SerialLock(), now = clock(100, 200, 300)): { audit: PluginEngineAuditStore; lock: SerialLock } {
+function store(
+  raw: FakeFileStorage,
+  lock = new SerialLock(),
+  now = clock(100, 200, 300),
+): { audit: PluginEngineAuditStore; lock: SerialLock } {
   return { audit: new PluginEngineAuditStore({ storage: new ScopedFileStorage(raw), lock, now }), lock };
 }
 
@@ -79,6 +83,7 @@ test('plugin engine audit records only normalized content-free receipts below it
     tool: 'get_page',
     sentUuids: [PAGE_A],
     hiddenCount: 2,
+    web: false,
   });
   await audit.record({ kind: 'turn.end', chatId: CHAT_A, turnId: TURN_A, outcome: 'completed' });
 
@@ -95,13 +100,21 @@ test('plugin engine audit records only normalized content-free receipts below it
       tool: 'get_page',
       sentUuids: [PAGE_A],
       hiddenCount: 2,
+      web: false,
     },
     { version: 1, recordedAt: 200, kind: 'turn.end', chatId: CHAT_A, turnId: TURN_A, outcome: 'completed' },
   ]);
-  const key = PLUGIN_ENGINE_STORAGE_SCOPE + '/' + PLUGIN_ENGINE_AUDIT_LOG_STORAGE_KEY;
+  const key = `${PLUGIN_ENGINE_STORAGE_SCOPE}/${PLUGIN_ENGINE_AUDIT_LOG_STORAGE_KEY}`;
   assert.equal(raw.values.has(key), true);
-  assert.equal([...raw.values.keys()].every((storedKey) => storedKey === key), true);
-  assert.deepEqual(lock.names, [PLUGIN_ENGINE_AUDIT_LOG_LOCK_NAME, PLUGIN_ENGINE_AUDIT_LOG_LOCK_NAME, PLUGIN_ENGINE_AUDIT_LOG_LOCK_NAME]);
+  assert.equal(
+    [...raw.values.keys()].every((storedKey) => storedKey === key),
+    true,
+  );
+  assert.deepEqual(lock.names, [
+    PLUGIN_ENGINE_AUDIT_LOG_LOCK_NAME,
+    PLUGIN_ENGINE_AUDIT_LOG_LOCK_NAME,
+    PLUGIN_ENGINE_AUDIT_LOG_LOCK_NAME,
+  ]);
 
   const listed = await audit.list();
   listed[0]?.sentUuids?.push(PAGE_B);
@@ -112,7 +125,10 @@ test('plugin engine audit rejects malformed, oversized, and content-shaped recei
   const raw = new FakeFileStorage();
   const { audit, lock } = store(raw);
   await assert.rejects(
-    () => audit.record({ kind: 'tool', chatId: CHAT_A, tool: 'get_page', text: 'a private note' } as unknown as Parameters<typeof audit.record>[0]),
+    () =>
+      audit.record({ kind: 'tool', chatId: CHAT_A, tool: 'get_page', text: 'a private note' } as unknown as Parameters<
+        typeof audit.record
+      >[0]),
     /unsupported field "text"/,
   );
   await assert.rejects(
@@ -120,7 +136,12 @@ test('plugin engine audit rejects malformed, oversized, and content-shaped recei
     /outcome is not single-line ASCII metadata/,
   );
   await assert.rejects(
-    () => audit.record({ kind: 'tool', chatId: CHAT_A, sentUuids: Array.from({ length: MAX_PLUGIN_ENGINE_AUDIT_UUIDS + 1 }, () => PAGE_A) }),
+    () =>
+      audit.record({
+        kind: 'tool',
+        chatId: CHAT_A,
+        sentUuids: Array.from({ length: MAX_PLUGIN_ENGINE_AUDIT_UUIDS + 1 }, () => PAGE_A),
+      }),
     /sentUuids has too many UUIDs/,
   );
   assert.equal(raw.values.size, 0);
@@ -130,9 +151,12 @@ test('plugin engine audit rejects malformed, oversized, and content-shaped recei
 test('plugin engine audit fails closed on malformed stored state instead of repairing or importing it', async () => {
   const raw = new FakeFileStorage();
   const { audit } = store(raw);
-  raw.values.set(PLUGIN_ENGINE_STORAGE_SCOPE + '/' + PLUGIN_ENGINE_AUDIT_LOG_STORAGE_KEY, '{not json}\n');
+  raw.values.set(`${PLUGIN_ENGINE_STORAGE_SCOPE}/${PLUGIN_ENGINE_AUDIT_LOG_STORAGE_KEY}`, '{not json}\n');
   await assert.rejects(() => audit.list(), /invalid plugin engine audit log: record 1 is not valid JSON/);
-  await assert.rejects(() => audit.record({ kind: 'tool', chatId: CHAT_A, tool: 'get_page' }), /invalid plugin engine audit log: record 1 is not valid JSON/);
+  await assert.rejects(
+    () => audit.record({ kind: 'tool', chatId: CHAT_A, tool: 'get_page' }),
+    /invalid plugin engine audit log: record 1 is not valid JSON/,
+  );
 });
 
 test('forget removes only one chat and strips its trace from a torn line', async () => {
@@ -140,12 +164,14 @@ test('forget removes only one chat and strips its trace from a torn line', async
   const { audit } = store(raw);
   await audit.record({ kind: 'tool', chatId: CHAT_A, tool: 'get_page', sentUuids: [PAGE_A] });
   await audit.record({ kind: 'settings', chatId: CHAT_B, tool: 'privacy', outcome: 'on' });
-  const key = PLUGIN_ENGINE_STORAGE_SCOPE + '/' + PLUGIN_ENGINE_AUDIT_LOG_STORAGE_KEY;
-  raw.values.set(key, String(raw.values.get(key)) + `torn receipt for ${CHAT_A}\n`);
+  const key = `${PLUGIN_ENGINE_STORAGE_SCOPE}/${PLUGIN_ENGINE_AUDIT_LOG_STORAGE_KEY}`;
+  raw.values.set(key, `${String(raw.values.get(key))}torn receipt for ${CHAT_A}\n`);
   raw.values.set('unrelated-setting', 'keep');
 
   await audit.forget(CHAT_A);
-  assert.deepEqual(await audit.list(), [{ version: 1, recordedAt: 200, kind: 'settings', chatId: CHAT_B, tool: 'privacy', outcome: 'on' }]);
+  assert.deepEqual(await audit.list(), [
+    { version: 1, recordedAt: 200, kind: 'settings', chatId: CHAT_B, tool: 'privacy', outcome: 'on' },
+  ]);
   assert.equal(String(raw.values.get(key)).includes(CHAT_A), false);
   assert.equal(raw.values.get('unrelated-setting'), 'keep');
   await audit.forget(CHAT_B);
@@ -157,15 +183,19 @@ test('forget removes a deleted chat identifier even when another valid receipt n
   const { audit } = store(raw);
   await audit.record({ kind: 'settings', chatId: CHAT_B, tool: 'privacy', outcome: `removed references to ${CHAT_A}` });
   await audit.forget(CHAT_A);
-  const key = PLUGIN_ENGINE_STORAGE_SCOPE + '/' + PLUGIN_ENGINE_AUDIT_LOG_STORAGE_KEY;
+  const key = `${PLUGIN_ENGINE_STORAGE_SCOPE}/${PLUGIN_ENGINE_AUDIT_LOG_STORAGE_KEY}`;
   assert.equal(raw.values.has(key), false);
 });
 
 test('the production factory scopes audit state and refuses a tab-local lock fallback', async () => {
   const raw = new FakeFileStorage();
-  await assert.rejects(() => createPluginEngineAuditStore(raw, { graph: 'Demo', locks: {} }), /Web Locks are unavailable/);
+  await assert.rejects(
+    () => createPluginEngineAuditStore(raw, { graph: 'Demo', locks: {} }),
+    /Web Locks are unavailable/,
+  );
   const locks: WebLockManagerLike = {
-    request: async <T>(_name: string, _options: { mode: 'exclusive' }, operation: () => Promise<T>): Promise<T> => operation(),
+    request: async <T>(_name: string, _options: { mode: 'exclusive' }, operation: () => Promise<T>): Promise<T> =>
+      operation(),
   };
   const audit = await createPluginEngineAuditStore(raw, {
     graph: 'Demo',
@@ -173,16 +203,17 @@ test('the production factory scopes audit state and refuses a tab-local lock fal
     digest: { sha256: async () => 'a'.repeat(64) },
   });
   await audit.record({ kind: 'tool', chatId: CHAT_A, tool: 'get_page' });
-  const key = PLUGIN_ENGINE_STORAGE_SCOPE + '/graphs/g1-' + 'a'.repeat(64) + '/' + PLUGIN_ENGINE_AUDIT_LOG_STORAGE_KEY;
+  const key = `${PLUGIN_ENGINE_STORAGE_SCOPE}/graphs/g1-${'a'.repeat(64)}/${PLUGIN_ENGINE_AUDIT_LOG_STORAGE_KEY}`;
   assert.equal(raw.values.has(key), true);
   assert.equal(key.includes('Demo'), false);
 });
 
 test('production audit scopes cannot enumerate a second graph or old unscoped receipts', async () => {
   const raw = new FakeFileStorage();
-  raw.values.set(PLUGIN_ENGINE_STORAGE_SCOPE + '/' + PLUGIN_ENGINE_AUDIT_LOG_STORAGE_KEY, '{"legacy":true}\n');
+  raw.values.set(`${PLUGIN_ENGINE_STORAGE_SCOPE}/${PLUGIN_ENGINE_AUDIT_LOG_STORAGE_KEY}`, '{"legacy":true}\n');
   const locks: WebLockManagerLike = {
-    request: async <T>(_name: string, _options: { mode: 'exclusive' }, operation: () => Promise<T>): Promise<T> => operation(),
+    request: async <T>(_name: string, _options: { mode: 'exclusive' }, operation: () => Promise<T>): Promise<T> =>
+      operation(),
   };
   const digest = {
     sha256: async (value: string): Promise<string> => (value.endsWith('Demo') ? 'a'.repeat(64) : 'b'.repeat(64)),
@@ -193,10 +224,22 @@ test('production audit scopes cannot enumerate a second graph or old unscoped re
   await demo.record({ kind: 'tool', chatId: CHAT_A, tool: 'get_page' });
   assert.deepEqual(await other.list(), []);
   await other.record({ kind: 'tool', chatId: CHAT_B, tool: 'search_pages' });
-  assert.deepEqual((await demo.list()).map((record) => record.chatId), [CHAT_A]);
+  assert.deepEqual(
+    (await demo.list()).map((record) => record.chatId),
+    [CHAT_A],
+  );
   const keys = [...raw.values.keys()].sort();
-  assert.equal(keys.some((key) => key.includes('Demo') || key.includes('Other graph')), false);
-  assert.equal(keys.some((key) => key.startsWith(PLUGIN_ENGINE_STORAGE_SCOPE + '/graphs/g1-' + 'a'.repeat(64) + '/audit/')), true);
-  assert.equal(keys.some((key) => key.startsWith(PLUGIN_ENGINE_STORAGE_SCOPE + '/graphs/g1-' + 'b'.repeat(64) + '/audit/')), true);
-  assert.equal(raw.values.has(PLUGIN_ENGINE_STORAGE_SCOPE + '/' + PLUGIN_ENGINE_AUDIT_LOG_STORAGE_KEY), true);
+  assert.equal(
+    keys.some((key) => key.includes('Demo') || key.includes('Other graph')),
+    false,
+  );
+  assert.equal(
+    keys.some((key) => key.startsWith(`${PLUGIN_ENGINE_STORAGE_SCOPE}/graphs/g1-${'a'.repeat(64)}/audit/`)),
+    true,
+  );
+  assert.equal(
+    keys.some((key) => key.startsWith(`${PLUGIN_ENGINE_STORAGE_SCOPE}/graphs/g1-${'b'.repeat(64)}/audit/`)),
+    true,
+  );
+  assert.equal(raw.values.has(`${PLUGIN_ENGINE_STORAGE_SCOPE}/${PLUGIN_ENGINE_AUDIT_LOG_STORAGE_KEY}`), true);
 });

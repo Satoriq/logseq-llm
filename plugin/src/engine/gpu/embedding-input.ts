@@ -1,7 +1,8 @@
+import { toBytes } from '../../../../core/src/shared/units.ts';
 /** Keep an active native RAG embedding batch bounded before it crosses the Worker boundary. */
 export const MAX_LOCAL_EMBEDDING_TEXTS = 64;
-export const MAX_LOCAL_EMBEDDING_TEXT_BYTES = 128 * 1024;
-export const MAX_LOCAL_EMBEDDING_REQUEST_BYTES = 512 * 1024;
+export const MAX_LOCAL_EMBEDDING_TEXT_BYTES = toBytes({ kibibytes: 128 });
+export const MAX_LOCAL_EMBEDDING_REQUEST_BYTES = toBytes({ kibibytes: 512 });
 
 const encoder = new TextEncoder();
 
@@ -13,16 +14,22 @@ export function assertLocalEmbeddingTexts(value: unknown): asserts value is read
   if (!Array.isArray(value) || value.length > MAX_LOCAL_EMBEDDING_TEXTS) {
     throw new Error(`local embedding input must contain at most ${MAX_LOCAL_EMBEDDING_TEXTS} text values`);
   }
+
   let totalBytes = 0;
+
   for (const text of value) {
     if (typeof text !== 'string') throw new Error('local embedding input must contain only text values');
+
     const bytes = encoder.encode(text).byteLength;
+
     if (bytes > MAX_LOCAL_EMBEDDING_TEXT_BYTES) {
       throw new Error(`local embedding text must be at most ${MAX_LOCAL_EMBEDDING_TEXT_BYTES} bytes`);
     }
+
     if (bytes > MAX_LOCAL_EMBEDDING_REQUEST_BYTES - totalBytes) {
       throw new Error(`local embedding input must be at most ${MAX_LOCAL_EMBEDDING_REQUEST_BYTES} bytes`);
     }
+
     totalBytes += bytes;
   }
 }

@@ -6,47 +6,86 @@
  * lookup table, so no per-query conversion pass is needed.
  */
 
-const scratch = new Float32Array(1);
-const scratchBits = new Uint32Array(scratch.buffer);
+/** Where each part sits in a float32 bit pattern. */
+const FLOAT32_EXPONENT_SHIFT = 23;
+const FLOAT32_EXPONENT_MASK = 0xff;
+const FLOAT32_MANTISSA_MASK = 0x7fffff;
+const FLOAT32_EXPONENT_BIAS = 127;
+/** The leading 1 that a normal float32 leaves out; also where a rounding carry lands. */
+const FLOAT32_IMPLICIT_BIT = 0x800000;
+/** Where each part sits in a float16 bit pattern. */
+const FLOAT16_SIGN_BIT = 0x8000;
+const FLOAT16_EXPONENT_SHIFT = 10;
+const FLOAT16_EXPONENT_MASK = 0x1f;
+const FLOAT16_FRACTION_MASK = 0x3ff;
+const FLOAT16_FRACTION_STEPS = 1_024;
+const FLOAT16_EXPONENT_BIAS = 15;
+const FLOAT16_INFINITY = 0x7c00;
+const FLOAT16_QUIET_NAN_BIT = 0x200;
+const FLOAT16_SMALLEST_EXPONENT = -24;
+const FLOAT16_PATTERN_COUNT = 0x10000;
+/** Converting from float32 to float16. */
+const SIGN_SHIFT = 16;
+const DROPPED_MANTISSA_BITS = 13;
+const ROUND_BIT = 0x1000;
+const LOWEST_KEPT_BIT = 0x2000;
+/** Below this the value rounds to zero. */
+const MIN_HALF_EXPONENT = -10;
+/** String.fromCharCode takes its bytes as arguments, so long vectors go in pieces. */
+const BASE64_CHUNK_BYTES = 0x8000;
+
+/** True when dropping the low bits has to round up, to nearest even. */
+function roundsUp(mantissa: number): boolean {
+  if ((mantissa & ROUND_BIT) === 0) return false;
+
+  return (mantissa & (ROUND_BIT - 1)) !== 0 || (mantissa & LOWEST_KEPT_BIT) !== 0;
+}
+
+const scratch = new DataView(new ArrayBuffer(Float32Array.BYTES_PER_ELEMENT));
 
 /** Float16 bit pattern of a number, rounded to nearest even. */
 export function float16Bits(value: number): number {
-  scratch[0] = value;
-  const bits = scratchBits[0]!;
-  const sign = (bits >>> 16) & 0x8000;
-  const exponent = (bits >>> 23) & 0xff;
-  let mantissa = bits & 0x7fffff;
-  if (exponent === 0xff) return sign | 0x7c00 | (mantissa === 0 ? 0 : 0x200);
-  let halfExponent = exponent - 127 + 15;
-  if (halfExponent >= 0x1f) return sign | 0x7c00;
+  scratch.setFloat32(0, value);
+  const bits = scratch.getUint32(0);
+  const sign = (bits >>> SIGN_SHIFT) & FLOAT16_SIGN_BIT;
+  const exponent = (bits >>> FLOAT32_EXPONENT_SHIFT) & FLOAT32_EXPONENT_MASK;
+  let mantissa = bits & FLOAT32_MANTISSA_MASK;
+  if (exponent === FLOAT32_EXPONENT_MASK) return sign | FLOAT16_INFINITY | (mantissa === 0 ? 0 : FLOAT16_QUIET_NAN_BIT);
+
+  let halfExponent = exponent - FLOAT32_EXPONENT_BIAS + FLOAT16_EXPONENT_BIAS;
+  if (halfExponent >= FLOAT16_EXPONENT_MASK) return sign | FLOAT16_INFINITY;
+
   if (halfExponent <= 0) {
-    if (halfExponent < -10) return sign;
-    mantissa = (mantissa | 0x800000) >>> (1 - halfExponent);
-    // Round to nearest even on the 13 dropped bits.
-    const roundBit = 0x1000;
-    if ((mantissa & roundBit) !== 0 && ((mantissa & (roundBit - 1)) !== 0 || (mantissa & 0x2000) !== 0)) mantissa += 0x2000;
-    return sign | (mantissa >>> 13);
+    if (halfExponent < MIN_HALF_EXPONENT) return sign;
+
+    mantissa = (mantissa | FLOAT32_IMPLICIT_BIT) >>> (1 - halfExponent);
+    if (roundsUp(mantissa)) mantissa += LOWEST_KEPT_BIT;
+
+    return sign | (mantissa >>> DROPPED_MANTISSA_BITS);
   }
-  const roundBit = 0x1000;
-  if ((mantissa & roundBit) !== 0 && ((mantissa & (roundBit - 1)) !== 0 || (mantissa & 0x2000) !== 0)) {
-    mantissa += 0x2000;
-    if ((mantissa & 0x800000) !== 0) {
+
+  if (roundsUp(mantissa)) {
+    mantissa += LOWEST_KEPT_BIT;
+
+    if ((mantissa & FLOAT32_IMPLICIT_BIT) !== 0) {
       mantissa = 0;
       halfExponent += 1;
-      if (halfExponent >= 0x1f) return sign | 0x7c00;
+      if (halfExponent >= FLOAT16_EXPONENT_MASK) return sign | FLOAT16_INFINITY;
     }
   }
-  return sign | (halfExponent << 10) | (mantissa >>> 13);
+
+  return sign | (halfExponent << FLOAT16_EXPONENT_SHIFT) | (mantissa >>> DROPPED_MANTISSA_BITS);
 }
 
 /** The number a float16 bit pattern stands for. */
 export function float16Value(bits: number): number {
-  const sign = (bits & 0x8000) !== 0 ? -1 : 1;
-  const exponent = (bits >>> 10) & 0x1f;
-  const fraction = bits & 0x3ff;
-  if (exponent === 0) return sign * fraction * 2 ** -24;
-  if (exponent === 0x1f) return fraction === 0 ? sign * Infinity : Number.NaN;
-  return sign * (1 + fraction / 1024) * 2 ** (exponent - 15);
+  const sign = (bits & FLOAT16_SIGN_BIT) !== 0 ? -1 : 1;
+  const exponent = (bits >>> FLOAT16_EXPONENT_SHIFT) & FLOAT16_EXPONENT_MASK;
+  const fraction = bits & FLOAT16_FRACTION_MASK;
+  if (exponent === 0) return sign * fraction * 2 ** FLOAT16_SMALLEST_EXPONENT;
+  if (exponent === FLOAT16_EXPONENT_MASK) return fraction === 0 ? sign * Infinity : Number.NaN;
+
+  return sign * (1 + fraction / FLOAT16_FRACTION_STEPS) * 2 ** (exponent - FLOAT16_EXPONENT_BIAS);
 }
 
 let lookup: Float32Array | null = null;
@@ -54,16 +93,15 @@ let lookup: Float32Array | null = null;
 /** Every float16 bit pattern decoded once (256 KiB). */
 export function float16Lookup(): Float32Array {
   if (!lookup) {
-    lookup = new Float32Array(0x10000);
-    for (let bits = 0; bits < 0x10000; bits += 1) lookup[bits] = float16Value(bits);
+    lookup = new Float32Array(FLOAT16_PATTERN_COUNT);
+    for (let bits = 0; bits < FLOAT16_PATTERN_COUNT; bits += 1) lookup[bits] = float16Value(bits);
   }
+
   return lookup;
 }
 
 export function toFloat16(vector: readonly number[] | Float32Array): Uint16Array {
-  const output = new Uint16Array(vector.length);
-  for (let index = 0; index < vector.length; index += 1) output[index] = float16Bits(vector[index]!);
-  return output;
+  return Uint16Array.from(vector, (value) => float16Bits(value));
 }
 
 /** Typed arrays use the platform's byte order; the stored format is little-endian. */
@@ -77,7 +115,11 @@ export function encodeFloat16Base64(vector: Uint16Array): string {
   assertLittleEndian();
   const bytes = new Uint8Array(vector.buffer, vector.byteOffset, vector.byteLength);
   let binary = '';
-  for (let index = 0; index < bytes.length; index += 0x8000) binary += String.fromCharCode(...bytes.subarray(index, Math.min(index + 0x8000, bytes.length)));
+
+  for (let index = 0; index < bytes.length; index += BASE64_CHUNK_BYTES) {
+    binary += String.fromCharCode(...bytes.subarray(index, Math.min(index + BASE64_CHUNK_BYTES, bytes.length)));
+  }
+
   return btoa(binary);
 }
 
@@ -85,24 +127,39 @@ export function encodeFloat16Base64(vector: Uint16Array): string {
 export function decodeFloat16Base64(value: unknown, dimensions: number): Uint16Array | null {
   assertLittleEndian();
   if (typeof value !== 'string' || !Number.isSafeInteger(dimensions) || dimensions < 1) return null;
+
   let binary: string;
+
   try {
     binary = atob(value);
   } catch {
     return null;
   }
+
   if (binary.length !== dimensions * 2) return null;
+
   const vector = new Uint16Array(dimensions);
   const bytes = new Uint8Array(vector.buffer);
   for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-  for (const bits of vector) if (((bits >>> 10) & 0x1f) === 0x1f) return null;
+
+  for (const bits of vector) {
+    if (((bits >>> FLOAT16_EXPONENT_SHIFT) & FLOAT16_EXPONENT_MASK) === FLOAT16_EXPONENT_MASK) return null;
+  }
+
   return vector;
 }
 
 /** Dot product of a stored float16 vector with a float32 query vector. */
 export function dotFloat16(vector: Uint16Array, query: Float32Array, table = float16Lookup()): number {
   if (vector.length !== query.length) return Number.NEGATIVE_INFINITY;
+
   let score = 0;
-  for (let index = 0; index < vector.length; index += 1) score += table[vector[index]!]! * query[index]!;
+
+  // Both lengths match and the table covers every 16-bit pattern. Search runs this for every stored value, so the
+  // casts stand in for checks that could never fail.
+  for (let index = 0; index < vector.length; index += 1) {
+    score += (table[vector[index] as number] as number) * (query[index] as number);
+  }
+
   return score;
 }

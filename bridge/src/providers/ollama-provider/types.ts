@@ -3,6 +3,7 @@ import type { ContextItem } from '../../chats/chat-store/index.ts';
 import type { TurnInfo } from '../provider-types.ts';
 
 export type OllamaOptions = {
+  catalogTimeout?: () => Promise<number | undefined>;
   /** http://127.0.0.1:<port>, checked by the config. */
   url: string;
   /** Sent as num_ctx on every request: Ollama's own default is far too small for the tools. */

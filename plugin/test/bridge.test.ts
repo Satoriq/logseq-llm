@@ -83,7 +83,11 @@ test('note search answers, @ai found notes and @ai web search use their Bridge e
     baseUrl: 'http://127.0.0.1:47615',
     token: 'test-token',
     fetchImpl: (async (url, init) => {
-      calls.push({ url: String(url), method: init?.method, body: init?.body === undefined ? undefined : String(init.body) });
+      calls.push({
+        url: String(url),
+        method: init?.method,
+        body: init?.body === undefined ? undefined : String(init.body),
+      });
       return { status: 200, text: async () => JSON.stringify({ ok: true }) } as Response;
     }) as typeof fetch,
   });
@@ -94,9 +98,21 @@ test('note search answers, @ai found notes and @ai web search use their Bridge e
   await client.graphEvents(['note-2'], {});
   await client.saveWorkerWeb(true);
   assert.deepEqual(calls, [
-    { url: 'http://127.0.0.1:47615/v1/note-search/search-1', method: 'POST', body: JSON.stringify({ ok: true, refs: [ref] }) },
-    { url: 'http://127.0.0.1:47615/v1/note-search/search-2', method: 'POST', body: JSON.stringify({ ok: false, message: 'No note index yet.' }) },
-    { url: 'http://127.0.0.1:47615/v1/graph-events', method: 'POST', body: JSON.stringify({ uuids: ['note-1'], found: { 'note-1': [ref] } }) },
+    {
+      url: 'http://127.0.0.1:47615/v1/note-search/search-1',
+      method: 'POST',
+      body: JSON.stringify({ ok: true, refs: [ref] }),
+    },
+    {
+      url: 'http://127.0.0.1:47615/v1/note-search/search-2',
+      method: 'POST',
+      body: JSON.stringify({ ok: false, message: 'No note index yet.' }),
+    },
+    {
+      url: 'http://127.0.0.1:47615/v1/graph-events',
+      method: 'POST',
+      body: JSON.stringify({ uuids: ['note-1'], found: { 'note-1': [ref] } }),
+    },
     { url: 'http://127.0.0.1:47615/v1/graph-events', method: 'POST', body: JSON.stringify({ uuids: ['note-2'] }) },
     { url: 'http://127.0.0.1:47615/v1/settings', method: 'POST', body: JSON.stringify({ workerWeb: true }) },
   ]);
@@ -104,13 +120,33 @@ test('note search answers, @ai found notes and @ai web search use their Bridge e
 
 test('bridge launcher controls use only the fixed local agent endpoint', async () => {
   const calls: { url: string; method?: string; body?: string }[] = [];
-  const status = { supported: true, installed: true, loaded: true, state: 'running', pid: 4242, lastExit: null, bridgeHealthy: true };
+  const status = {
+    supported: true,
+    installed: true,
+    loaded: true,
+    state: 'running',
+    pid: 4242,
+    lastExit: null,
+    bridgeHealthy: true,
+  };
   const client = new BridgeClient({
     baseUrl: 'http://127.0.0.1:47615',
     token: 'test-token',
     fetchImpl: (async (url, init) => {
-      calls.push({ url: String(url), method: init?.method, body: init?.body === undefined ? undefined : String(init.body) });
-      return { status: init?.method === 'POST' ? 202 : 200, text: async () => JSON.stringify(init?.method === 'POST' ? { agent: { status, scheduled: true, message: 'The bridge is restarting.' } } : { agent: status }) } as Response;
+      calls.push({
+        url: String(url),
+        method: init?.method,
+        body: init?.body === undefined ? undefined : String(init.body),
+      });
+      return {
+        status: init?.method === 'POST' ? 202 : 200,
+        text: async () =>
+          JSON.stringify(
+            init?.method === 'POST'
+              ? { agent: { status, scheduled: true, message: 'The bridge is restarting.' } }
+              : { agent: status },
+          ),
+      } as Response;
     }) as typeof fetch,
   });
 
@@ -120,6 +156,33 @@ test('bridge launcher controls use only the fixed local agent endpoint', async (
   assert.deepEqual(calls, [
     { url: 'http://127.0.0.1:47615/v1/agent', method: 'GET', body: undefined },
     { url: 'http://127.0.0.1:47615/v1/agent', method: 'POST', body: JSON.stringify({ action: 'restart' }) },
-    { url: 'http://127.0.0.1:47615/v1/agent', method: 'POST', body: JSON.stringify({ action: 'install', confirm: true }) },
+    {
+      url: 'http://127.0.0.1:47615/v1/agent',
+      method: 'POST',
+      body: JSON.stringify({ action: 'install', confirm: true }),
+    },
   ]);
+});
+
+test('timed-out reads announce a retry but timed-out posts never replay through the proxy', async () => {
+  const notices: string[] = [];
+  let calls = 0;
+  const client = new BridgeClient({
+    baseUrl: 'http://127.0.0.1:47615',
+    token: 'test-token',
+    requestPolicy: () => ({ timeoutMs: 10, retries: 1 }),
+    onRetry: (message) => notices.push(message),
+    fetchImpl: async (_url, init) => {
+      if (++calls === 2) return Response.json({ ok: true });
+      return new Promise<Response>((_, reject) =>
+        init?.signal?.addEventListener('abort', () => reject(new TypeError('failed to fetch')), { once: true }),
+      );
+    },
+    proxy: async () => assert.fail('must not replay a timed-out request'),
+  });
+  assert.equal((await client.health()).ok, true);
+  assert.match(notices[0], /Retrying 1 of 1/);
+  await assert.rejects(client.graphAssets('test', '/example'), /timed out/);
+  assert.equal(calls, 3);
+  assert.equal(notices.length, 1);
 });

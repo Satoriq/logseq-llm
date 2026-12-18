@@ -39,7 +39,7 @@ test('scoped FileStorage keeps engine state in its own deterministic namespace',
   await storage.setItem('chats/alpha.jsonl', '{"version":1}\n');
   await storage.setItem('settings/state.json', '{"version":1}');
   raw.values.set('other-plugin/ignored.json', 'ignored');
-  raw.values.set(PLUGIN_ENGINE_STORAGE_SCOPE + '-old/chats/ignored.jsonl', 'ignored');
+  raw.values.set(`${PLUGIN_ENGINE_STORAGE_SCOPE}-old/chats/ignored.jsonl`, 'ignored');
 
   assert.equal(await storage.getItem('chats/alpha.jsonl'), '{"version":1}\n');
   assert.equal(await storage.hasItem('settings/state.json'), true);
@@ -53,7 +53,7 @@ test('scoped FileStorage treats a missing host file as absent without issuing a 
   const storage = new ScopedFileStorage(raw);
 
   assert.equal(await storage.getItem('privacy/policy.json'), undefined);
-  assert.deepEqual(raw.hasCalls, [PLUGIN_ENGINE_STORAGE_SCOPE + '/privacy/policy.json']);
+  assert.deepEqual(raw.hasCalls, [`${PLUGIN_ENGINE_STORAGE_SCOPE}/privacy/policy.json`]);
   assert.deepEqual(raw.getCalls, []);
 });
 
@@ -64,8 +64,8 @@ test('scoped FileStorage refuses path traversal, ambiguous keys, and non-text va
   await assert.rejects(() => storage.setItem('chats//double', 'no'), /safe relative/);
   await assert.rejects(() => storage.setItem('chats\\windows', 'no'), /safe relative/);
   await assert.rejects(() => storage.setItem('chats/value', 42 as unknown as string), /must be text/);
-  raw.values.set(PLUGIN_ENGINE_STORAGE_SCOPE + '/bad/../key', 'ignored');
-  raw.values.set(PLUGIN_ENGINE_STORAGE_SCOPE + '/binary', { unexpected: true });
+  raw.values.set(`${PLUGIN_ENGINE_STORAGE_SCOPE}/bad/../key`, 'ignored');
+  raw.values.set(`${PLUGIN_ENGINE_STORAGE_SCOPE}/binary`, { unexpected: true });
   assert.deepEqual(await storage.allKeys(), ['binary']);
   await assert.rejects(() => storage.getItem('binary'), /non-text/);
 });

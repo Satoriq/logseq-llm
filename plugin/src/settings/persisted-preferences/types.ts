@@ -1,7 +1,10 @@
-import type { ActivityDetail } from '../../contracts/plugin-contracts';
+import type { ActivityDetail, Prefs } from '../../contracts/plugin-contracts';
 
-export type StoredPrefs = {
+import type { ChatApprovalSettings } from '../approval-preferences.ts';
+
+export type StoredPrefs = ChatApprovalSettings & {
   /** Global visibility level for safe agent activity. */
+  showTurnInspector?: boolean;
   activityDetail?: ActivityDetail;
   appearanceFont?: string;
   appearanceSize?: number;
@@ -24,10 +27,14 @@ export type StoredPrefs = {
   prefLayout?: string;
   prefInboxClosed?: boolean;
   /** As written on the plugin's settings page. */
+  keyMicrophone?: string;
   keyPrevTab?: string;
   keyNextTab?: string;
   keyCloseTab?: string;
   keyNewChat?: string;
 };
 
-export type PrefStore = { get: () => import('../../contracts/plugin-contracts').Prefs; set: (preferences: Partial<import('../../contracts/plugin-contracts').Prefs>) => void };
+export type PrefStore = {
+  get: () => Prefs;
+  set: (preferences: Partial<Prefs>) => void;
+};

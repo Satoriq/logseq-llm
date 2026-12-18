@@ -1,8 +1,11 @@
 import type { ExclusiveLock, KeyValueStore } from '../../../../core/src/contracts/storage-port.ts';
-import type { PluginEnginePrivacySnapshotInput, PluginEnginePrivacyStaticRules } from '../../../../core/src/contracts/plugin-engine-privacy.ts';
+import type {
+  PluginEnginePrivacySnapshotInput,
+  PluginEnginePrivacyStaticRules,
+} from '../../../../core/src/contracts/plugin-engine-privacy.ts';
 
 /** Increment only with an explicit migration for the plugin's own privacy snapshot. */
-export const PLUGIN_PRIVACY_SNAPSHOT_VERSION = 3 as const;
+export const PLUGIN_PRIVACY_SNAPSHOT_VERSION = 3;
 
 /** The config-file rules that sit outside the Local/Cloud/None settings lists. */
 export type PluginPrivacyStaticRules = PluginEnginePrivacyStaticRules;

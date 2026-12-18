@@ -23,24 +23,29 @@ export class WebExclusiveLock implements ExclusiveLock {
   readonly #prefix: string;
 
   constructor(locks: WebLockManagerLike, scope = PLUGIN_ENGINE_STORAGE_SCOPE) {
-    if (!locks || typeof locks.request !== 'function') throw new Error('Web Locks are unavailable; plugin-engine state is disabled.');
+    if (!locks || typeof locks.request !== 'function') {
+      throw new Error('Web Locks are unavailable; plugin-engine state is disabled.');
+    }
+
     this.#locks = locks;
-    this.#prefix = 'logseq-ai/' + safeStoragePath(scope, 'lock scope') + '/';
+    this.#prefix = `logseq-ai/${safeStoragePath(scope, 'lock scope')}/`;
   }
 
-  runExclusive<T>(name: string, operation: () => Promise<T>): Promise<T> {
-    if (typeof operation !== 'function') return Promise.reject(new TypeError('exclusive lock operation must be a function'));
-    let lockName: string;
-    try {
-      lockName = this.#prefix + safeStoragePath(name, 'engine lock name');
-    } catch (error) {
-      return Promise.reject(error);
+  async runExclusive<T>(name: string, operation: () => Promise<T>): Promise<T> {
+    if (typeof operation !== 'function') {
+      throw new TypeError('exclusive lock operation must be a function');
     }
+
+    const lockName = this.#prefix + safeStoragePath(name, 'engine lock name');
+
     return this.#locks.request(lockName, { mode: 'exclusive' }, async () => operation());
   }
 }
 
-export function createWebExclusiveLock(source: WebLocksNavigatorLike | undefined = runtimeNavigator()): WebExclusiveLock {
+export function createWebExclusiveLock(
+  source: WebLocksNavigatorLike | undefined = runtimeNavigator(),
+): WebExclusiveLock {
   if (!source?.locks) throw new Error('Web Locks are unavailable; plugin-engine state is disabled.');
+
   return new WebExclusiveLock(source.locks);
 }

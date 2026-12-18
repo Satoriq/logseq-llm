@@ -1,4 +1,6 @@
-import type { Appearance, ChatOptions, ContextPreferences } from '../../contracts/plugin-contracts';
+import { chatApprovalDefaults } from '../approval-preferences.ts';
+import { omitUndefined } from '../../../../core/src/shared/objects.ts';
+import type { Appearance, ChatOptions, ContextPreferences, Prefs } from '../../contracts/plugin-contracts';
 import { cleanAppearance } from '../appearance-settings/index.ts';
 import { parseJsonObject } from '../../shared/json-utils.ts';
 import { effortForSetting } from '../plugin-settings-schema/index.ts';
@@ -37,48 +39,93 @@ function contextPreferences(raw: object | null, legacyIncludePage: boolean | und
   };
 }
 
+function storedAppearance(stored: StoredPrefs): Appearance {
+  return cleanAppearance({
+    fontFamily: stored.appearanceFont,
+    fontSize: stored.appearanceSize,
+    lightBackground: stored.appearanceLightBackground,
+    lightText: stored.appearanceLightText,
+    darkBackground: stored.appearanceDarkBackground,
+    darkText: stored.appearanceDarkText,
+  });
+}
+
+function storedChatOptions({ prefOptions, prefWeb }: StoredPrefs): ChatOptions {
+  const options = prefOptions ? (parseJsonObject(prefOptions) as ChatOptions | null) : null;
+  return options ?? (prefWeb === true ? { web: true } : {});
+}
+
+function storedShortcuts(stored: StoredPrefs): Prefs['keys'] {
+  return {
+    ...(stored.keyNewChat ? { newChat: stored.keyNewChat } : {}),
+    ...(stored.keyMicrophone ? { microphone: stored.keyMicrophone } : {}),
+    ...(stored.keyPrevTab ? { prevTab: stored.keyPrevTab } : {}),
+    ...(stored.keyNextTab ? { nextTab: stored.keyNextTab } : {}),
+    ...(stored.keyCloseTab ? { closeTab: stored.keyCloseTab } : {}),
+  };
+}
+
+function readPreferences(stored: StoredPrefs): Prefs {
+  const context = stored.prefContext ? parseJsonObject(stored.prefContext) : null;
+  return {
+    provider: stored.prefDefaultProvider ?? DEFAULT_MODEL.provider,
+    model: stored.prefDefaultModel ?? DEFAULT_MODEL.model,
+    effort: effortForSetting(stored.defaultEffort),
+    showTurnInspector: stored.showTurnInspector === true,
+    activityDetail: stored.activityDetail === 'detailed' ? 'detailed' : 'summary',
+    appearance: storedAppearance(stored),
+    ...(stored.prefChatId ? { chatId: stored.prefChatId } : {}),
+    includePage: stored.prefIncludePage !== false,
+    context: contextPreferences(context, stored.prefIncludePage),
+    options: storedChatOptions(stored),
+    chatApprovalDefaults: chatApprovalDefaults(stored),
+    ...(stored.prefLayout ? { layout: stored.prefLayout } : {}),
+    inboxClosed: stored.prefInboxClosed === true,
+    keys: storedShortcuts(stored),
+  };
+}
+
+function appearancePatch(preference: Appearance): StoredPrefs {
+  const appearance = cleanAppearance(preference);
+  return {
+    appearanceFont: appearance.fontFamily,
+    appearanceSize: appearance.fontSize,
+    appearanceLightBackground: appearance.lightBackground,
+    appearanceLightText: appearance.lightText,
+    appearanceDarkBackground: appearance.darkBackground,
+    appearanceDarkText: appearance.darkText,
+  };
+}
+
+/** Only the preferences that were given, under the names Logseq stores them by. */
+function storedPatch(preferences: Partial<Prefs>): StoredPrefs {
+  const { activityDetail, appearance, provider, model, includePage, context, options, layout, inboxClosed } =
+    preferences;
+  return {
+    ...(appearance === undefined ? {} : appearancePatch(appearance)),
+    // Empty clears the legacy one-chat preference, so a deleted id is not retained in the
+    // plugin settings even on installations from before tab layouts.
+    ...(preferences.chatId === undefined ? {} : { prefChatId: preferences.chatId ?? '' }),
+    ...omitUndefined({
+      activityDetail,
+      showTurnInspector: preferences.showTurnInspector,
+      prefDefaultProvider: provider,
+      prefDefaultModel: model,
+      prefIncludePage: includePage,
+      prefContext: context && JSON.stringify(contextPreferences(context, undefined)),
+      prefOptions: options && JSON.stringify(options),
+      prefLayout: layout,
+      prefInboxClosed: inboxClosed,
+    }),
+  };
+}
+
 export function prefStore(read: () => StoredPrefs, write: (patch: StoredPrefs) => void): PrefStore {
   const inMemoryPreferences: StoredPrefs = {};
   return {
-    get: () => {
-      const storedPreferences = { ...read(), ...inMemoryPreferences };
-      return {
-        provider: storedPreferences.prefDefaultProvider ?? DEFAULT_MODEL.provider,
-        model: storedPreferences.prefDefaultModel ?? DEFAULT_MODEL.model,
-        effort: effortForSetting(storedPreferences.defaultEffort),
-        activityDetail: storedPreferences.activityDetail === 'detailed' ? 'detailed' : 'summary',
-        appearance: cleanAppearance({ fontFamily: storedPreferences.appearanceFont, fontSize: storedPreferences.appearanceSize, lightBackground: storedPreferences.appearanceLightBackground, lightText: storedPreferences.appearanceLightText, darkBackground: storedPreferences.appearanceDarkBackground, darkText: storedPreferences.appearanceDarkText }),
-        ...(storedPreferences.prefChatId ? { chatId: storedPreferences.prefChatId } : {}),
-        includePage: storedPreferences.prefIncludePage !== false,
-        context: contextPreferences(storedPreferences.prefContext ? parseJsonObject(storedPreferences.prefContext) : null, storedPreferences.prefIncludePage),
-        options: ((storedPreferences.prefOptions ? parseJsonObject(storedPreferences.prefOptions) : null) as ChatOptions | null) ?? (storedPreferences.prefWeb === true ? { web: true } : {}),
-        ...(storedPreferences.prefLayout ? { layout: storedPreferences.prefLayout } : {}),
-        inboxClosed: storedPreferences.prefInboxClosed === true,
-        keys: { ...(storedPreferences.keyNewChat ? { newChat: storedPreferences.keyNewChat } : {}), ...(storedPreferences.keyPrevTab ? { prevTab: storedPreferences.keyPrevTab } : {}), ...(storedPreferences.keyNextTab ? { nextTab: storedPreferences.keyNextTab } : {}), ...(storedPreferences.keyCloseTab ? { closeTab: storedPreferences.keyCloseTab } : {}) },
-      };
-    },
+    get: () => readPreferences({ ...read(), ...inMemoryPreferences }),
     set: (preferences) => {
-      const patch: StoredPrefs = {};
-      if (preferences.activityDetail !== undefined) patch.activityDetail = preferences.activityDetail;
-      if (preferences.appearance !== undefined) {
-        const appearance: Appearance = cleanAppearance(preferences.appearance);
-        patch.appearanceFont = appearance.fontFamily;
-        patch.appearanceSize = appearance.fontSize;
-        patch.appearanceLightBackground = appearance.lightBackground;
-        patch.appearanceLightText = appearance.lightText;
-        patch.appearanceDarkBackground = appearance.darkBackground;
-        patch.appearanceDarkText = appearance.darkText;
-      }
-      if (preferences.provider !== undefined) patch.prefDefaultProvider = preferences.provider;
-      if (preferences.model !== undefined) patch.prefDefaultModel = preferences.model;
-      // Empty clears the legacy one-chat preference, so a deleted id is not retained in the
-      // plugin settings even on installations from before tab layouts.
-      if (preferences.chatId !== undefined) patch.prefChatId = preferences.chatId ?? '';
-      if (preferences.includePage !== undefined) patch.prefIncludePage = preferences.includePage;
-      if (preferences.context !== undefined) patch.prefContext = JSON.stringify(contextPreferences(preferences.context, undefined));
-      if (preferences.options !== undefined) patch.prefOptions = JSON.stringify(preferences.options);
-      if (preferences.layout !== undefined) patch.prefLayout = preferences.layout;
-      if (preferences.inboxClosed !== undefined) patch.prefInboxClosed = preferences.inboxClosed;
+      const patch = storedPatch(preferences);
       Object.assign(inMemoryPreferences, patch);
       write(patch);
     },

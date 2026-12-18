@@ -1,8 +1,45 @@
+import { workLimitSettings } from './work-limits.ts';
 import type { SettingSchemaDesc } from '@logseq/libs/dist/LSPlugin';
-import type { Effort, ModelInfo, PrivacyLevel, PrivacyLists, ProviderInfo } from '../../contracts/plugin-contracts';
+import type { Effort, ModelInfo, PrivacyLists, ProviderInfo } from '../../contracts/plugin-contracts';
 import type { GlobalSettings, ModelPick, SettingsChanges } from './types';
+import {
+  DEFAULT_EFFORT_CHOICES,
+  MEMORY_SAVING_SETTINGS,
+  MEMORY_WORD_SETTINGS,
+} from './plugin-settings-schema-constants.ts';
+import {
+  aiMentionSettings,
+  appearanceSettings,
+  approvalSettings,
+  keyboardSettings,
+  memorySettings,
+  modelSettings,
+  settingHeading,
+} from './settings-sections.ts';
+import { SETTING_TEXT } from './settings-text-constants.ts';
+import { voiceSettingsSchema } from './voice-settings.ts';
+import { DEFAULT_MEMORY_WORDS } from '../../../../core/src/memory/memory-page.ts';
+
+const NATIVE_PROVIDER_ID = 'native-huggingface';
+const PARENTHETICAL = /\s*\([^)]*\)/g;
 
 export type { GlobalSettings, ModelPick, SettingsChanges } from './types';
+export {
+  AI_MODEL_KEY,
+  AI_WEB_KEY,
+  OFF,
+  DEFAULT_EFFORT_CHOICES,
+  DEFAULT_MEMORY_WORDS_LABEL,
+  MEMORY_SAVING_SETTINGS,
+  MEMORY_WORD_SETTINGS,
+  PRIVACY_LEVELS,
+} from './plugin-settings-schema-constants.ts';
+export {
+  speechModelIdForSetting,
+  speechReleaseDelayForSetting,
+  VOICE_RELEASE_SETTINGS,
+  VOICE_SETTING_KEY,
+} from './voice-settings.ts';
 
 /**
  * What goes on Logseq's own settings page for this plugin. Its lists can only hold plain text, so a
@@ -10,56 +47,36 @@ export type { GlobalSettings, ModelPick, SettingsChanges } from './types';
  * file, so it can be tested on its own.
  */
 
-export const OFF = 'Off';
-
-/** The effort a new chat starts at. A model that doesn't offer it starts at Auto. */
-export const DEFAULT_EFFORT_CHOICES: { label: string; effort: Effort }[] = [
-  { label: 'Auto', effort: 'auto' },
-  { label: 'Off', effort: 'off' },
-  { label: 'Low', effort: 'low' },
-  { label: 'Medium', effort: 'medium' },
-  { label: 'High', effort: 'high' },
-  { label: 'Extra high', effort: 'xhigh' },
-  { label: 'Max', effort: 'max' },
-];
-
 export function effortForSetting(label: string | undefined): Effort {
   return DEFAULT_EFFORT_CHOICES.find((choice) => choice.label === label)?.effort ?? 'auto';
 }
 
-/** "Memory sent with each message": words of the AI Memory page; Off sends none. 1,000 is the Bridge's default. */
-export const MEMORY_WORD_SETTINGS: { label: string; words: number }[] = [
-  { label: 'Off', words: 0 },
-  { label: '250 words', words: 250 },
-  { label: '500 words', words: 500 },
-  { label: '1,000 words', words: 1_000 },
-  { label: '2,000 words', words: 2_000 },
-];
-export const DEFAULT_MEMORY_WORDS_LABEL = '1,000 words';
-
 export function memoryWordsForSetting(label: string | undefined): number {
-  return MEMORY_WORD_SETTINGS.find((choice) => choice.label === label)?.words ?? 1_000;
+  return MEMORY_WORD_SETTINGS.find((choice) => choice.label === label)?.words ?? DEFAULT_MEMORY_WORDS;
 }
 
-/** The @ai settings were named for the Bridge's worker; these are their names on the settings page now. */
-export const AI_MODEL_KEY = 'aiModel';
-export const AI_WEB_KEY = 'aiWebSearch';
+/** Only an explicit "Always ask" turns automatic saving off. */
+export function memoryAutoForSetting(label: string | undefined): boolean {
+  return label !== MEMORY_SAVING_SETTINGS.ask;
+}
 
-/** api-key-settings.ts puts the key fields under this heading; a key is never a Logseq setting. */
+/** bridge-service-card puts the Bridge's one-click buttons under this heading. */
+export const BRIDGE_SERVICE_KEY = 'headingBridge';
+
+/** api-key-settings puts the key fields under this heading; a key is never a Logseq setting. */
 export const API_KEYS_KEY = 'headingApiKeys';
+
+/** native-model-settings puts the model checklist and the note-search card under this heading. */
+export const NATIVE_MODELS_HEADING_KEY = 'headingNativeQwen';
 
 /** That page can't show a list of pills, so native-privacy-settings.ts puts one under this heading. */
 export const PRIVACY_KEY = 'headingPrivacy';
 
-export const PRIVACY_LEVELS: { id: PrivacyLevel; label: string; hint: string }[] = [
-  { id: 'local', label: 'Local models only', hint: "Cloud models can't read what matches." },
-  { id: 'cloud', label: 'Cloud models', hint: 'Empty, cloud models read everything the other lists allow. With rules here, they read only what matches, and the rest stays local.' },
-  { id: 'none', label: 'No model', hint: 'No model can read what matches, local or cloud.' },
-];
-
 export function addPill(list: readonly string[], text: string): string[] {
   const pill = text.trim();
-  return pill === '' || list.some((existingPill) => existingPill.toLowerCase() === pill.toLowerCase()) ? [...list] : [...list, pill];
+  return pill === '' || list.some((existingPill) => existingPill.toLowerCase() === pill.toLowerCase())
+    ? [...list]
+    : [...list, pill];
 }
 
 /** With #private off the lists, notes with that tag are open to cloud models. */
@@ -69,7 +86,7 @@ export function privateIsOff(lists: PrivacyLists): boolean {
 
 /** "Claude (Pro, claude CLI)" → "Claude". */
 export function shortLabel(provider: ProviderInfo): string {
-  return provider.label.replace(/\s*\([^)]*\)/g, '');
+  return provider.label.replace(PARENTHETICAL, '');
 }
 
 function modelLabel(provider: ProviderInfo, model: ModelInfo): string {
@@ -78,69 +95,60 @@ function modelLabel(provider: ProviderInfo, model: ModelInfo): string {
 
 /** The echo provider is for testing the plumbing, so it stays out of these. */
 function allModels(providers: ProviderInfo[]): { label: string; pick: ModelPick }[] {
-  return providers.filter((provider) => provider.id !== 'echo').flatMap((provider) => provider.models.map((model) => ({ label: modelLabel(provider, model), pick: { provider: provider.id, model: model.id } })));
+  return providers
+    .filter((provider) => provider.id !== 'echo')
+    .flatMap((provider) =>
+      provider.models.map((model) => ({
+        label: modelLabel(provider, model),
+        pick: { provider: provider.id, model: model.id },
+      })),
+    );
 }
 
 export function labelFor(providers: ProviderInfo[], pick: ModelPick | null | undefined): string | null {
-  return allModels(providers).find((modelOption) => modelOption.pick.provider === pick?.provider && modelOption.pick.model === pick?.model)?.label ?? null;
+  return (
+    allModels(providers).find(
+      (modelOption) => modelOption.pick.provider === pick?.provider && modelOption.pick.model === pick?.model,
+    )?.label ?? null
+  );
 }
 
 export function pickFor(providers: ProviderInfo[], label: string | undefined): ModelPick | null {
   return allModels(providers).find((modelOption) => modelOption.label === label)?.pick ?? null;
 }
 
-const enumSetting = (key: string, title: string, description: string, choices: string[]): SettingSchemaDesc => ({ key, type: 'enum', enumChoices: choices, enumPicker: 'select', default: choices[0] ?? '', title, description });
+/** First on the page, right above the Bridge's URL and token. */
+export function bridgeServiceHeading(): SettingSchemaDesc {
+  return settingHeading(BRIDGE_SERVICE_KEY, SETTING_TEXT.bridgeService);
+}
 
-const settingHeading = (key: string, title: string, description = ''): SettingSchemaDesc => ({ key, type: 'heading', default: null, title, description });
-const textSetting = (key: string, title: string, description: string, fallback = ''): SettingSchemaDesc => ({ key, type: 'string', default: fallback, title, description });
+export function globalSchema(providers: ProviderInfo[], panel: SettingSchemaDesc[] = []): SettingSchemaDesc[] {
+  const labelsOf = (list: ProviderInfo[]): string[] => allModels(list).map((modelOption) => modelOption.label);
+  const models = labelsOf(providers);
+  const nativeModels = labelsOf(providers.filter((provider) => provider.id === NATIVE_PROVIDER_ID));
+  const bridgeModels = labelsOf(providers.filter((provider) => provider.id !== NATIVE_PROVIDER_ID));
+  const hasBridgeModels = bridgeModels.length > 0;
 
-/** Without the bridge there are no models to list, so only the rest shows. */
-export function globalSchema(providers: ProviderInfo[]): SettingSchemaDesc[] {
-  const models = allModels(providers).map((modelOption) => modelOption.label);
-  const nativeModels = allModels(providers.filter((provider) => provider.id === 'native-huggingface')).map((modelOption) => modelOption.label);
-  const bridgeModels = allModels(providers.filter((provider) => provider.id !== 'native-huggingface')).map((modelOption) => modelOption.label);
-  // The first choice is the default: a local model, or Off. Never a cloud model by default.
-  const aiChoices = nativeModels.length > 0 ? [...nativeModels, ...bridgeModels, OFF] : [OFF, ...bridgeModels];
-  const keyboardShortcutSetting = (key: string, fallback: string, title: string): SettingSchemaDesc => ({ key, type: 'string', default: fallback, title, description: 'While you are in the chat. Write it like Cmd+Q, Cmd+Shift+J or Alt+1.' });
-  const hasModels = models.length > 0;
   return [
-    settingHeading('headingAppearance', 'Appearance'),
-    enumSetting('activityDetail', 'Activity detail', 'Summary opens the current safe-action group and folds it when work moves on. Detailed shows every safe tool step. Raw reasoning is never shown.', ['summary', 'detailed']),
-    textSetting('appearanceFont', 'Chat font family', 'Optional CSS font family or stack, for example Inter, ui-monospace, or "IBM Plex Sans", sans-serif. Installed fonts cannot be listed reliably by browsers, so type the name you want.'),
-    textSetting('appearanceSize', 'Chat font size (px)', '10–32. The default is 14.', '14'),
-    settingHeading('headingLightColours', 'Light mode colours', 'Optional hexadecimal colours. Leave a field blank to keep the tuned default.'),
-    textSetting('appearanceLightBackground', 'Background', 'For example #f4f3ef.'),
-    textSetting('appearanceLightText', 'Text', 'For example #18181b.'),
-    settingHeading('headingDarkColours', 'Dark mode colours', 'Optional hexadecimal colours. Leave a field blank to keep the tuned default.'),
-    textSetting('appearanceDarkBackground', 'Background', 'For example #111111.'),
-    textSetting('appearanceDarkText', 'Text', 'For example #f4f4f5.'),
-    ...(hasModels
-      ? [
-          settingHeading('headingModels', 'Models'),
-          enumSetting('defaultModel', 'Default model', 'New chats start on this model. In a chat, the list under the box changes that chat only.', models),
-          enumSetting('defaultEffort', 'Default effort', 'How hard new chats think, when their model offers that level; otherwise they start at Auto. In a chat, Effort under the box changes that chat only.', DEFAULT_EFFORT_CHOICES.map((choice) => choice.label)),
-        ]
-      : []),
-    settingHeading('headingNativeQwen', 'Browser-local Hugging Face models', 'These run inside Logseq on this Mac and never use the Bridge or a cloud model. Tick the chat models you want; each downloads once and is checked against its pinned fingerprint. The note-search card builds the index that chats search.'),
-    settingHeading('headingWorker', '@ai in your notes', 'Add @ai to a request in a block or comment. It answers below that note in the background, without opening the panel. Claude, Codex and Ollama (through the Bridge) can also change notes: add, edit, tag, move or delete blocks and pages, each change waiting on a card in the Inbox until you approve it. Browser-local models only answer for now.'),
-    ...(aiChoices.length > 1 ? [enumSetting(AI_MODEL_KEY, 'Default @ai model', 'Who answers @ai notes. Browser-local models run on this Mac. Claude, Codex and the other Bridge models need the Bridge running, and never get a note that only local models may read: that note gets no answer, and the Inbox says why. Off stops @ai.', aiChoices)] : []),
-    ...(bridgeModels.length > 0 ? [{ key: AI_WEB_KEY, type: 'boolean' as const, default: false, title: '@ai web search', description: 'Claude and Codex may search the web when they answer @ai. Browser-local models never search the web.' }] : []),
-    ...(bridgeModels.length > 0
-      ? [
-          settingHeading('headingMemory', 'Memory', 'Lasting facts about you on the Logseq page "AI Memory": your preferences, corrections, people and projects. The AI proposes one on a card and saves it only when you approve. Claude, Codex, Ollama and API models get them with every message; browser-local models don\'t use memory yet.'),
-          {
-            ...enumSetting('memoryWords', 'Memory sent with each message', 'How much of the AI Memory page goes with every message, in whole memories (a memory is usually 5–15 words). The rest stays on the page, and the AI can read it when it needs to. Off sends none of it.', MEMORY_WORD_SETTINGS.map((choice) => choice.label)),
-            default: DEFAULT_MEMORY_WORDS_LABEL,
-          },
-        ]
-      : []),
-    settingHeading(API_KEYS_KEY, 'API keys', 'Use a model company directly with your own key, paid to that company rather than from your Claude or ChatGPT plan. The Bridge keeps each key in your Mac\'s Keychain, never in these settings or your graph. A provider appears in the Model menu once it has a key.'),
-    settingHeading(PRIVACY_KEY, 'Privacy rules', 'Local models can mark a page #private, ai-access:: local-only or ai-access:: none when you ask. Each one shows a card, and only you can undo it. If a note matches more than one list below, the strictest wins.'),
-    settingHeading('headingKeys', 'Keyboard'),
-    keyboardShortcutSetting('keyNewChat', 'Cmd+T', 'New chat'),
-    keyboardShortcutSetting('keyPrevTab', 'Cmd+Q', 'Tab to the left'),
-    keyboardShortcutSetting('keyNextTab', 'Cmd+E', 'Tab to the right'),
-    keyboardShortcutSetting('keyCloseTab', 'Cmd+W', 'Close tab'),
+    settingHeading(API_KEYS_KEY, SETTING_TEXT.apiKeys),
+    settingHeading(NATIVE_MODELS_HEADING_KEY, SETTING_TEXT.nativeModels),
+    ...(models.length > 0 ? modelSettings(models) : []),
+    settingHeading('headingAiTag', ['AI writing', '']),
+    {
+      key: 'aiTagEnabled',
+      type: 'boolean',
+      default: true,
+      title: 'Add #ai to blocks and pages',
+      description: 'Tag new pages and blocks the Bridge writes or edits. Nested blocks inherit the tag. Turning this off leaves existing tags in place.',
+    },
+    ...approvalSettings(),
+    ...aiMentionSettings(nativeModels, bridgeModels),
+    settingHeading(PRIVACY_KEY, SETTING_TEXT.privacy),
+    ...(hasBridgeModels ? memorySettings() : []),
+    ...voiceSettingsSchema(),
+    ...keyboardSettings(),
+    ...appearanceSettings(panel),
+    ...workLimitSettings(),
   ];
 }
 
@@ -148,7 +156,12 @@ export function globalSchema(providers: ProviderInfo[]): SettingSchemaDesc[] {
  * What you changed on that page, against what it last showed. Only the default
  * model needs acting on; the other settings are read where they are used.
  */
-export function settingsChanges(nextSettings: GlobalSettings, shownSettings: GlobalSettings, providers: ProviderInfo[]): SettingsChanges {
-  const defaultModel = nextSettings.defaultModel !== shownSettings.defaultModel ? pickFor(providers, nextSettings.defaultModel) : null;
+export function settingsChanges(
+  nextSettings: GlobalSettings,
+  shownSettings: GlobalSettings,
+  providers: ProviderInfo[],
+): SettingsChanges {
+  const defaultModel =
+    nextSettings.defaultModel !== shownSettings.defaultModel ? pickFor(providers, nextSettings.defaultModel) : null;
   return defaultModel ? { defaultModel } : {};
 }

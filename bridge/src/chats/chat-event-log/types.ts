@@ -1,13 +1,7 @@
-/** An event that may be streamed to a panel or stored as a durable activity receipt. */
-export type BridgeEvent = {
-  seq: number;
-  /** Changes every time the bridge starts; a client that sees a new epoch reloads the chat. */
-  epoch: string;
-  type: string;
-  ts: number;
-  turnId?: string;
-  data: Record<string, unknown>;
-};
+import type { BridgeEvent } from '../../../../core/src/contracts/bridge-events.ts';
+
+/** An event that may be streamed to a panel or stored as a durable activity receipt (see the core contract). */
+export type { BridgeEvent } from '../../../../core/src/contracts/bridge-events.ts';
 
 export type SinceResult = {
   events: BridgeEvent[];

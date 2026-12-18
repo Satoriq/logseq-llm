@@ -4,6 +4,8 @@
  * exact pull surface so the SDK adapter has the same privacy boundary as the CLI adapter.
  */
 
+const LEADING_COLON = /^:/;
+
 const KEY_ALIASES: ReadonlyMap<string, string> = new Map([
   ['db/id', 'db/id'],
   ['id', 'db/id'],
@@ -55,28 +57,35 @@ const KEY_ALIASES: ReadonlyMap<string, string> = new Map([
   ['status', 'logseq.property/status'],
 ]);
 
-const PROPERTY_IDENT = /^(?:user\.property|plugin\.property(?:\.[A-Za-z0-9_-]{1,80})?|logseq\.property(?:\.[A-Za-z0-9-]+)?)\/[A-Za-z0-9*+!_?<>=-]{1,160}$/;
+const PROPERTY_IDENT =
+  /^(?:user\.property|plugin\.property(?:\.[A-Za-z0-9_-]{1,80})?|logseq\.property(?:\.[A-Za-z0-9-]+)?)\/[A-Za-z0-9*+!_?<>=-]{1,160}$/;
 
-function object(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+function toRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
 }
 
 function canonicalKey(rawKey: string): string | null {
   const key = rawKey.startsWith(':') ? rawKey.slice(1) : rawKey;
   const alias = KEY_ALIASES.get(key);
   if (alias) return alias;
+
   return PROPERTY_IDENT.test(key) ? key : null;
 }
 
 function normalizeValue(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(normalizeValue);
-  const raw = object(value);
+
+  const raw = toRecord(value);
   return raw ? normalizeSdkEntity(raw) : value;
 }
 
 function resultTuples(result: unknown): unknown[] {
-  const wrapped = object(object(result)?.data)?.result;
-  return Array.isArray(wrapped) ? wrapped : Array.isArray(result) ? result : [];
+  const wrapped = toRecord(toRecord(result)?.data)?.result;
+  if (Array.isArray(wrapped)) return wrapped;
+
+  return Array.isArray(result) ? result : [];
 }
 
 /** Number of tuples the host returned before any entity map is normalized. */
@@ -87,14 +96,17 @@ export function sdkResultTupleCount(result: unknown): number {
 /** Normalizes one SDK pull result and drops all fields outside the fixed graph-read surface. */
 export function normalizeSdkEntity(raw: Record<string, unknown>): Record<string, unknown> {
   const normalized: Record<string, unknown> = {};
+
   for (const [rawKey, rawValue] of Object.entries(raw)) {
     const key = canonicalKey(rawKey);
     if (key === null) continue;
+
     const value = normalizeValue(rawValue);
     // The SDK preserves the leading ':' on keyword *values* (not just map keys). Core stores
     // idents without it, matching CLI query JSON and the property pull-pattern contract.
-    normalized[key] = key === 'db/ident' && typeof value === 'string' ? value.replace(/^:/, '') : value;
+    normalized[key] = key === 'db/ident' && typeof value === 'string' ? value.replace(LEADING_COLON, '') : value;
   }
+
   return normalized;
 }
 
@@ -102,11 +114,13 @@ export function normalizeSdkEntity(raw: Record<string, unknown>): Record<string,
 export function sdkResultRows(result: unknown): Record<string, unknown>[] {
   const rows = resultTuples(result);
   const normalizedRows: Record<string, unknown>[] = [];
+
   for (const row of rows) {
-    const cell = Array.isArray(row) ? row[0] : row;
-    const entity = object(cell);
+    const cell: unknown = Array.isArray(row) ? row[0] : row;
+    const entity = toRecord(cell);
     if (entity) normalizedRows.push(normalizeSdkEntity(entity));
   }
+
   return normalizedRows;
 }
 
@@ -114,14 +128,17 @@ export function sdkResultRows(result: unknown): Record<string, unknown>[] {
 export function sdkResultIds(result: unknown): number[] {
   const rows = resultTuples(result);
   const ids: number[] = [];
+
   for (const row of rows) {
-    const cell = Array.isArray(row) ? row[0] : row;
+    const cell: unknown = Array.isArray(row) ? row[0] : row;
+
     if (typeof cell === 'number' && Number.isSafeInteger(cell)) ids.push(cell);
     else {
-      const entity = object(cell);
+      const entity = toRecord(cell);
       const id = entity ? normalizeSdkEntity(entity)['db/id'] : null;
       if (typeof id === 'number' && Number.isSafeInteger(id)) ids.push(id);
     }
   }
+
   return ids;
 }

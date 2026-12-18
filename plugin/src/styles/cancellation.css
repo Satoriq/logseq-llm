@@ -1,0 +1,109 @@
+/* A stop request is asynchronous. Keep the button in place and replace only its glyph while the
+   bridge confirms cancellation, so it cannot be sent twice. */
+#lsai-panel .lsai-stop.lsai-cancelling {
+  position: relative;
+  color: transparent;
+  cursor: wait;
+}
+#lsai-panel .lsai-stop.lsai-cancelling svg {
+  opacity: 0;
+}
+#lsai-panel .lsai-stop.lsai-cancelling::after {
+  content: '';
+  position: absolute;
+  width: 13px;
+  height: 13px;
+  border: 2px solid color-mix(in srgb, white 82%, transparent);
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: lsai-cancel-spin 0.72s linear infinite;
+}
+@keyframes lsai-cancel-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@container lsai-panel (min-width: 960px) {
+  #lsai-panel .lsai-workspace {
+    grid-template-columns: minmax(420px, 1fr) minmax(245px, 292px);
+  }
+  #lsai-panel .lsai-run-rail {
+    display: flex;
+    flex-direction: column;
+  }
+  #lsai-panel .lsai-foot {
+    margin-right: var(--lsai-review-rail-offset);
+  }
+  #lsai-panel .lsai-review-dock {
+    display: none !important;
+  }
+  #lsai-panel .lsai-log > * {
+    width: var(--lsai-transcript-width);
+    max-width: var(--lsai-transcript-width);
+  }
+  #lsai-panel .lsai-jump {
+    right: 330px;
+  }
+}
+
+@container lsai-panel (max-width: 639px) {
+  #lsai-panel .lsai-log {
+    padding: var(--lsai-space-16) var(--lsai-space-12) var(--lsai-space-20);
+    gap: var(--lsai-space-16);
+  }
+  #lsai-panel .lsai-foot {
+    padding: var(--lsai-space-7) var(--lsai-space-10) var(--lsai-space-10);
+  }
+  #lsai-panel .lsai-run-head {
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    gap: var(--lsai-space-6);
+    padding: var(--lsai-space-8) var(--lsai-space-10);
+  }
+  #lsai-panel .lsai-run-head > svg {
+    display: none;
+  }
+  #lsai-panel .lsai-run-count {
+    display: none;
+  }
+  #lsai-panel .lsai-run-trace {
+    padding-left: var(--lsai-space-22);
+    padding-right: var(--lsai-space-10);
+  }
+  #lsai-panel .lsai-run .lsai-slot {
+    margin-left: var(--lsai-space-10);
+    margin-right: var(--lsai-space-10);
+  }
+  #lsai-panel .lsai-run .lsai-body {
+    padding-left: var(--lsai-space-11);
+    padding-right: var(--lsai-space-11);
+  }
+  #lsai-panel .lsai-card-actions {
+    justify-content: stretch;
+  }
+  #lsai-panel .lsai-note {
+    flex-basis: 100%;
+  }
+  #lsai-panel .lsai-empty {
+    padding: var(--lsai-space-21);
+    border-radius: var(--lsai-radius-15);
+  }
+  #lsai-panel .lsai-empty-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  #lsai-panel .lsai-empty-action {
+    text-align: left;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #lsai-panel .lsai-run-working .lsai-run-marker,
+  #lsai-panel .lsai-step.lsai-running::before,
+  #lsai-panel .lsai-stop.lsai-cancelling::after {
+    animation: none;
+  }
+  #lsai-panel .lsai-review-item:hover {
+    transform: none;
+  }
+}

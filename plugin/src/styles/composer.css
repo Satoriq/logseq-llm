@@ -1,0 +1,176 @@
+#lsai-panel .lsai-foot {
+  flex: 0 0 auto;
+  padding: var(--lsai-space-6) var(--lsai-space-12) var(--lsai-space-10);
+  display: flex;
+  flex-direction: column;
+  gap: var(--lsai-space-6);
+}
+#lsai-panel .lsai-queue {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lsai-space-2);
+  padding: var(--lsai-space-7) var(--lsai-space-10);
+  color: var(--lsai-fg2);
+  background: var(--lsai-bg2);
+  border: 1px solid var(--lsai-border);
+  border-radius: var(--lsai-radius-11);
+}
+#lsai-panel .lsai-queue-head {
+  padding: 0 var(--lsai-space-3) var(--lsai-space-3);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+#lsai-panel .lsai-queue-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--lsai-space-8);
+  min-width: 0;
+  padding: var(--lsai-space-1) var(--lsai-space-3);
+  font-size: 12.5px;
+}
+#lsai-panel .lsai-queue-number {
+  flex: 0 0 auto;
+  width: 1.1em;
+  color: var(--lsai-mark);
+  font-variant-numeric: tabular-nums;
+}
+#lsai-panel .lsai-queue-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#lsai-panel .lsai-composer {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--lsai-space-2);
+  padding: var(--lsai-space-10) var(--lsai-space-10) var(--lsai-space-8) var(--lsai-space-14);
+  z-index: var(--lsai-z-raised);
+  background: var(--lsai-box);
+  border: 1px solid var(--lsai-border);
+  border-radius: var(--lsai-radius-16);
+  box-shadow: var(--lsai-lift);
+  transition: border-color 0.15s;
+}
+#lsai-panel .lsai-composer:focus-within {
+  border-color: var(--lsai-mark);
+}
+#lsai-panel .lsai-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--lsai-space-4);
+  padding-bottom: var(--lsai-space-4);
+}
+#lsai-panel .lsai-chips:empty {
+  display: none;
+}
+#lsai-panel .lsai-pinned {
+  font: inherit;
+  font-size: 11.5px;
+  color: var(--lsai-fg);
+  background: var(--lsai-bg3);
+  border: none;
+  border-radius: var(--lsai-radius-8);
+  padding: var(--lsai-space-2) var(--lsai-space-8);
+  cursor: pointer;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The Instructions editor shares .lsai-input; the composer's has no box of its own. */
+#lsai-panel .lsai-input {
+  width: 100%;
+  resize: none;
+  font: inherit;
+  color: var(--lsai-fg);
+  background: var(--lsai-bg2);
+  border: 1px solid var(--lsai-border);
+  border-radius: var(--lsai-radius-10);
+  padding: var(--lsai-space-8) var(--lsai-space-10);
+  outline: none;
+}
+#lsai-panel .lsai-input:focus {
+  border-color: var(--lsai-fg2);
+}
+#lsai-panel .lsai-composer .lsai-input {
+  display: block;
+  box-sizing: border-box;
+  font-size: var(--lsai-font-15);
+  line-height: 1.4;
+  min-height: 2.8em;
+  max-height: 9.4em;
+  padding: 0 var(--lsai-space-4) 0 0;
+  overflow-y: hidden;
+  overscroll-behavior: contain;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+#lsai-panel .lsai-input::placeholder {
+  color: var(--lsai-fg2);
+}
+#lsai-panel .lsai-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--lsai-space-6);
+}
+#lsai-panel .lsai-composer .lsai-actions {
+  margin-left: -6px;
+}
+#lsai-panel .lsai-gap {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+#lsai-panel .lsai-hint {
+  flex: 1 1 auto;
+  font-size: var(--lsai-font-11);
+  color: var(--lsai-fg2);
+}
+#lsai-panel .lsai-round,
+#lsai-panel .lsai-send,
+#lsai-panel .lsai-stop {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: var(--lsai-radius-10);
+  border: none;
+  cursor: pointer;
+}
+#lsai-panel .lsai-round {
+  background: transparent;
+  color: var(--lsai-fg);
+}
+#lsai-panel .lsai-round:hover {
+  background: var(--lsai-bg3);
+}
+#lsai-panel .lsai-send {
+  background: var(--lsai-mark);
+  color: var(--lsai-on-accent);
+  transition:
+    background-color 0.12s,
+    opacity 0.12s;
+}
+#lsai-panel .lsai-send:disabled {
+  background: transparent;
+  color: var(--lsai-fg2);
+  opacity: 0.55;
+  cursor: default;
+}
+#lsai-panel .lsai-send[hidden],
+#lsai-panel .lsai-stop[hidden],
+#lsai-panel .lsai-web[hidden],
+#lsai-panel .lsai-round[hidden] {
+  display: none;
+}
+#lsai-panel .lsai-stop {
+  background: var(--lsai-fg);
+  color: var(--lsai-bg);
+}

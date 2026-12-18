@@ -1,5 +1,16 @@
-import type { RenderContext } from './types';
+import { staticDrawing } from './static-drawing.ts';
+import { isUuid } from '../../../../core/src/shared/guards.ts';
+import { createButton } from '../dom/buttons.ts';
+import { updateElement, createElement } from '../dom/element.ts';
+import { MARKDOWN_CLASS, MARKDOWN_LIMIT, MARKDOWN_TEXT } from './markdown-renderer-constants.ts';
+import { tableAt } from './markdown-table.ts';
+import type { ParsedTable } from './markdown-table.ts';
 import { renderMermaid } from './mermaid';
+import type { RenderContext } from './types';
+import { CARRIAGE_RETURN_LINE_BREAK } from '../../../../core/src/shared/text-patterns.ts';
+
+const TAB = /\t/g;
+const DIGIT = /\d/;
 
 /**
  * Safe Markdown renderer for model output.
@@ -12,25 +23,22 @@ import { renderMermaid } from './mermaid';
  * - Links are chips that show their full URL and open only on click, in the system browser.
  */
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** `**`, `[[` and `((` all take two characters on each side. */
+const DOUBLE_MARK_CHARS = 2;
 
-function createElement<K extends keyof HTMLElementTagNameMap>(context: RenderContext, tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
-  const element = context.doc.createElement(tag);
-  if (className) element.className = className;
-  if (text !== undefined) element.textContent = text;
-  return element;
-}
+/** A rendered block and `end`, the index of the first line after it. */
+type RenderedBlock = { element: HTMLElement; end: number };
 
-function chip(context: RenderContext, label: string, title: string, onClick: () => void): HTMLElement {
-  const button = createElement(context, 'button', 'lsai-chip', label);
-  button.type = 'button';
-  button.title = title;
-  button.addEventListener('click', (event) => {
-    event.preventDefault();
-    onClick();
-  });
-  return button;
-}
+const INLINE_TOKEN =
+  /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\s][^*\n]*\*|_[^_\s][^_\n]*_)|(!\[[^\]\n]*\]\([^)\s]*\))|(\[\[[^\]\n]{1,300}\]\])|(\(\([0-9a-f-]{36}\)\))|(\[[^\]\n]+\]\([^)\s]+\))|(https?:\/\/[^\s<>()]+)/gi;
+const MARKDOWN_LINK = /^\[([^\]]+)\]\(([^)\s]+)\)$/;
+const IMAGE_ALT = /^!\[([^\]]*)\]/;
+const TRAILING_PUNCTUATION = /[.,;:!?]+$/;
+const FENCE = /^\s*```([A-Za-z0-9_-]+)?\s*$/u;
+const FENCE_END = /^\s*```/;
+const HEADING = /^(#{1,6})\s+(.*)$/;
+const LIST_ITEM = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
+const QUOTE_LINE = /^>\s?/;
 
 function safeHttpUrl(rawUrl: string): string | null {
   try {
@@ -41,246 +49,296 @@ function safeHttpUrl(rawUrl: string): string | null {
   }
 }
 
-type TableAlignment = 'left' | 'center' | 'right' | null;
-
-/** Splits a GFM table row while leaving escaped pipes and inline-code pipes alone. */
-function tableCells(line: string): string[] | null {
-  let source = line.trim();
-  if (!source.includes('|')) return null;
-  if (source.startsWith('|')) source = source.slice(1);
-  if (/(^|[^\\])\|$/u.test(source)) source = source.slice(0, -1);
-  const cells: string[] = [];
-  let cell = '';
-  let inCode = false;
-  for (let index = 0; index < source.length; index += 1) {
-    const character = source[index] as string;
-    const next = source[index + 1];
-    if (character === '\\' && next === '|') {
-      cell += '|';
-      index += 1;
-    } else if (character === '`') {
-      inCode = !inCode;
-      cell += character;
-    } else if (character === '|' && !inCode) {
-      cells.push(cell.trim());
-      cell = '';
-    } else {
-      cell += character;
-    }
-  }
-  cells.push(cell.trim());
-  return cells;
+function chip(context: RenderContext, options: { label: string; title: string; onClick: () => void }): HTMLElement {
+  return createButton(context.doc, { className: MARKDOWN_CLASS.chip, ...options });
 }
 
-function tableAlignment(cell: string): TableAlignment {
-  const match = /^(:)?-{3,}(:)?$/u.exec(cell.trim());
-  if (!match) return null;
-  return match[1] && match[2] ? 'center' : match[2] ? 'right' : match[1] ? 'left' : null;
+function text(context: RenderContext, value: string): Text {
+  return context.doc.createTextNode(value);
 }
 
-type ParsedTable = { headings: string[]; alignments: TableAlignment[]; rows: string[][]; next: number };
-
-/** A small GFM table reader. It intentionally needs the separator line, avoiding prose with a pipe. */
-function tableAt(lines: readonly string[], start: number): ParsedTable | null {
-  const headings = tableCells(lines[start] ?? '');
-  const divider = tableCells(lines[start + 1] ?? '');
-  if (!headings || !divider || headings.length === 0 || headings.length !== divider.length) return null;
-  const alignments = divider.map(tableAlignment);
-  if (!divider.every((cell) => /^:?-{3,}:?$/u.test(cell.trim()))) return null;
-  const rows: string[][] = [];
-  let next = start + 2;
-  while (next < lines.length) {
-    const row = tableCells(lines[next] ?? '');
-    if (!row) break;
-    const normalized = row.slice(0, headings.length);
-    while (normalized.length < headings.length) normalized.push('');
-    rows.push(normalized);
-    next += 1;
-  }
-  return { headings, alignments, rows, next };
-}
-
-function renderTable(context: RenderContext, tableData: ParsedTable): HTMLElement {
-  const wrap = createElement(context, 'div', 'lsai-table-wrap');
-  const table = createElement(context, 'table', 'lsai-table');
-  const head = createElement(context, 'thead');
-  const headRow = createElement(context, 'tr');
-  tableData.headings.forEach((heading, index) => {
-    const cell = createElement(context, 'th');
-    cell.scope = 'col';
-    const alignment = tableData.alignments[index];
-    if (alignment) cell.style.textAlign = alignment;
-    renderInline(context, heading, cell);
-    headRow.appendChild(cell);
-  });
-  head.appendChild(headRow);
-  const body = createElement(context, 'tbody');
-  tableData.rows.forEach((row) => {
-    const rowElement = createElement(context, 'tr');
-    row.forEach((value, index) => {
-      const cell = createElement(context, 'td');
-      const alignment = tableData.alignments[index];
-      if (alignment) cell.style.textAlign = alignment;
-      renderInline(context, value, cell);
-      rowElement.appendChild(cell);
+/** `[[Page]]` opens the page; `((uuid))` and `[[uuid]]` open the block. */
+function referenceChip(context: RenderContext, reference: string): HTMLElement {
+  if (isUuid(reference)) {
+    const uuid = reference.toLowerCase();
+    return chip(context, {
+      label: MARKDOWN_TEXT.blockChip,
+      title: MARKDOWN_TEXT.openBlock(reference),
+      onClick: () => context.editor.openBlock(uuid),
     });
-    body.appendChild(rowElement);
+  }
+
+  return chip(context, {
+    label: reference,
+    title: MARKDOWN_TEXT.openPage(reference),
+    onClick: () => context.editor.openPage(reference),
   });
-  table.append(head, body);
-  wrap.appendChild(table);
-  return wrap;
 }
 
-function mermaidFallback(context: RenderContext, source: string): HTMLElement {
-  const wrap = createElement(context, 'div', 'lsai-mermaid-fallback');
-  wrap.appendChild(createElement(context, 'div', 'lsai-mermaid-fallback-title', 'Mermaid source (this diagram type is not supported yet)'));
-  const preformatted = createElement(context, 'pre', 'lsai-pre');
-  preformatted.appendChild(createElement(context, 'code', undefined, source));
-  wrap.appendChild(preformatted);
-  return wrap;
+/** `[label](url)`: a chip plus the full URL in plain sight. Anything but http(s) stays plain text. */
+function markdownLink(context: RenderContext, token: string): Node[] {
+  const [, label = token, rawUrl] = MARKDOWN_LINK.exec(token) ?? [];
+  const url = rawUrl ? safeHttpUrl(rawUrl) : null;
+  if (!url) return [text(context, token)];
+
+  return [
+    chip(context, {
+      label: MARKDOWN_TEXT.linkChip(label),
+      title: url,
+      onClick: () => context.editor.openExternal(url),
+    }),
+    createElement(context.doc, 'span', { className: MARKDOWN_CLASS.url, text: MARKDOWN_TEXT.linkUrl(url) }),
+  ];
+}
+
+/** A bare URL; sentence punctuation right after it stays text. */
+function bareUrl(context: RenderContext, token: string): Node[] {
+  const trimmed = token.replace(TRAILING_PUNCTUATION, '');
+  const url = safeHttpUrl(trimmed);
+  const link = url
+    ? chip(context, {
+        label: trimmed,
+        title: MARKDOWN_TEXT.openUrl(url),
+        onClick: () => context.editor.openExternal(url),
+      })
+    : text(context, trimmed);
+  return trimmed.length < token.length ? [link, text(context, token.slice(trimmed.length))] : [link];
+}
+
+function nestedInline(context: RenderContext, tag: 'strong' | 'em', content: string): HTMLElement {
+  const element = createElement(context.doc, tag);
+  renderInline(context, content, element);
+  return element;
+}
+
+/** The nodes for one inline token; the capture group that matched says which kind it is. */
+function inlineToken(context: RenderContext, match: RegExpMatchArray): Node[] {
+  const [token, code, strong, emphasis, image, pageReference, blockReference, link] = match;
+  if (code) return [createElement(context.doc, 'code', { className: MARKDOWN_CLASS.code, text: token.slice(1, -1) })];
+  if (strong) return [nestedInline(context, 'strong', token.slice(DOUBLE_MARK_CHARS, -DOUBLE_MARK_CHARS))];
+  if (emphasis) return [nestedInline(context, 'em', token.slice(1, -1))];
+
+  if (image) {
+    const alt = IMAGE_ALT.exec(token)?.[1] ?? '';
+    return [createElement(context.doc, 'span', { className: MARKDOWN_CLASS.muted, text: MARKDOWN_TEXT.image(alt) })];
+  }
+
+  if (pageReference || blockReference) {
+    return [referenceChip(context, token.slice(DOUBLE_MARK_CHARS, -DOUBLE_MARK_CHARS))];
+  }
+
+  if (link) return markdownLink(context, token);
+
+  return bareUrl(context, token);
 }
 
 /** Inline Markdown: `code`, **bold**, *italic*, [[refs]], [text](url), ![img](url), bare URLs. */
-export function renderInline(context: RenderContext, text: string, destination: Node): void {
-  const inlineTokenPattern = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\s][^*\n]*\*|_[^_\s][^_\n]*_)|(!\[[^\]\n]*\]\([^)\s]*\))|(\[\[[^\]\n]{1,300}\]\])|(\(\([0-9a-f-]{36}\)\))|(\[[^\]\n]+\]\([^)\s]+\))|(https?:\/\/[^\s<>()]+)/gi;
+export function renderInline(context: RenderContext, source: string, destination: Node): void {
   let lastTokenEnd = 0;
-  for (const match of text.matchAll(inlineTokenPattern)) {
-    const tokenStart = match.index ?? 0;
-    if (tokenStart > lastTokenEnd) destination.appendChild(context.doc.createTextNode(text.slice(lastTokenEnd, tokenStart)));
-    const token = match[0];
-    if (match[1]) {
-      destination.appendChild(createElement(context, 'code', 'lsai-code', token.slice(1, -1)));
-    } else if (match[2]) {
-      const strong = createElement(context, 'strong');
-      renderInline(context, token.slice(2, -2), strong);
-      destination.appendChild(strong);
-    } else if (match[3]) {
-      const emphasis = createElement(context, 'em');
-      renderInline(context, token.slice(1, -1), emphasis);
-      destination.appendChild(emphasis);
-    } else if (match[4]) {
-      const altText = /^!\[([^\]]*)\]/.exec(token)?.[1] ?? '';
-      destination.appendChild(createElement(context, 'span', 'lsai-muted', `[image: ${altText || 'no description'}]`));
-    } else if (match[5] || match[6]) {
-      const reference = token.slice(2, -2);
-      if (UUID_RE.test(reference)) {
-        destination.appendChild(chip(context, '↗ block', `Open block ${reference}`, () => context.editor.openBlock(reference.toLowerCase())));
-      } else {
-        destination.appendChild(chip(context, reference, `Open page "${reference}"`, () => context.editor.openPage(reference)));
-      }
-    } else if (match[7]) {
-      const markdownLink = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(token);
-      const url = markdownLink?.[2] ? safeHttpUrl(markdownLink[2]) : null;
-      const label = markdownLink?.[1] ?? token;
-      if (url) {
-        destination.appendChild(chip(context, `${label} ↗`, url, () => context.editor.openExternal(url)));
-        destination.appendChild(createElement(context, 'span', 'lsai-url', ` (${url})`));
-      } else {
-        destination.appendChild(context.doc.createTextNode(token));
-      }
-    } else if (match[8]) {
-      const trimmed = token.replace(/[.,;:!?]+$/, '');
-      const url = safeHttpUrl(trimmed);
-      if (url) destination.appendChild(chip(context, trimmed, `Open ${url} in your browser`, () => context.editor.openExternal(url)));
-      else destination.appendChild(context.doc.createTextNode(trimmed));
-      if (trimmed.length < token.length) destination.appendChild(context.doc.createTextNode(token.slice(trimmed.length)));
-    }
-    lastTokenEnd = tokenStart + token.length;
+
+  for (const match of source.matchAll(INLINE_TOKEN)) {
+    const tokenStart = match.index;
+    if (tokenStart > lastTokenEnd) destination.appendChild(text(context, source.slice(lastTokenEnd, tokenStart)));
+
+    for (const node of inlineToken(context, match)) destination.appendChild(node);
+    lastTokenEnd = tokenStart + match[0].length;
   }
-  if (lastTokenEnd < text.length) destination.appendChild(context.doc.createTextNode(text.slice(lastTokenEnd)));
+
+  if (lastTokenEnd < source.length) destination.appendChild(text(context, source.slice(lastTokenEnd)));
+}
+
+function inlineElement<K extends keyof HTMLElementTagNameMap>(
+  context: RenderContext,
+  tag: K,
+  source: string,
+): HTMLElementTagNameMap[K] {
+  const element = createElement(context.doc, tag);
+  renderInline(context, source, element);
+  return element;
+}
+
+type TableCellContent = { source: string; alignment: string | null };
+
+function tableCell(context: RenderContext, tag: 'th' | 'td', { source, alignment }: TableCellContent): HTMLElement {
+  const cell = inlineElement(context, tag, source);
+  if (tag === 'th') cell.scope = 'col';
+  if (alignment) cell.style.textAlign = alignment;
+
+  return cell;
+}
+
+function renderTable(context: RenderContext, table: ParsedTable): HTMLElement {
+  const { doc } = context;
+  const tableRow = (tag: 'th' | 'td', cells: readonly string[]): HTMLElement =>
+    createElement(doc, 'tr', {
+      children: cells.map((source, index) =>
+        tableCell(context, tag, { source, alignment: table.alignments[index] ?? null }),
+      ),
+    });
+  const headRow = tableRow('th', table.headings);
+  const bodyRows = table.rows.map((row) => tableRow('td', row));
+  return createElement(doc, 'div', {
+    className: MARKDOWN_CLASS.tableWrap,
+    children: [
+      createElement(doc, 'table', {
+        className: MARKDOWN_CLASS.table,
+        children: [
+          createElement(doc, 'thead', { children: [headRow] }),
+          createElement(doc, 'tbody', { children: bodyRows }),
+        ],
+      }),
+    ],
+  });
+}
+
+function codeBlock(context: RenderContext, source: string): HTMLElement {
+  return createElement(context.doc, 'pre', {
+    className: MARKDOWN_CLASS.pre,
+    children: [createElement(context.doc, 'code', { text: source })],
+  });
+}
+
+function mermaidFallback(context: RenderContext, source: string): HTMLElement {
+  return createElement(context.doc, 'div', {
+    className: MARKDOWN_CLASS.mermaidFallback,
+    children: [
+      createElement(context.doc, 'div', {
+        className: MARKDOWN_CLASS.mermaidFallbackTitle,
+        text: MARKDOWN_TEXT.mermaidUnsupported,
+      }),
+      codeBlock(context, source),
+    ],
+  });
+}
+
+/** A fenced block; an unclosed fence runs to the end. Mermaid becomes a diagram when its type is supported. */
+function fencedBlock(context: RenderContext, lines: readonly string[], start: number): RenderedBlock | null {
+  const fence = FENCE.exec(lines[start] ?? '');
+  if (!fence) return null;
+
+  let closing = start + 1;
+  while (closing < lines.length && !FENCE_END.test(lines[closing] ?? '')) closing += 1;
+  const source = lines.slice(start + 1, closing).join('\n');
+  const end = Math.min(closing + 1, lines.length);
+  const language = (fence[1] ?? '').toLowerCase();
+  if (language === 'svg' && closing < lines.length) {
+    const drawing = staticDrawing(context.doc, source);
+    if (drawing) return { element: drawing, end };
+  }
+  if (language !== 'mermaid') return { element: codeBlock(context, source), end };
+
+  return { element: renderMermaid(context, source) ?? mermaidFallback(context, source), end };
+}
+
+function headingBlock(context: RenderContext, lines: readonly string[], start: number): RenderedBlock | null {
+  const heading = HEADING.exec(lines[start] ?? '');
+  if (!heading) return null;
+
+  const level = Math.min(
+    MARKDOWN_LIMIT.maxHeadingLevel,
+    (heading[1] ?? '#').length + MARKDOWN_LIMIT.headingLevelOffset,
+  );
+  const element = inlineElement(context, `h${level}` as 'h3', heading[2] ?? '');
+  updateElement(element, { className: MARKDOWN_CLASS.heading });
+  return { element, end: start + 1 };
+}
+
+function listItem(context: RenderContext, item: RegExpExecArray): HTMLElement {
+  const [, leadingSpace = '', , itemText = ''] = item;
+  const element = inlineElement(context, 'li', itemText);
+  const indent = leadingSpace.replace(TAB, ' '.repeat(MARKDOWN_LIMIT.spacesPerListLevel)).length;
+  const depth = Math.min(Math.floor(indent / MARKDOWN_LIMIT.spacesPerListLevel), MARKDOWN_LIMIT.maxListDepth);
+  if (depth > 0) element.style.marginLeft = `${depth * MARKDOWN_LIMIT.listIndentEm}em`;
+
+  return element;
+}
+
+/** Consecutive list lines form one list, numbered when the first item is. Indentation shows nesting. */
+function listBlock(context: RenderContext, lines: readonly string[], start: number): RenderedBlock | null {
+  const first = LIST_ITEM.exec(lines[start] ?? '');
+  if (!first) return null;
+
+  const items: HTMLElement[] = [];
+  let end = start;
+
+  for (let item: RegExpExecArray | null = first; item; item = LIST_ITEM.exec(lines[end] ?? '')) {
+    items.push(listItem(context, item));
+    end += 1;
+  }
+
+  const tag = DIGIT.test(first[2] ?? '') ? 'ol' : 'ul';
+  return { element: createElement(context.doc, tag, { className: MARKDOWN_CLASS.list, children: items }), end };
+}
+
+function quoteBlock(context: RenderContext, lines: readonly string[], start: number): RenderedBlock | null {
+  let end = start;
+  const quoteLines: HTMLElement[] = [];
+
+  while (end < lines.length && QUOTE_LINE.test(lines[end] ?? '')) {
+    quoteLines.push(inlineElement(context, 'div', (lines[end] ?? '').replace(QUOTE_LINE, '')));
+    end += 1;
+  }
+
+  if (quoteLines.length === 0) return null;
+
+  return {
+    element: createElement(context.doc, 'blockquote', { className: MARKDOWN_CLASS.quote, children: quoteLines }),
+    end,
+  };
+}
+
+function tableBlock(context: RenderContext, lines: readonly string[], start: number): RenderedBlock | null {
+  const table = tableAt(lines, start);
+  return table ? { element: renderTable(context, table), end: table.end } : null;
+}
+
+/** Tried in order at each line; plain text that matches none becomes part of a paragraph. */
+const BLOCK_READERS = [fencedBlock, tableBlock, headingBlock, listBlock, quoteBlock] as const;
+
+function paragraph(context: RenderContext, paragraphLines: readonly string[]): HTMLElement {
+  const element = createElement(context.doc, 'p');
+  paragraphLines.forEach((line, index) => {
+    if (index > 0) element.appendChild(createElement(context.doc, 'br'));
+
+    renderInline(context, line, element);
+  });
+  return element;
 }
 
 /** Block Markdown: paragraphs, headings, lists, quotes, fenced code, tables and safe Mermaid previews. */
 export function renderMarkdown(context: RenderContext, markdown: string): DocumentFragment {
   const fragment = context.doc.createDocumentFragment();
-  const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
-  let lineIndex = 0;
+  const lines = markdown.replace(CARRIAGE_RETURN_LINE_BREAK, '\n').split('\n');
   let paragraphLines: string[] = [];
+
   const flushParagraph = (): void => {
-    if (paragraphLines.length === 0) return;
-    const paragraph = createElement(context, 'p');
-    paragraphLines.forEach((paragraphLine, index) => {
-      if (index > 0) paragraph.appendChild(createElement(context, 'br'));
-      renderInline(context, paragraphLine, paragraph);
-    });
-    fragment.appendChild(paragraph);
+    if (paragraphLines.length > 0) fragment.appendChild(paragraph(context, paragraphLines));
+
     paragraphLines = [];
   };
+
+  let lineIndex = 0;
+
   while (lineIndex < lines.length) {
+    const start = lineIndex;
+    const block = BLOCK_READERS.reduce<RenderedBlock | null>(
+      (found, read) => found ?? read(context, lines, start),
+      null,
+    );
     const line = lines[lineIndex] ?? '';
-    const fence = /^\s*```([A-Za-z0-9_-]+)?\s*$/u.exec(line);
-    if (fence) {
+
+    if (block) {
       flushParagraph();
-      const codeLines: string[] = [];
+      fragment.appendChild(block.element);
+      lineIndex = block.end;
+    } else {
+      if (line.trim() === '') flushParagraph();
+      else paragraphLines.push(line);
+
       lineIndex += 1;
-      while (lineIndex < lines.length && !/^\s*```/.test(lines[lineIndex] ?? '')) codeLines.push(lines[lineIndex++] ?? '');
-      if (lineIndex < lines.length) lineIndex += 1;
-      const source = codeLines.join('\n');
-      const language = (fence[1] ?? '').toLocaleLowerCase();
-      if (language === 'mermaid') fragment.appendChild(renderMermaid(context, source) ?? mermaidFallback(context, source));
-      else {
-        const preformatted = createElement(context, 'pre', 'lsai-pre');
-        preformatted.appendChild(createElement(context, 'code', undefined, source));
-        fragment.appendChild(preformatted);
-      }
-      continue;
     }
-    const tableData = tableAt(lines, lineIndex);
-    if (tableData) {
-      flushParagraph();
-      fragment.appendChild(renderTable(context, tableData));
-      lineIndex = tableData.next;
-      continue;
-    }
-    const heading = /^(#{1,6})\s+(.*)$/.exec(line);
-    if (heading) {
-      flushParagraph();
-      const level = Math.min(6, (heading[1] ?? '#').length + 2) as 3 | 4 | 5 | 6;
-      const headingElement = createElement(context, `h${level}` as 'h3', 'lsai-h');
-      renderInline(context, heading[2] ?? '', headingElement);
-      fragment.appendChild(headingElement);
-      lineIndex += 1;
-      continue;
-    }
-    const listItem = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(line);
-    if (listItem) {
-      flushParagraph();
-      const ordered = /\d/.test(listItem[2] ?? '');
-      const list = createElement(context, ordered ? 'ol' : 'ul', 'lsai-list');
-      while (lineIndex < lines.length) {
-        const matchedItem = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(lines[lineIndex] ?? '');
-        if (!matchedItem) break;
-        const item = createElement(context, 'li');
-        const depth = Math.floor((matchedItem[1] ?? '').replace(/\t/g, '  ').length / 2);
-        if (depth > 0) item.style.marginLeft = `${Math.min(depth, 6) * 1.1}em`;
-        renderInline(context, matchedItem[3] ?? '', item);
-        list.appendChild(item);
-        lineIndex += 1;
-      }
-      fragment.appendChild(list);
-      continue;
-    }
-    const quote = /^>\s?(.*)$/.exec(line);
-    if (quote) {
-      flushParagraph();
-      const blockquote = createElement(context, 'blockquote', 'lsai-quote');
-      while (lineIndex < lines.length && /^>\s?/.test(lines[lineIndex] ?? '')) {
-        const quoteLine = createElement(context, 'div');
-        renderInline(context, (lines[lineIndex] ?? '').replace(/^>\s?/, ''), quoteLine);
-        blockquote.appendChild(quoteLine);
-        lineIndex += 1;
-      }
-      fragment.appendChild(blockquote);
-      continue;
-    }
-    if (line.trim() === '') {
-      flushParagraph();
-      lineIndex += 1;
-      continue;
-    }
-    paragraphLines.push(line);
-    lineIndex += 1;
   }
+
   flushParagraph();
   return fragment;
 }

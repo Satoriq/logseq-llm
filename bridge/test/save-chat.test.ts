@@ -24,20 +24,33 @@ beforeEach(() => {
   w.logseq.calls.length = 0;
 });
 
-async function chat(title: string, messages: { role: 'user' | 'assistant'; text: string; locality?: 'cloud' | 'local' }[]): Promise<ChatMeta> {
+async function chat(
+  title: string,
+  messages: { role: 'user' | 'assistant'; text: string; locality?: 'cloud' | 'local' }[],
+): Promise<ChatMeta> {
   const c = await w.rt.store.create(title);
   await add(c, messages);
   return c;
 }
 
-async function add(c: ChatMeta, messages: { role: 'user' | 'assistant'; text: string; locality?: 'cloud' | 'local' }[]): Promise<void> {
+async function add(
+  c: ChatMeta,
+  messages: { role: 'user' | 'assistant'; text: string; locality?: 'cloud' | 'local' }[],
+): Promise<void> {
   for (const m of messages) {
-    await w.rt.store.append(c.id, { role: m.role, parts: [{ type: 'text', text: m.text }], meta: { provider: 'claude', model: 'claude-sonnet', locality: m.locality ?? 'cloud', turnId: 't' } });
+    await w.rt.store.append(c.id, {
+      role: m.role,
+      parts: [{ type: 'text', text: m.text }],
+      meta: { provider: 'claude', model: 'claude-sonnet', locality: m.locality ?? 'cloud', turnId: 't' },
+    });
   }
 }
 
 /** Clicks Save and answers the card. */
-async function save(c: ChatMeta, answer: 'apply' | 'reject' = 'apply'): Promise<{ messages: number; card: Record<string, any> | null }> {
+async function save(
+  c: ChatMeta,
+  answer: 'apply' | 'reject' = 'apply',
+): Promise<{ messages: number; card: Record<string, any> | null }> {
   const detach = w.rt.approvals.uiAttach(c.id);
   let card: Record<string, any> | null = null;
   const finished = new Promise<void>((resolve) => {
@@ -72,7 +85,10 @@ test('a chat becomes a page, one block per message, after your Apply', async () 
   assert.match(String(card?.title), /Save 2 messages/);
   assert.equal(card?.alwaysAsk, true, 'one click on Apply, and no Apply all');
   const title = chatPageTitle(c);
-  assert.deepEqual(blocks().map((b) => b.options.content), ['**You:** Where to?', '**claude-sonnet:** Lisbon.']);
+  assert.deepEqual(
+    blocks().map((b) => b.options.content),
+    ['**You:** Where to?', '**claude-sonnet:** Lisbon.'],
+  );
   assert.ok(blocks().every((b) => b.options['target-page'] === title));
   const tags = (page(title)?.tags ?? []).map((t) => w.logseq.byId.get(t)?.title);
   assert.deepEqual(tags.sort(), ['AIChat', 'ai']);
@@ -118,7 +134,10 @@ test('saving again adds only what is new, to the same page', async () => {
   const { messages, card } = await save(c);
   assert.equal(messages, 1);
   assert.match(String(card?.target), /at the end/);
-  assert.deepEqual(blocks().map((b) => b.options.content), ['**You:** Three']);
+  assert.deepEqual(
+    blocks().map((b) => b.options.content),
+    ['**You:** Three'],
+  );
   assert.equal(blocks()[0].options['target-page'], chatPageTitle(c));
 });
 
@@ -156,7 +175,11 @@ test("a page with that name that isn't this chat's is left alone", async () => {
 
 test('a saved @ai chat reads as you wrote it, not as the prompt', async () => {
   const c = await w.rt.store.create('From a note');
-  await w.rt.store.append(c.id, { role: 'user', parts: [{ type: 'text', text: 'A request...<request>[id:x]</request>' }], meta: { locality: 'cloud', provider: 'claude', turnId: 't', display: 'On "Today": @ai hello' } });
+  await w.rt.store.append(c.id, {
+    role: 'user',
+    parts: [{ type: 'text', text: 'A request...<request>[id:x]</request>' }],
+    meta: { locality: 'cloud', provider: 'claude', turnId: 't', display: 'On "Today": @ai hello' },
+  });
   await save(c);
   assert.equal(blocks()[0].options.content, '**You:** On "Today": @ai hello');
 });
@@ -174,8 +197,22 @@ test('a model cannot reach it: only your click saves', async () => {
 test('saving waits for a running reply', async () => {
   ollama.script = [{ content: 'slow' }];
   const c = await chat('Busy', [{ role: 'user', text: 'x', locality: 'local' }]);
-  await w.rt.turns.start(c.id, { text: 'go', providerId: 'ollama', model: 'gemma4:12b', effort: 'auto', contextUuids: [] }).then(async ({ done }) => {
-    assert.equal((await w.api('POST', `/v1/chats/${c.id}/save`, {})).status, 409);
-    await done;
-  });
+  await w.rt.turns
+    .start(c.id, { text: 'go', providerId: 'ollama', model: 'gemma4:12b', effort: 'auto', contextUuids: [] })
+    .then(async ({ done }) => {
+      assert.equal((await w.api('POST', `/v1/chats/${c.id}/save`, {})).status, 409);
+      await done;
+    });
+});
+
+test('disabling AI tagging keeps saved chat and privacy tags', async () => {
+  await w.api('POST', '/v1/settings', { aiTagEnabled: false });
+  try {
+    const c = await chat('Private untagged chat', [{ role: 'user', text: 'Hello', locality: 'local' }]);
+    await save(c);
+    const tags = (page(chatPageTitle(c))?.tags ?? []).map((t) => w.logseq.byId.get(t)?.title);
+    assert.deepEqual(tags.sort(), ['AIChat', 'private']);
+  } finally {
+    await w.api('POST', '/v1/settings', { aiTagEnabled: true });
+  }
 });

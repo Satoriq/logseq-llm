@@ -1,0 +1,109 @@
+/* Deliberate composer attachments. The bytes stay in the draft until Send is pressed. */
+#lsai-panel .lsai-attachments,
+#lsai-panel .lsai-message-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--lsai-space-6);
+  align-items: center;
+}
+#lsai-panel .lsai-attachments {
+  padding: var(--lsai-space-2) 0 var(--lsai-space-4);
+}
+#lsai-panel .lsai-attachments[hidden] {
+  display: none;
+}
+#lsai-panel .lsai-message-attachments {
+  margin-top: var(--lsai-space-8);
+}
+#lsai-panel .lsai-attachment {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--lsai-space-6);
+  min-width: 0;
+  max-width: min(100%, 280px);
+  min-height: 32px;
+  padding: var(--lsai-space-3) var(--lsai-space-5) var(--lsai-space-3) var(--lsai-space-4);
+  color: var(--lsai-fg);
+  background: color-mix(in srgb, var(--lsai-bg3) 88%, transparent);
+  border: 1px solid var(--lsai-border);
+  border-radius: var(--lsai-radius-8);
+  white-space: normal;
+}
+#lsai-panel .lsai-attachment-image {
+  padding-left: var(--lsai-space-3);
+}
+#lsai-panel .lsai-attachment-preview {
+  flex: 0 0 auto;
+  width: 38px;
+  height: 32px;
+  object-fit: cover;
+  border-radius: var(--lsai-radius-5);
+  background: var(--lsai-bg2);
+}
+#lsai-panel .lsai-attachment-file-mark {
+  flex: 0 0 auto;
+  padding: var(--lsai-space-3) var(--lsai-space-4);
+  color: var(--lsai-fg2);
+  font-size: var(--lsai-font-9);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  background: var(--lsai-bg2);
+  border-radius: var(--lsai-radius-4);
+}
+#lsai-panel .lsai-attachment-name {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--lsai-font-12);
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#lsai-panel .lsai-attachment-remove {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  color: var(--lsai-fg2);
+  background: transparent;
+  border: 0;
+  border-radius: var(--lsai-radius-5);
+  cursor: pointer;
+}
+#lsai-panel .lsai-attachment-remove:hover,
+#lsai-panel .lsai-attachment-remove:focus-visible {
+  color: var(--lsai-fg);
+  background: var(--lsai-press);
+}
+#lsai-panel .lsai-attachment-remove svg {
+  width: 13px;
+  height: 13px;
+}
+#lsai-panel .lsai-attachment-notice {
+  padding: var(--lsai-space-1) 0 var(--lsai-space-3);
+  color: var(--lsai-bad);
+  font-size: var(--lsai-font-12);
+  line-height: 1.35;
+}
+#lsai-panel .lsai-composer.lsai-drop-target {
+  border-color: var(--lsai-mark);
+  border-style: dashed;
+}
+#lsai-panel .lsai-composer.lsai-drop-target::after {
+  content: 'Drop to attach';
+  position: absolute;
+  inset: 4px;
+  z-index: var(--lsai-z-attachment);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--lsai-fg);
+  font-size: var(--lsai-font-13);
+  font-weight: 650;
+  text-align: center;
+  background: color-mix(in srgb, var(--lsai-box) 88%, var(--lsai-mark));
+  border-radius: var(--lsai-radius-12);
+  pointer-events: none;
+}

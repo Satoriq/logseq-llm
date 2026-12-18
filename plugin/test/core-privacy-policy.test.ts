@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ACCESS_PROPERTY, defaultPrivacyPills, HIDDEN_MARK, normalizePrivacyPills, parsePill, parseRule, Policy, policyLevelsFromPills, redactRefs, RuleError, visibleTo } from '../src/engine/privacy/index.ts';
+import {
+  ACCESS_PROPERTY,
+  defaultPrivacyPills,
+  HIDDEN_MARK,
+  normalizePrivacyPills,
+  parsePill,
+  parseRule,
+  Policy,
+  policyLevelsFromPills,
+  redactRefs,
+  RuleError,
+  visibleTo,
+} from '../src/engine/privacy/index.ts';
 import type { GNode } from '../../core/src/graph/graph-entities.ts';
 
 function node(overrides: Partial<GNode> = {}): GNode {
@@ -29,7 +41,12 @@ function node(overrides: Partial<GNode> = {}): GNode {
 
 test('plugin engine consumes the shared privacy grammar without a Bridge runtime', () => {
   assert.deepEqual(parseRule('tag:#Private'), { kind: 'tag', tag: 'private', source: 'tag:#Private' });
-  assert.deepEqual(parsePill('Project:: Local'), { kind: 'property', name: 'project', value: 'local', source: 'Project:: Local' });
+  assert.deepEqual(parsePill('Project:: Local'), {
+    kind: 'property',
+    name: 'project',
+    value: 'local',
+    source: 'Project:: Local',
+  });
   assert.throws(() => parseRule('not-a-rule'), RuleError);
 });
 
@@ -48,7 +65,10 @@ test('plugin engine shares the Companion fail-closed visibility order', () => {
     parentId: page.id,
     props: new Map([[ACCESS_PROPERTY, ['none']]]),
   });
-  assert.deepEqual(policy.evaluate({ node: hidden, chain: [page] }), { visibility: 'hidden', reason: 'ai-access:: none' });
+  assert.deepEqual(policy.evaluate({ node: hidden, chain: [page] }), {
+    visibility: 'hidden',
+    reason: 'ai-access:: none',
+  });
 });
 
 test('plugin engine shares the Bridge privacy-list normalizer without owning persistence', () => {
@@ -67,10 +87,10 @@ test('plugin engine shares the Bridge privacy-list normalizer without owning per
 
 test('plugin engine shares the Bridge hidden-reference redactor without a graph caller', () => {
   const ref = { id: 2, title: 'Secret', uuid: '00000000-0000-4000-8000-000000000002', isPage: true };
-  assert.deepEqual(
-    redactRefs(`[[Secret]] #[[Secret]] #Secret ((${ref.uuid})) [[${ref.uuid}]] plain Secret`, [ref]),
-    { text: `${HIDDEN_MARK} ${HIDDEN_MARK} ${HIDDEN_MARK} ${HIDDEN_MARK} ${HIDDEN_MARK} plain Secret`, count: 5 },
-  );
+  assert.deepEqual(redactRefs(`[[Secret]] #[[Secret]] #Secret ((${ref.uuid})) [[${ref.uuid}]] plain Secret`, [ref]), {
+    text: `${HIDDEN_MARK} ${HIDDEN_MARK} ${HIDDEN_MARK} ${HIDDEN_MARK} ${HIDDEN_MARK} plain Secret`,
+    count: 5,
+  });
 });
 
 test('a tag that is itself a privacy rule is hidden like its notes: its name never reaches a model that may not read them', () => {
@@ -84,5 +104,8 @@ test('a tag that is itself a privacy rule is hidden like its notes: its name nev
   assert.equal(visibleTo(policy.evaluate({ node: ordinaryTagPage, chain: [] }).visibility, 'cloud'), true);
   // A "No model" rule hides the tag from every model.
   const strict = new Policy({ deny: [parseRule('tag:therapy')], allow: [] });
-  assert.equal(strict.evaluate({ node: node({ id: 9, title: 'therapy', name: 'therapy' }), chain: [] }).visibility, 'hidden');
+  assert.equal(
+    strict.evaluate({ node: node({ id: 9, title: 'therapy', name: 'therapy' }), chain: [] }).visibility,
+    'hidden',
+  );
 });

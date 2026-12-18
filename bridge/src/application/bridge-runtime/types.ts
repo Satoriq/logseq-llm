@@ -9,6 +9,7 @@ import type { McpEndpoint } from '../../mcp/mcp-endpoint/index.ts';
 import type { PrivacyRules } from '../../policy/privacy-levels/index.ts';
 import type { Policy } from '../../policy/privacy-policy/index.ts';
 import type { Secrets } from '../../security/keychain-secrets/index.ts';
+import type { PanelPairing } from '../../security/panel-pairing/index.ts';
 import type { Tokens } from '../../security/token-authentication/index.ts';
 import type { GraphGuardPort } from '../../tools/graph-read-tools.ts';
 import type { GraphActions } from '../../tools/graph-write-tools/index.ts';
@@ -17,6 +18,7 @@ import type { ToolDef } from '../../tools/tool-contracts/index.ts';
 import type { MemoryPage } from '../../memory/memory-page/index.ts';
 import type { LogseqCli } from '../../tools/logseq-cli/index.ts';
 import type { AgentController } from '../../automation/login-agent/index.ts';
+import type { MicrophoneLauncherControl } from '../../automation/microphone-launcher/index.ts';
 import type { GraphAssets } from '../../graph/graph-assets/index.ts';
 
 /** The graph-facing services shared by the bridge's command and HTTP entry points. */
@@ -57,4 +59,6 @@ export type RuntimeOptions = {
   secrets?: Secrets;
   /** Present only for the normal bridge CLI: tests and embedded runtimes expose no OS controls. */
   agentControl?: AgentController;
+  microphoneLauncher?: MicrophoneLauncherControl;
+  pairing?: PanelPairing;
 };

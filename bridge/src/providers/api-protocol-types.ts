@@ -1,4 +1,5 @@
-import type { ImageAttachment } from '../chats/chat-store/index.ts';
+import type { AskLimit } from '../chats/limit-question.ts';
+import type { ImageAttachment, PdfAttachment } from '../chats/chat-store/index.ts';
 import type { ToolDef } from '../tools/tool-contracts/index.ts';
 import type { Effort } from './provider-types.ts';
 
@@ -20,6 +21,9 @@ export type ApiToolResult = { id: string; name: string; text: string; isError: b
 export type ApiStreamHandlers = { text: (textDelta: string) => void; thinking: (thinkingDelta: string) => void };
 
 export type ApiRequestOptions = {
+  askLimit?: AskLimit;
+  retries?: number;
+  onRetry?: (message: string) => void;
   label: string;
   url: string;
   key: string;
@@ -27,7 +31,12 @@ export type ApiRequestOptions = {
   effort: Effort;
   system: string;
   /** Earlier turns, then the new message. Images are only ever user attachments. */
-  messages: { role: 'user' | 'assistant'; text: string; images?: readonly ImageAttachment[] }[];
+  messages: {
+    role: 'user' | 'assistant';
+    text: string;
+    images?: readonly ImageAttachment[];
+    pdfs?: readonly PdfAttachment[];
+  }[];
   tools: ToolDef[];
   signal: AbortSignal;
   /** Added to every request body, for what one provider needs. */

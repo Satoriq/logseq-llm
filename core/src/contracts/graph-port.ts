@@ -8,7 +8,7 @@
 export interface GraphPort<TNode, TPropertyInfo> {
   graph: string | null;
   properties(): Promise<ReadonlyMap<string, TPropertyInfo>>;
-  use(graph: string): void;
+  useGraph(graph: string): void;
   dropPropertyCache(): void;
 
   pageByTitle(title: string): Promise<TNode | null>;

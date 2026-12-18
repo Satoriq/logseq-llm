@@ -1,5 +1,41 @@
 import { validateLocalModelArtifact } from './model-manifest.ts';
 import type { LocalModelArtifact } from './model-manifest.ts';
+import { bytesToHex } from '../../../../core/src/shared/hex.ts';
+import {
+  BLOCK_BYTES,
+  BYTES_PER_WORD,
+  DIGEST_BYTES,
+  FIRST_BYTE_SHIFT,
+  INITIAL_STATE,
+  LARGE_SIGMA_0_ROTATE_A,
+  LARGE_SIGMA_0_ROTATE_B,
+  LARGE_SIGMA_0_ROTATE_C,
+  LARGE_SIGMA_1_ROTATE_A,
+  LARGE_SIGMA_1_ROTATE_B,
+  LARGE_SIGMA_1_ROTATE_C,
+  LENGTH_FIELD_BYTES,
+  MESSAGE_WORDS,
+  ROUND_CONSTANTS,
+  SCHEDULE_MIDDLE_OFFSET,
+  SCHEDULE_SIGMA_0_OFFSET,
+  SECOND_BYTE_SHIFT,
+  SMALL_SIGMA_0_ROTATE_A,
+  SMALL_SIGMA_0_ROTATE_B,
+  SMALL_SIGMA_0_SHIFT,
+  SMALL_SIGMA_1_ROTATE_A,
+  SMALL_SIGMA_1_ROTATE_B,
+  SMALL_SIGMA_1_SHIFT,
+  STATE_D_INDEX,
+  STATE_E_INDEX,
+  STATE_F_INDEX,
+  STATE_G_INDEX,
+  STATE_H_INDEX,
+  THIRD_BYTE_SHIFT,
+  WORD_BITS,
+} from './sha256-constants.ts';
+
+const BITS_PER_BYTE = 8n;
+const LOW_BYTE_MASK = 0xffn;
 
 /** A synchronous/async stream is deliberate: model files must never be buffered just to hash them. */
 export type LocalArtifactChunks = Iterable<Uint8Array> | AsyncIterable<Uint8Array>;
@@ -10,23 +46,47 @@ export type LocalArtifactVerification = {
   sha256: string;
 };
 
-const ROUND_CONSTANTS = new Uint32Array([
-  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
-]);
-
 function rightRotate(value: number, amount: number): number {
-  return (value >>> amount) | (value << (32 - amount));
+  return (value >>> amount) | (value << (WORD_BITS - amount));
 }
 
-function hex(bytes: Uint8Array): string {
-  return Array.from(bytes, (value) => value.toString(16).padStart(2, '0')).join('');
+/*
+ * Every index below is inside a block, the schedule or the state by construction, so these only state that to the
+ * type checker. A run-time check here would slow down hashing of multi-gigabyte model files.
+ */
+function byteAt(bytes: Uint8Array, index: number): number {
+  return bytes[index] as number;
+}
+
+function wordAt(words: ArrayLike<number>, index: number): number {
+  return words[index] as number;
+}
+
+/** The 64 words one block is compressed with: its own 16, then words derived from those. */
+function messageSchedule(block: Uint8Array, offset: number): Uint32Array {
+  const words = new Uint32Array(ROUND_CONSTANTS.length);
+
+  for (let index = 0; index < MESSAGE_WORDS; index += 1) {
+    const start = offset + index * BYTES_PER_WORD;
+    words[index] =
+      (byteAt(block, start) << FIRST_BYTE_SHIFT) |
+      (byteAt(block, start + 1) << SECOND_BYTE_SHIFT) |
+      (byteAt(block, start + 2) << THIRD_BYTE_SHIFT) |
+      byteAt(block, start + BYTES_PER_WORD - 1);
+  }
+
+  for (let index = MESSAGE_WORDS; index < words.length; index += 1) {
+    const a = wordAt(words, index - SCHEDULE_SIGMA_0_OFFSET);
+    const b = wordAt(words, index - 2);
+    const sigma0 =
+      rightRotate(a, SMALL_SIGMA_0_ROTATE_A) ^ rightRotate(a, SMALL_SIGMA_0_ROTATE_B) ^ (a >>> SMALL_SIGMA_0_SHIFT);
+    const sigma1 =
+      rightRotate(b, SMALL_SIGMA_1_ROTATE_A) ^ rightRotate(b, SMALL_SIGMA_1_ROTATE_B) ^ (b >>> SMALL_SIGMA_1_SHIFT);
+    words[index] =
+      (wordAt(words, index - MESSAGE_WORDS) + sigma0 + wordAt(words, index - SCHEDULE_MIDDLE_OFFSET) + sigma1) >>> 0;
+  }
+
+  return words;
 }
 
 /**
@@ -35,11 +95,8 @@ function hex(bytes: Uint8Array): string {
  * for multi-gigabyte local model artifacts in an Electron renderer.
  */
 export class StreamingSha256 {
-  #state = new Uint32Array([
-    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
-    0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
-  ]);
-  #tail = new Uint8Array(64);
+  #state = new Uint32Array(INITIAL_STATE);
+  #tail = new Uint8Array(BLOCK_BYTES);
   #tailLength = 0;
   #byteLength = 0;
   #digest: Uint8Array | null = null;
@@ -47,111 +104,124 @@ export class StreamingSha256 {
   update(chunk: Uint8Array): this {
     if (this.#digest) throw new Error('SHA-256 digest has already been finalized');
     if (!(chunk instanceof Uint8Array)) throw new TypeError('SHA-256 input must be a Uint8Array');
-    if (chunk.byteLength > Number.MAX_SAFE_INTEGER - this.#byteLength) throw new RangeError('SHA-256 input is too large');
+
+    if (chunk.byteLength > Number.MAX_SAFE_INTEGER - this.#byteLength) {
+      throw new RangeError('SHA-256 input is too large');
+    }
+
     this.#byteLength += chunk.byteLength;
 
     let offset = 0;
+
     if (this.#tailLength > 0) {
-      const needed = 64 - this.#tailLength;
+      const needed = BLOCK_BYTES - this.#tailLength;
       const copied = Math.min(needed, chunk.byteLength);
       this.#tail.set(chunk.subarray(0, copied), this.#tailLength);
       this.#tailLength += copied;
       offset = copied;
-      if (this.#tailLength === 64) {
+
+      if (this.#tailLength === BLOCK_BYTES) {
         this.#compress(this.#tail, 0);
         this.#tailLength = 0;
       }
     }
-    while (offset + 64 <= chunk.byteLength) {
+
+    while (offset + BLOCK_BYTES <= chunk.byteLength) {
       this.#compress(chunk, offset);
-      offset += 64;
+      offset += BLOCK_BYTES;
     }
+
     if (offset < chunk.byteLength) {
       this.#tail.set(chunk.subarray(offset), 0);
       this.#tailLength = chunk.byteLength - offset;
     }
+
     return this;
   }
 
   digest(): Uint8Array {
     if (this.#digest) return new Uint8Array(this.#digest);
-    const finalBlock = new Uint8Array(this.#tailLength < 56 ? 64 : 128);
+
+    const roomForLength = BLOCK_BYTES - LENGTH_FIELD_BYTES;
+    const finalBlock = new Uint8Array(this.#tailLength < roomForLength ? BLOCK_BYTES : BLOCK_BYTES * 2);
     finalBlock.set(this.#tail.subarray(0, this.#tailLength));
     finalBlock[this.#tailLength] = 0x80;
-    let bitLength = BigInt(this.#byteLength) * 8n;
-    for (let offset = 0; offset < 8; offset += 1) {
-      finalBlock[finalBlock.byteLength - 1 - offset] = Number(bitLength & 0xffn);
-      bitLength >>= 8n;
-    }
-    for (let offset = 0; offset < finalBlock.byteLength; offset += 64) this.#compress(finalBlock, offset);
+    let bitLength = BigInt(this.#byteLength) * BITS_PER_BYTE;
 
-    const digest = new Uint8Array(32);
-    for (let index = 0; index < this.#state.length; index += 1) {
-      const value = this.#state[index]!;
-      digest[index * 4] = value >>> 24;
-      digest[index * 4 + 1] = value >>> 16;
-      digest[index * 4 + 2] = value >>> 8;
-      digest[index * 4 + 3] = value;
+    for (let offset = 0; offset < LENGTH_FIELD_BYTES; offset += 1) {
+      finalBlock[finalBlock.byteLength - 1 - offset] = Number(bitLength & LOW_BYTE_MASK);
+      bitLength >>= BITS_PER_BYTE;
     }
+
+    for (let offset = 0; offset < finalBlock.byteLength; offset += BLOCK_BYTES) this.#compress(finalBlock, offset);
+
+    const digest = new Uint8Array(DIGEST_BYTES);
+
+    for (let index = 0; index < this.#state.length; index += 1) {
+      const value = wordAt(this.#state, index);
+      const start = index * BYTES_PER_WORD;
+      digest[start] = value >>> FIRST_BYTE_SHIFT;
+      digest[start + 1] = value >>> SECOND_BYTE_SHIFT;
+      digest[start + 2] = value >>> THIRD_BYTE_SHIFT;
+      digest[start + BYTES_PER_WORD - 1] = value;
+    }
+
     this.#digest = digest;
     return new Uint8Array(digest);
   }
 
   digestHex(): string {
-    return hex(this.digest());
+    return bytesToHex(this.digest());
   }
 
   #compress(block: Uint8Array, offset: number): void {
-    const words = new Uint32Array(64);
-    for (let index = 0; index < 16; index += 1) {
-      const start = offset + index * 4;
-      words[index] = ((block[start]! << 24) | (block[start + 1]! << 16) | (block[start + 2]! << 8) | block[start + 3]!) >>> 0;
-    }
-    for (let index = 16; index < 64; index += 1) {
-      const a = words[index - 15]!;
-      const b = words[index - 2]!;
-      const sigma0 = rightRotate(a, 7) ^ rightRotate(a, 18) ^ (a >>> 3);
-      const sigma1 = rightRotate(b, 17) ^ rightRotate(b, 19) ^ (b >>> 10);
-      words[index] = (words[index - 16]! + sigma0 + words[index - 7]! + sigma1) >>> 0;
+    const words = messageSchedule(block, offset);
+    let stateA = wordAt(this.#state, 0);
+    let stateB = wordAt(this.#state, 1);
+    let stateC = wordAt(this.#state, 2);
+    let stateD = wordAt(this.#state, STATE_D_INDEX);
+    let stateE = wordAt(this.#state, STATE_E_INDEX);
+    let stateF = wordAt(this.#state, STATE_F_INDEX);
+    let stateG = wordAt(this.#state, STATE_G_INDEX);
+    let stateH = wordAt(this.#state, STATE_H_INDEX);
+
+    for (let index = 0; index < words.length; index += 1) {
+      const sigma1 =
+        rightRotate(stateE, LARGE_SIGMA_1_ROTATE_A) ^
+        rightRotate(stateE, LARGE_SIGMA_1_ROTATE_B) ^
+        rightRotate(stateE, LARGE_SIGMA_1_ROTATE_C);
+      const choice = (stateE & stateF) ^ (~stateE & stateG);
+      const temp1 = (stateH + sigma1 + choice + wordAt(ROUND_CONSTANTS, index) + wordAt(words, index)) >>> 0;
+      const sigma0 =
+        rightRotate(stateA, LARGE_SIGMA_0_ROTATE_A) ^
+        rightRotate(stateA, LARGE_SIGMA_0_ROTATE_B) ^
+        rightRotate(stateA, LARGE_SIGMA_0_ROTATE_C);
+      const majority = (stateA & stateB) ^ (stateA & stateC) ^ (stateB & stateC);
+      const temp2 = (sigma0 + majority) >>> 0;
+      stateH = stateG;
+      stateG = stateF;
+      stateF = stateE;
+      stateE = (stateD + temp1) >>> 0;
+      stateD = stateC;
+      stateC = stateB;
+      stateB = stateA;
+      stateA = (temp1 + temp2) >>> 0;
     }
 
-    let a = this.#state[0]!;
-    let b = this.#state[1]!;
-    let c = this.#state[2]!;
-    let d = this.#state[3]!;
-    let e = this.#state[4]!;
-    let f = this.#state[5]!;
-    let g = this.#state[6]!;
-    let h = this.#state[7]!;
-    for (let index = 0; index < 64; index += 1) {
-      const sigma1 = rightRotate(e, 6) ^ rightRotate(e, 11) ^ rightRotate(e, 25);
-      const choice = (e & f) ^ (~e & g);
-      const temp1 = (h + sigma1 + choice + ROUND_CONSTANTS[index]! + words[index]!) >>> 0;
-      const sigma0 = rightRotate(a, 2) ^ rightRotate(a, 13) ^ rightRotate(a, 22);
-      const majority = (a & b) ^ (a & c) ^ (b & c);
-      const temp2 = (sigma0 + majority) >>> 0;
-      h = g;
-      g = f;
-      f = e;
-      e = (d + temp1) >>> 0;
-      d = c;
-      c = b;
-      b = a;
-      a = (temp1 + temp2) >>> 0;
-    }
-    this.#state[0] = (this.#state[0]! + a) >>> 0;
-    this.#state[1] = (this.#state[1]! + b) >>> 0;
-    this.#state[2] = (this.#state[2]! + c) >>> 0;
-    this.#state[3] = (this.#state[3]! + d) >>> 0;
-    this.#state[4] = (this.#state[4]! + e) >>> 0;
-    this.#state[5] = (this.#state[5]! + f) >>> 0;
-    this.#state[6] = (this.#state[6]! + g) >>> 0;
-    this.#state[7] = (this.#state[7]! + h) >>> 0;
+    this.#state[0] = (wordAt(this.#state, 0) + stateA) >>> 0;
+    this.#state[1] = (wordAt(this.#state, 1) + stateB) >>> 0;
+    this.#state[2] = (wordAt(this.#state, 2) + stateC) >>> 0;
+    this.#state[STATE_D_INDEX] = (wordAt(this.#state, STATE_D_INDEX) + stateD) >>> 0;
+    this.#state[STATE_E_INDEX] = (wordAt(this.#state, STATE_E_INDEX) + stateE) >>> 0;
+    this.#state[STATE_F_INDEX] = (wordAt(this.#state, STATE_F_INDEX) + stateF) >>> 0;
+    this.#state[STATE_G_INDEX] = (wordAt(this.#state, STATE_G_INDEX) + stateG) >>> 0;
+    this.#state[STATE_H_INDEX] = (wordAt(this.#state, STATE_H_INDEX) + stateH) >>> 0;
   }
 }
 
 function sameHex(left: string, right: string): boolean {
   if (left.length !== right.length) return false;
+
   let difference = 0;
   for (let index = 0; index < left.length; index += 1) difference |= left.charCodeAt(index) ^ right.charCodeAt(index);
   return difference === 0;
@@ -162,18 +232,34 @@ function sameHex(left: string, right: string): boolean {
  * onboarding flow saves or exposes it. This module performs no fetches,
  * downloads, storage writes, or model loading on its own.
  */
-export async function verifyLocalModelArtifact(artifact: LocalModelArtifact, chunks: LocalArtifactChunks): Promise<LocalArtifactVerification> {
+export async function verifyLocalModelArtifact(
+  artifact: LocalModelArtifact,
+  chunks: LocalArtifactChunks,
+): Promise<LocalArtifactVerification> {
   const approved = validateLocalModelArtifact(artifact);
   const digest = new StreamingSha256();
   let byteLength = 0;
+
   for await (const chunk of chunks) {
     if (!(chunk instanceof Uint8Array)) throw new TypeError('local model artifact stream must yield Uint8Array chunks');
-    if (chunk.byteLength > approved.byteLength - byteLength) throw new Error('local model artifact exceeds its approved byte length');
+
+    if (chunk.byteLength > approved.byteLength - byteLength) {
+      throw new Error('local model artifact exceeds its approved byte length');
+    }
+
     byteLength += chunk.byteLength;
     digest.update(chunk);
   }
-  if (byteLength !== approved.byteLength) throw new Error('local model artifact byte length does not match its approval');
+
+  if (byteLength !== approved.byteLength) {
+    throw new Error('local model artifact byte length does not match its approval');
+  }
+
   const sha256 = digest.digestHex();
-  if (!sameHex(sha256, approved.sha256.toLowerCase())) throw new Error('local model artifact SHA-256 does not match its approval');
+
+  if (!sameHex(sha256, approved.sha256.toLowerCase())) {
+    throw new Error('local model artifact SHA-256 does not match its approval');
+  }
+
   return { path: approved.path, byteLength, sha256 };
 }

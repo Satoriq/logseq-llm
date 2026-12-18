@@ -56,7 +56,12 @@ function getPageTool(): ToolDef {
   return {
     name: 'get_page',
     description: 'Read a visible page.',
-    inputSchema: { type: 'object', properties: { title: { type: 'string' } }, required: ['title'], additionalProperties: false },
+    inputSchema: {
+      type: 'object',
+      properties: { title: { type: 'string' } },
+      required: ['title'],
+      additionalProperties: false,
+    },
     kind: 'read',
     label: () => 'reading a page',
     async run() {
@@ -144,7 +149,12 @@ test('a dormant tool loop composes injected schemas, reviewed results, and bound
           function: {
             name: 'get_page',
             description: 'Read a visible page.',
-            parameters: { type: 'object', properties: { title: { type: 'string' } }, required: ['title'], additionalProperties: false },
+            parameters: {
+              type: 'object',
+              properties: { title: { type: 'string' } },
+              required: ['title'],
+              additionalProperties: false,
+            },
           },
         },
       ],
@@ -170,7 +180,12 @@ test('a dormant tool loop composes injected schemas, reviewed results, and bound
           function: {
             name: 'get_page',
             description: 'Read a visible page.',
-            parameters: { type: 'object', properties: { title: { type: 'string' } }, required: ['title'], additionalProperties: false },
+            parameters: {
+              type: 'object',
+              properties: { title: { type: 'string' } },
+              required: ['title'],
+              additionalProperties: false,
+            },
           },
         },
       ],
@@ -194,7 +209,10 @@ test('the bounded tool transcript drops old history and old tool results before 
   const retainedStart = boundPluginEngineToolRoundTranscript(messages, 3, 4163);
 
   assert.equal(retainedStart, 1);
-  assert.deepEqual(messages.map((message) => message.role), ['system', 'user', 'assistant', 'tool', 'tool']);
+  assert.deepEqual(
+    messages.map((message) => message.role),
+    ['system', 'user', 'assistant', 'tool', 'tool'],
+  );
   assert.equal(messages[1]?.content, 'now');
   assert.equal(messages[3]?.content, PLUGIN_ENGINE_DROPPED_TOOL_RESULT);
   assert.equal(messages[4]?.content, 'b'.repeat(50));
@@ -204,13 +222,11 @@ test('the loop refuses an unavailable tool set or a call beyond its round cap be
   const noToolsOllama = new FakeOllama([]);
   await assert.rejects(
     new PluginEngineToolLoop({ ollama: noToolsOllama, tools: new FakeTools([]) }).run(input()),
-    /from 1 to 32 offered tools/,
+    /at least one offered tool/,
   );
   assert.equal(noToolsOllama.requests.length, 0);
 
-  const cappedOllama = new FakeOllama([
-    { text: '', toolCalls: [{ function: { name: 'get_page', arguments: {} } }] },
-  ]);
+  const cappedOllama = new FakeOllama([{ text: '', toolCalls: [{ function: { name: 'get_page', arguments: {} } }] }]);
   const cappedTools = new FakeTools();
   await assert.rejects(
     new PluginEngineToolLoop({ ollama: cappedOllama, tools: cappedTools, maxRounds: 1 }).run(input()),
@@ -225,14 +241,16 @@ test('the beta loop keeps writes out unless its caller explicitly enables review
 
   await new PluginEngineToolLoop({ ollama, tools }).run(input());
 
-  assert.deepEqual(ollama.requests[0]?.tools.map((tool) => tool.function.name), ['get_page']);
+  assert.deepEqual(
+    ollama.requests[0]?.tools.map((tool) => tool.function.name),
+    ['get_page'],
+  );
   assert.equal(tools.calls.length, 0);
 
-  const inventedWrite = new FakeOllama([{ text: '', toolCalls: [{ function: { name: 'create_page', arguments: { title: 'No' } } }] }]);
-  await assert.rejects(
-    new PluginEngineToolLoop({ ollama: inventedWrite, tools }).run(input()),
-    /not offered/,
-  );
+  const inventedWrite = new FakeOllama([
+    { text: '', toolCalls: [{ function: { name: 'create_page', arguments: { title: 'No' } } }] },
+  ]);
+  await assert.rejects(new PluginEngineToolLoop({ ollama: inventedWrite, tools }).run(input()), /not offered/);
   assert.equal(tools.calls.length, 0);
 
   const enabled = new FakeOllama([
@@ -241,8 +259,14 @@ test('the beta loop keeps writes out unless its caller explicitly enables review
   ]);
   const enabledTools = new FakeTools([getPageTool(), writeTool()]);
   await new PluginEngineToolLoop({ ollama: enabled, tools: enabledTools, allowWrites: true }).run(input());
-  assert.deepEqual(enabled.requests[0]?.tools.map((tool) => tool.function.name), ['get_page', 'create_page']);
-  assert.deepEqual(enabledTools.calls.map((call) => call.name), ['create_page']);
+  assert.deepEqual(
+    enabled.requests[0]?.tools.map((tool) => tool.function.name),
+    ['get_page', 'create_page'],
+  );
+  assert.deepEqual(
+    enabledTools.calls.map((call) => call.name),
+    ['create_page'],
+  );
 });
 
 test('a host-backed tool-loop preflight rejects before tools or a local model run', async () => {

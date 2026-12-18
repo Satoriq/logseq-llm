@@ -11,7 +11,7 @@ import type { LocalTool } from '../tool-runner/index.ts';
 import type { EditorActions } from '../editor-actions.ts';
 
 export type WriteToolDeps = {
-  run: (req: CliRequest) => Promise<CliResult>;
+  run: (request: CliRequest) => Promise<CliResult>;
   reader: GraphPort<GNode, PropertyInfo>;
   policy: Policy;
   ensureGraph: () => Promise<void>;
@@ -28,8 +28,14 @@ export type WriteToolDeps = {
   own?: OwnBlocks;
   /** Tag for AI-written blocks (default "ai"). */
   aiTag?: string;
+  aiTagEnabled?: () => Promise<boolean>;
   /** The AI's memory page: enables remember / forget. */
-  memory?: { title: string; invalidate: () => void };
+  memory?: {
+    title: string;
+    invalidate: () => void;
+    /** Whether a memory from this reply may skip its card. Absent = always ask. */
+    savesSilently?: (reply: Pick<ToolContext, 'chatId' | 'turnId'>) => Promise<boolean>;
+  };
   /** Approved page rename requests are executed by the Logseq plugin, not by a guessed CLI flag. */
   editorActions?: EditorActions;
 };
@@ -54,11 +60,14 @@ export type SaveChatInput = {
 
 /** What only the bridge can start, never a model. */
 export type GraphActions = {
-  saveChat: (input: SaveChatInput, ctx: ToolContext) => Promise<ToolOutput>;
+  recentlyWritten?: (id: number) => boolean;
+  saveChat: (input: SaveChatInput, toolContext: ToolContext) => Promise<ToolOutput>;
   /** Warnings to show next to a draft reply. */
-  replyWarnings: (text: string, ctx: ToolContext) => Promise<string[]>;
+  replyWarnings: (text: string, toolContext: ToolContext) => Promise<string[]>;
   /** Adds a reply as one block, word for word. A comment gets a comment after it, a block a child. */
   postReply: (uuid: string, text: string, comment: boolean) => Promise<string[]>;
+  /** Takes back a change that offered Undo. False when this Bridge process no longer knows it. */
+  undoChange: (approvalId: string) => Promise<boolean>;
 };
 
 export type Applied = {
@@ -69,6 +78,8 @@ export type Applied = {
   targetUuids: string[];
   /** New blocks/pages, remembered as the AI's own in this chat. */
   created?: string[];
+  /** Takes the change back, or throws why it can't. */
+  undo?: () => Promise<void>;
 };
 
 export type ApplyOpts = { signal?: AbortSignal; progress?: (done: number, total: number) => void };
@@ -80,6 +91,8 @@ export type Prepared = {
   targetUuids: string[];
   /** For edits/deletes: the blocks that must all be the AI's own (this chat) for autoApply "own". */
   ownTargets?: string[];
+  /** A memory that is saved without a card, with Undo on its line. */
+  isSilent?: boolean;
 };
 
 export type GraphWrites = { tools: ToolDef[]; localTools: LocalTool[]; actions: GraphActions };

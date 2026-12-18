@@ -1,5 +1,6 @@
 import type { ApprovalProgressPort, ApprovalRequest, ApprovalResolvedPort, ApprovalResponse } from './approval.ts';
 import type { Locality } from '../policy/privacy-policy.ts';
+import type { BridgeEventEmitter } from './bridge-events.ts';
 
 /** Per-turn override for which reviewed graph changes may skip a card. */
 export type ToolAutoApprove = { writes: boolean; edits: boolean; deletes: boolean };
@@ -17,6 +18,7 @@ export type ToolImage = { data: string; mimeType: 'image/jpeg' | 'image/png' | '
 export type ToolApproveFn = (request: ApprovalRequest) => Promise<ApprovalResponse>;
 
 export type ToolContext = {
+  toolChars?: number;
   /** Who will see the result. Cloud hides #private / local-only material. */
   locality: Locality;
   signal?: AbortSignal;
@@ -33,12 +35,13 @@ export type ToolContext = {
   /** Records reviewed batch progress. */
   progress?: ApprovalProgressPort;
   /** Requests a UI-only event. Never available to an external connected app. */
-  emit?: (type: string, data: Record<string, unknown>) => void;
+  emit?: BridgeEventEmitter;
   /** The caller accepts structured image content alongside text. */
   imageOutput?: boolean;
 };
 
 export type ToolOutput = {
+  resultLimit?: number;
   /** What a model may see after the runner's review boundary. */
   text: string;
   /** UUIDs whose visible content appears in text, for a content-free audit receipt. */

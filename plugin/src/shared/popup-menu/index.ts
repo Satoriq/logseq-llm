@@ -1,7 +1,24 @@
+import { Component } from '../dom/component.ts';
+import { anchoredOverlayMaximumHeight, anchoredOverlayPosition } from '../dom/anchored-overlay.ts';
+import { updateElement, createElement, DOM_ATTRIBUTE, isNode, setAttributes } from '../dom/element.ts';
+import { PANEL_ROOT_SELECTOR } from '../dom/panel-root-constants.ts';
+import { rovingTargetIndex } from '../dom/keyboard.ts';
 import { icon } from '../icon-library/index.ts';
 import { shortLabel } from '../../settings/plugin-settings-schema/index.ts';
 import type { Effort, ModelInfo, ProviderInfo } from '../../contracts/plugin-contracts';
+import {
+  POPUP_MENU_ATTRIBUTE,
+  POPUP_MENU_CLASS,
+  POPUP_MENU_KEY,
+  POPUP_MENU_LAYOUT,
+  POPUP_MENU_ROLE,
+  POPUP_MENU_SELECTOR,
+  POPUP_MENU_TEXT,
+} from './popup-menu-constants.ts';
 import type { MenuRow, ModelChoice, Picker } from './types';
+
+const MODEL_REFRESH_MS = 30_000;
+const CLI_PROVIDER_ID = /^(?:claude|codex)$/iu;
 
 export type { MenuRow, ModelChoice, Picker } from './types';
 
@@ -10,6 +27,8 @@ export type { MenuRow, ModelChoice, Picker } from './types';
  * menu sits on the panel itself rather than next to its button, because a split pane would
  * cover it. Built with createElement/textContent only (see markdown-renderer.ts for the rules).
  */
+
+const CHEVRON_SIZE_PX = 14;
 
 export const EFFORT_LABEL: Record<Effort, string> = {
   auto: 'Auto',
@@ -25,25 +44,77 @@ export const EFFORT_LABEL: Record<Effort, string> = {
 
 /** The source is a group label only; model choices stay in one picker. */
 function modelSourceLabel(provider: ProviderInfo): string {
-  if (provider.id === 'native-huggingface') return 'Browser-local · Hugging Face';
-  if (provider.id === 'ollama') return 'Bridge · Ollama';
-  if (/^(?:claude|codex)$/iu.test(provider.id)) return `Bridge CLI · ${shortLabel(provider)}`;
-  return `Bridge · ${shortLabel(provider)}`;
+  if (provider.id === 'native-huggingface') return POPUP_MENU_TEXT.browserLocalSource;
+  if (provider.id === 'ollama') return POPUP_MENU_TEXT.ollamaSource;
+  if (CLI_PROVIDER_ID.test(provider.id)) return POPUP_MENU_TEXT.cliSource(shortLabel(provider));
+
+  return POPUP_MENU_TEXT.bridgeSource(shortLabel(provider));
 }
 
-/** Every model, under the runtime that can serve it. With no local model installed, the way to install one. */
-export function modelRows(providers: ProviderInfo[], current: ModelChoice | null, choose: (choice: ModelChoice) => void, installLocal?: () => void): MenuRow[] {
-  return providers.flatMap((provider): MenuRow[] => [
-    { kind: 'group', label: modelSourceLabel(provider) },
-    ...(provider.id === 'native-huggingface' && provider.models.length === 0 && installLocal
-      ? [{ kind: 'item', label: 'Install your first local model in Settings…', value: 'install-local', name: 'settings', title: 'Opens plugin settings → Chat models on this Mac', pick: installLocal } satisfies MenuRow]
-      : []),
-    ...provider.models.map((model): MenuRow => ({ kind: 'item', label: model.label, value: `${provider.id}/${model.id}`, on: current?.provider === provider.id && current.model === model.id, pick: () => choose({ provider: provider.id, model: model.id }) })),
-  ]);
+export type ModelRowOptions = {
+  current: ModelChoice | null;
+  choose: (choice: ModelChoice) => void;
+  installLocal?: () => void;
+};
+
+function installLocalRow(installLocal: () => void): MenuRow {
+  return {
+    kind: 'item',
+    label: POPUP_MENU_TEXT.installLocal,
+    value: 'install-local',
+    name: 'settings',
+    title: POPUP_MENU_TEXT.installLocalTitle,
+    pick: installLocal,
+  };
+}
+
+function menuModels(provider: ProviderInfo): ModelInfo[] {
+  const id = provider.id.toLowerCase();
+  if (!CLI_PROVIDER_ID.test(id)) return provider.models;
+
+  // CLI aliases can expose the version only in their display name.
+  const hidden =
+    id === 'codex'
+      ? /^(?:openai[/:])?(?:gpt|codex)[ -]?5(?!\d)/iu
+      : /^(?:claude[ -])?(?:(?:opus|sonnet|haiku|fable)[ -])?4(?!\d)/iu;
+
+  return provider.models.filter((model) => !hidden.test(model.id) && !hidden.test(model.label));
+}
+
+export function modelRows(providers: ProviderInfo[], options: ModelRowOptions): MenuRow[] {
+  const { current, choose, installLocal } = options;
+
+  return providers.flatMap((provider): MenuRow[] => {
+    const models = menuModels(provider);
+    if (!models.length && CLI_PROVIDER_ID.test(provider.id)) return [];
+
+    return [
+      { kind: 'group', label: modelSourceLabel(provider) },
+      ...(provider.id === 'native-huggingface' && provider.models.length === 0 && installLocal
+        ? [installLocalRow(installLocal)]
+        : []),
+      ...models.map((model): MenuRow => ({
+        kind: 'item',
+        label: model.label,
+        value: `${provider.id}/${model.id}`,
+        on: current?.provider === provider.id && current.model === model.id,
+        pick: () => choose({ provider: provider.id, model: model.id }),
+      })),
+    ];
+  });
 }
 
 export function effortRows(model: ModelInfo | undefined, current: Effort, choose: (effort: Effort) => void): MenuRow[] {
-  return [{ kind: 'group', label: 'Effort' }, ...(model?.efforts ?? ['auto' as const]).map((effort): MenuRow => ({ kind: 'item', label: EFFORT_LABEL[effort], value: effort, on: effort === current, pick: () => choose(effort) }))];
+  return [
+    { kind: 'group', label: POPUP_MENU_TEXT.effort },
+    ...(model?.efforts ?? ['auto' as const]).map((effort): MenuRow => ({
+      kind: 'item',
+      label: EFFORT_LABEL[effort],
+      value: effort,
+      on: effort === current,
+      pick: () => choose(effort),
+    })),
+  ];
 }
 
 /** Only one is open at a time. */
@@ -53,141 +124,261 @@ export function closeMenu(): void {
   closeOpen?.();
 }
 
-export function openMenu(anchor: HTMLElement, rows: MenuRow[]): void {
-  const wasOpen = anchor.classList.contains('lsai-open');
-  closeOpen?.();
-  // A second click on the button closes it.
-  if (wasOpen) return;
-  const doc = anchor.ownerDocument;
-  const host = anchor.closest<HTMLElement>('#lsai-panel');
-  if (!host) return;
-  const menu = doc.createElement('div');
-  menu.className = 'lsai-pop';
-  menu.setAttribute('role', 'menu');
+type PopupMenuOptions = {
+  anchor: HTMLElement;
+  host: HTMLElement;
+  rows: readonly MenuRow[];
+  onClosed: () => void;
+};
 
-  const close = (): void => {
-    menu.remove();
-    anchor.classList.remove('lsai-open');
-    doc.removeEventListener('pointerdown', outside, true);
-    closeOpen = null;
-  };
-  const outside = (event: Event): void => {
-    const eventTarget = event.target as Node;
-    if (!menu.contains(eventTarget) && !anchor.contains(eventTarget)) close();
-  };
+function createPopupMenuRoot(document: Document): HTMLDivElement {
+  return createElement(document, 'div', {
+    className: POPUP_MENU_CLASS.root,
+    attributes: { [DOM_ATTRIBUTE.role]: POPUP_MENU_ROLE.menu },
+  });
+}
 
-  for (const row of rows) {
-    if (row.kind === 'group') {
-      const group = doc.createElement('div');
-      group.className = 'lsai-pop-group';
-      group.textContent = row.label;
-      menu.appendChild(group);
-      continue;
-    }
-    const button = doc.createElement('button');
-    button.type = 'button';
-    button.className = 'lsai-pop-item';
-    button.disabled = row.disabled === true;
-    if (row.value !== undefined) button.dataset.value = row.value;
-    if (row.title) button.title = row.title;
-    button.setAttribute('role', row.toggle ? 'menuitemcheckbox' : 'menuitem');
-    if (row.name) button.appendChild(icon(doc, row.name));
-    const label = doc.createElement('span');
-    label.className = 'lsai-pop-label';
-    label.textContent = row.label;
-    button.appendChild(label);
-    if (row.toggle) {
-      const sw = doc.createElement('span');
-      sw.className = 'lsai-switch';
-      button.appendChild(sw);
-      const show = (isOn: boolean): void => {
-        sw.classList.toggle('lsai-on', isOn);
-        button.setAttribute('aria-checked', String(isOn));
-      };
-      show(row.on === true);
-      let isOn = row.on === true;
-      button.addEventListener('click', () => {
-        isOn = !isOn;
-        show(isOn);
-        row.pick();
-      });
-    } else {
-      if (row.on) {
-        const mark = doc.createElement('span');
-        mark.className = 'lsai-pop-check';
-        mark.textContent = '✓';
-        button.appendChild(mark);
-      }
-      button.addEventListener('click', () => {
-        close();
-        row.pick();
-      });
-    }
-    menu.appendChild(button);
+/** A short-lived anchored menu. Its DOM listeners are released as soon as it closes. */
+class PopupMenu extends Component {
+  #refreshTimer?: ReturnType<typeof setTimeout>;
+  readonly #anchor: HTMLElement;
+  readonly #host: HTMLElement;
+  readonly #document: Document;
+  readonly #onClosed: () => void;
+
+  constructor(options: PopupMenuOptions) {
+    super(createPopupMenuRoot(options.anchor.ownerDocument));
+    this.#anchor = options.anchor;
+    this.#host = options.host;
+    this.#document = options.anchor.ownerDocument;
+    this.#onClosed = options.onClosed;
+    this.root.append(...options.rows.map((row) => this.#createRow(row)));
+    this.root.addEventListener('keydown', (event) => this.#handleKeydown(event), { signal: this.signal });
   }
 
-  menu.addEventListener('keydown', (event) => {
-    const items = [...menu.querySelectorAll<HTMLButtonElement>('.lsai-pop-item:not(:disabled)')];
-    const activeIndex = items.indexOf(doc.activeElement as HTMLButtonElement);
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+  mount(): void {
+    this.#host.appendChild(this.root);
+    this.#anchor.classList.add(POPUP_MENU_CLASS.anchorOpen);
+    this.#position();
+    this.#listenOutsideOnNextTurn();
+    this.#focusFirstItem();
+  }
+
+  /** Render cached rows immediately. Keep the focused model when new choices arrive. */
+  async refreshWhileOpen(refresh: () => Promise<boolean>, rows: () => MenuRow[]): Promise<void> {
+    const changed = await refresh();
+    if (this.signal.aborted || !this.#anchor.isConnected) return;
+
+    if (changed) {
+      const focused = this.#enabledItems().find((item) => item === this.#document.activeElement)?.dataset.value;
+      const scroll = this.root.scrollTop;
+      this.root.replaceChildren(...rows().map((row) => this.#createRow(row)));
+      this.#position();
+      this.root.scrollTop = scroll;
+
+      if (focused) {
+        const items = this.#enabledItems();
+        (items.find((item) => item.dataset.value === focused) ?? items[0])?.focus({ preventScroll: true });
+      }
+    }
+
+    this.#refreshTimer = setTimeout(() => void this.refreshWhileOpen(refresh, rows), MODEL_REFRESH_MS);
+  }
+
+  override destroy(): void {
+    clearTimeout(this.#refreshTimer);
+    super.destroy();
+    this.root.remove();
+    this.#anchor.classList.remove(POPUP_MENU_CLASS.anchorOpen);
+  }
+
+  close(): void {
+    this.destroy();
+    this.#onClosed();
+  }
+
+  #createRow(row: MenuRow): HTMLElement {
+    if (row.kind === 'group') {
+      return createElement(this.#document, 'div', {
+        className: POPUP_MENU_CLASS.group,
+        text: row.label,
+      });
+    }
+
+    return this.#createItem(row);
+  }
+
+  #createItem(row: Extract<MenuRow, { kind: 'item' }>): HTMLButtonElement {
+    const label = createElement(this.#document, 'span', { className: POPUP_MENU_CLASS.label, text: row.label });
+    const switchIndicator = row.toggle
+      ? createElement(this.#document, 'span', { className: POPUP_MENU_CLASS.switch })
+      : null;
+    const checkMark =
+      !row.toggle && row.on
+        ? createElement(this.#document, 'span', { className: POPUP_MENU_CLASS.check, text: POPUP_MENU_TEXT.check })
+        : null;
+    const button = createElement(this.#document, 'button', {
+      className: POPUP_MENU_CLASS.item,
+      title: row.title === '' ? undefined : row.title,
+      dataset: row.value === undefined ? undefined : { value: row.value },
+      attributes: {
+        [DOM_ATTRIBUTE.type]: 'button',
+        [DOM_ATTRIBUTE.role]: row.toggle ? POPUP_MENU_ROLE.checkbox : POPUP_MENU_ROLE.item,
+        [POPUP_MENU_ATTRIBUTE.item]: true,
+      },
+      children: [row.name ? icon(this.#document, row.name) : null, label, switchIndicator, checkMark],
+    });
+    button.disabled = row.disabled === true;
+    if (switchIndicator) this.#bindToggle(button, switchIndicator, row);
+    else this.#bindPick(button, row);
+
+    return button;
+  }
+
+  #bindToggle(button: HTMLButtonElement, indicator: HTMLSpanElement, row: Extract<MenuRow, { kind: 'item' }>): void {
+    let isOn = row.on === true;
+
+    const show = (): void => {
+      indicator.classList.toggle(POPUP_MENU_CLASS.switchOn, isOn);
+      setAttributes(button, { [DOM_ATTRIBUTE.ariaChecked]: String(isOn) });
+    };
+
+    show();
+    button.addEventListener(
+      'click',
+      () => {
+        isOn = !isOn;
+        show();
+        row.pick();
+      },
+      { signal: this.signal },
+    );
+  }
+
+  #bindPick(button: HTMLButtonElement, row: Extract<MenuRow, { kind: 'item' }>): void {
+    button.addEventListener(
+      'click',
+      () => {
+        this.close();
+        row.pick();
+      },
+      { signal: this.signal },
+    );
+  }
+
+  #handleKeydown(event: KeyboardEvent): void {
+    if (event.key === POPUP_MENU_KEY.forward || event.key === POPUP_MENU_KEY.backward) {
+      const items = this.#enabledItems();
+      const activeIndex = items.findIndex((item) => item === this.#document.activeElement);
+      const targetIndex = rovingTargetIndex(event.key, {
+        currentIndex: activeIndex,
+        count: items.length,
+        axis: 'vertical',
+      });
       event.preventDefault();
-      items[(activeIndex + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
-    } else if (event.key === 'Escape') {
+      if (targetIndex !== null) items[targetIndex]?.focus();
+
+      return;
+    }
+
+    if (event.key === POPUP_MENU_KEY.close) {
       // Only the menu: a settings window under it stays open.
       event.preventDefault();
       event.stopPropagation();
-      close();
-      anchor.focus();
-    } else if (event.key === 'Tab') {
-      close();
+      this.close();
+      this.#anchor.focus();
+    } else if (event.key === POPUP_MENU_KEY.leave) {
+      this.close();
     }
-  });
+  }
 
-  host.appendChild(menu);
-  anchor.classList.add('lsai-open');
-  const base = host.getBoundingClientRect();
-  const anchorBounds = anchor.getBoundingClientRect();
-  const gap = 6;
-  menu.style.maxHeight = `${Math.max(anchorBounds.top - base.top, base.bottom - anchorBounds.bottom) - gap * 2}px`;
-  // Not getBoundingClientRect: it opens with an animation, and that would measure it mid-way.
-  const size = { width: menu.offsetWidth, height: menu.offsetHeight };
-  // Above its button, as there's more room there; below if it doesn't fit.
-  const spaceAbove = anchorBounds.top - base.top - size.height - gap;
-  const top = spaceAbove >= gap ? spaceAbove : anchorBounds.bottom - base.top + gap;
-  const left = Math.max(gap, Math.min(anchorBounds.left - base.left, base.width - size.width - gap));
-  menu.style.top = `${top}px`;
-  menu.style.left = `${left}px`;
-  closeOpen = close;
-  // Next turn, or the press that opened it would count as outside.
-  setTimeout(() => {
-    if (closeOpen === close) doc.addEventListener('pointerdown', outside, true);
-  }, 0);
-  (menu.querySelector<HTMLButtonElement>('.lsai-pop-item:not(:disabled)') as HTMLElement | null)?.focus({ preventScroll: true });
+  #enabledItems(): HTMLButtonElement[] {
+    return [...this.root.querySelectorAll<HTMLButtonElement>(POPUP_MENU_SELECTOR.enabledItem)];
+  }
+
+  #listenOutsideOnNextTurn(): void {
+    // The press that opened the menu must not count as outside it.
+    setTimeout(() => {
+      if (!this.signal.aborted) {
+        this.#document.addEventListener('pointerdown', (event) => this.#handleOutsidePointer(event), {
+          capture: true,
+          signal: this.signal,
+        });
+      }
+    }, POPUP_MENU_LAYOUT.outsideListenerDelayMs);
+  }
+
+  #handleOutsidePointer(event: PointerEvent): void {
+    const target = event.target;
+    if (!isNode(target)) return;
+    if (!this.root.contains(target) && !this.#anchor.contains(target)) this.close();
+  }
+
+  #position(): void {
+    const hostBounds = this.#host.getBoundingClientRect();
+    const anchorBounds = this.#anchor.getBoundingClientRect();
+    this.root.style.maxHeight = `${anchoredOverlayMaximumHeight({ hostBounds, anchorBounds })}px`;
+    // Not getBoundingClientRect: the opening animation would measure mid-way through it.
+    const { top, left } = anchoredOverlayPosition({
+      hostBounds,
+      anchorBounds,
+      overlaySize: { width: this.root.offsetWidth, height: this.root.offsetHeight },
+    });
+    this.root.style.top = `${top}px`;
+    this.root.style.left = `${left}px`;
+  }
+
+  #focusFirstItem(): void {
+    this.#enabledItems()[0]?.focus({ preventScroll: true });
+  }
 }
 
-/** A button that shows what's picked and opens a list of the rest. `prefix` stays in front of the label. */
-export function picker(doc: Document, cls: string, title: string, rows: () => MenuRow[], prefix = ''): Picker {
-  const root = doc.createElement('button');
-  root.type = 'button';
-  root.className = cls;
-  root.title = title;
-  root.setAttribute('aria-haspopup', 'menu');
-  const text = doc.createElement('span');
-  if (prefix) {
-    const key = doc.createElement('span');
-    key.className = 'lsai-pick-key';
-    key.textContent = prefix;
-    root.appendChild(key);
-  }
-  root.append(text, icon(doc, 'chevron', 14));
+export function openMenu(anchor: HTMLElement, rows: MenuRow[], live?: Pick<PickerOptions, 'refresh' | 'rows'>): void {
+  const wasOpen = anchor.classList.contains(POPUP_MENU_CLASS.anchorOpen);
+  closeOpen?.();
+  // A second click on the button closes it.
+  if (wasOpen) return;
+
+  const host = anchor.closest<HTMLElement>(PANEL_ROOT_SELECTOR);
+  if (!host) return;
+
+  const menu = new PopupMenu({ anchor, host, rows, onClosed: () => (closeOpen = null) });
+  const close = (): void => menu.close();
+  menu.mount();
+  closeOpen = close;
+  if (live?.refresh) void menu.refreshWhileOpen(live.refresh, live.rows);
+}
+
+export type PickerOptions = {
+  className: string;
+  title: string;
+  rows: () => MenuRow[];
+  refresh?: () => Promise<boolean>;
+  /** Stays in front of the label. */
+  prefix?: string;
+};
+
+/** A button that shows what's picked and opens a list of the rest. */
+export function picker(doc: Document, { className, title, rows, refresh, prefix = '' }: PickerOptions): Picker {
+  const text = createElement(doc, 'span');
+  const key = prefix ? createElement(doc, 'span', { className: POPUP_MENU_CLASS.pickerKey, text: prefix }) : null;
+  const root = createElement(doc, 'button', {
+    className,
+    title,
+    attributes: {
+      [DOM_ATTRIBUTE.type]: 'button',
+      [DOM_ATTRIBUTE.ariaHasPopup]: POPUP_MENU_ROLE.menu,
+    },
+    children: [key, text, icon(doc, 'chevron', CHEVRON_SIZE_PX)],
+  });
   root.addEventListener('click', (event) => {
     event.preventDefault();
-    openMenu(root, rows());
+    openMenu(root, rows(), { refresh, rows });
   });
   return {
     root,
     set: (label, value) => {
-      text.textContent = label;
+      updateElement(text, { text: label });
       root.dataset.value = value;
     },
   };

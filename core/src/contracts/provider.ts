@@ -1,7 +1,9 @@
+import type { WarningCode } from './warning-codes.ts';
 /** Picker levels shared by provider catalogs in the Companion and future plugin engine. */
 export type Effort = 'auto' | 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
 
 export type ModelInfo = {
+  contextWindowTokens?: number;
   id: string;
   label: string;
   efforts: Effort[];
@@ -27,11 +29,27 @@ export type PlanUsage = {
 export type ProviderEvent<TUsage = Record<string, number>> =
   | { type: 'text.delta'; text: string }
   | { type: 'thinking.delta'; text: string }
-  | { type: 'model.start'; callId: string; operation: 'chat' | 'rag_rerank'; provider: string; model: string; contextTokens?: number; contextWindowTokens?: number }
+  | {
+      type: 'model.start';
+      callId: string;
+      operation: 'chat' | 'rag_rerank';
+      provider: string;
+      model: string;
+      contextTokens?: number;
+      contextWindowTokens?: number;
+    }
   | { type: 'model.first_token'; callId: string }
-  | { type: 'model.end'; callId: string; ok: boolean; usage?: TUsage; contextTokens?: number; contextWindowTokens?: number; error?: string }
+  | {
+      type: 'model.end';
+      callId: string;
+      ok: boolean;
+      usage?: TUsage;
+      contextTokens?: number;
+      contextWindowTokens?: number;
+      error?: string;
+    }
   | { type: 'tool.start'; callId: string; name: string; label: string }
   | { type: 'tool.end'; callId: string; ok: boolean; summary: string; hiddenCount?: number }
-  | { type: 'notice'; message: string }
+  | { type: 'notice'; message: string; code?: WarningCode }
   | { type: 'status'; text: string }
   | ({ type: 'plan.usage' } & PlanUsage);

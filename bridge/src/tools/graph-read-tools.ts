@@ -1,24 +1,19 @@
+import { log } from '../observability/bridge-logger/index.ts';
+import { measurements, workerSummary } from './logseq-cli/diagnostics.ts';
 import { GraphError } from '../../../core/src/graph/graph-query.ts';
 
 /** Compatibility exports while browser-safe graph read tools move into core. */
 export { readTools, tagSuffix, valueText } from '../../../core/src/tools/graph-read-tools.ts';
 export type { PropertyMode, ReadToolDeps } from '../../../core/src/tools/graph-read-contracts.ts';
 
-/**
- * Refuses graph access unless the configured graph is served by the Logseq app.
- * Otherwise any CLI call would start a background CLI worker for that graph.
- */
-/**
- * Follows the graph Logseq has open, so switching graphs in the app moves the bridge too.
- * config.json's "graph" is only where it starts. Only the app's own worker counts: for a closed
- * graph the CLI would start one of its own. A read that races a switch can still cause that, so a
- * CLI worker on a graph the bridge has used gets stopped at the next look. With two windows on
- * different graphs it stays on the one it's on, until that closes.
- */
+const DEFAULT_TTL_MS = 10_000;
+
+// Desktop servers guide graph switching. Reads can also use an existing CLI worker
+// or start one for the selected database when the desktop worker is absent.
 export type GraphGuardPort = {
   readonly graph: string | null;
   onMove(listener: (graph: string) => void): void;
-  ensure(): Promise<void>;
+  ensureGraphOpen(): Promise<void>;
   selectOpenGraph(graph: string): Promise<void>;
   refresh(): Promise<void>;
 };
@@ -29,15 +24,19 @@ export class GraphGuard implements GraphGuardPort {
   #serverList: () => Promise<{ ok: boolean; json: unknown }>;
   #okUntil = 0;
   #moved: ((graph: string) => void)[] = [];
-  #used: Set<string>;
-  #stopWorker: ((graph: string) => Promise<unknown>) | undefined;
+  readonly #registered?: (name: string) => Promise<boolean>;
+  #pinned = false;
 
-  constructor(options: { graph: string | null; serverList: () => Promise<{ ok: boolean; json: unknown }>; ttlMs?: number; stopWorker?: (graph: string) => Promise<unknown> }) {
+  constructor(options: {
+    graph: string | null;
+    serverList: () => Promise<{ ok: boolean; json: unknown }>;
+    ttlMs?: number;
+    registered?: (name: string) => Promise<boolean>;
+  }) {
     this.#graph = options.graph;
     this.#serverList = options.serverList;
-    this.ttlMs = options.ttlMs ?? 10_000;
-    this.#used = new Set(options.graph === null ? [] : [options.graph]);
-    this.#stopWorker = options.stopWorker;
+    this.ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
+    this.#registered = options.registered;
   }
 
   get graph(): string | null {
@@ -48,47 +47,61 @@ export class GraphGuard implements GraphGuardPort {
     this.#moved.push(listener);
   }
 
-  async #openGraphNames(): Promise<{ ok: boolean; names: string[] }> {
-    const serverListResult = await this.#serverList();
-    const serverData = (serverListResult.json as { data?: { servers?: unknown } } | null)?.data?.servers;
-    const servers = (Array.isArray(serverData) ? serverData : []) as { graph?: unknown; 'owner-source'?: unknown }[];
-    for (const server of servers) {
-      if (server['owner-source'] === 'cli' && typeof server.graph === 'string' && this.#used.has(server.graph)) await this.#stopWorker?.(server.graph).catch(() => undefined);
+  async #servers(target: string) {
+    const result = await this.#serverList().catch(() => null);
+    const data = (result?.json as { data?: { servers?: unknown } } | undefined)?.data?.servers;
+    const servers: { graph: string; 'owner-source'?: string }[] =
+      result?.ok && Array.isArray(data) ? data.filter((s) => typeof s?.graph === 'string' && s.graph.trim()) : [];
+    if (!servers.some((s) => s.graph === target)) {
+      const details = result ? measurements(result) : 'server-list-exception';
+      log.warn(`Graph discovery · selected worker absent · ${details} ${workerSummary(result?.json)}`);
     }
     return {
-      ok: serverListResult.ok,
-      names: servers.filter((server) => server['owner-source'] === 'electron' && typeof server.graph === 'string').map((server) => server.graph as string),
+      desktop: servers.filter((s) => s['owner-source'] === 'electron').map((s) => s.graph),
+      all: servers.map((s) => s.graph),
     };
+  }
+
+  async #requireKnown(graph: string, servers: string[]) {
+    if (servers.includes(graph) || (await this.#registered?.(graph))) return;
+    log.warn('Graph selection · graph-unavailable');
+    throw new GraphError(
+      'graph-unavailable',
+      'Logseq could not find the selected database. Check the graph name and CLI access.',
+    );
   }
 
   #moveTo(graph: string): void {
     if (this.#graph === graph) return;
+
     this.#graph = graph;
-    this.#used.add(graph);
     for (const listener of this.#moved) listener(graph);
   }
 
-  async ensure(): Promise<void> {
-    if (this.#graph === null) throw new GraphError('no-graph', 'Set "graph" in config.json (use your sandbox graph while testing).');
-    if (Date.now() < this.#okUntil) return;
-    const openGraphs = await this.#openGraphNames();
-    const nextGraph = openGraphs.names[0];
-    if (!openGraphs.ok || nextGraph === undefined) {
-      throw new GraphError('graph-not-open', `Open the graph "${this.#graph}" in Logseq first. The bridge only reads graphs the app has open.`);
+  async ensureGraphOpen(): Promise<void> {
+    if (this.#graph === null) {
+      log.warn('Graph selection · no-graph');
+      throw new GraphError('no-graph', 'Set "graph" in config.json (use your sandbox graph while testing).');
     }
-    if (!openGraphs.names.includes(this.#graph)) this.#moveTo(nextGraph);
+
+    if (Date.now() < this.#okUntil) return;
+
+    const { desktop, all } = await this.#servers(this.#graph);
+    if (desktop.includes(this.#graph)) this.#pinned = false;
+    else if (!this.#pinned && desktop[0]) this.#moveTo(desktop[0]);
+    else await this.#requireKnown(this.#graph, all);
     this.#okUntil = Date.now() + this.ttlMs;
   }
 
-  /**
-   * Pins one plugin-originated request to the exact graph already served by the app. This avoids
-   * choosing an unrelated first server when two Logseq windows/builds are open, and never starts
-   * a CLI-owned graph worker.
-   */
+  /** Exact plugin selection wins even if only another graph has a desktop worker. */
   async selectOpenGraph(graph: string): Promise<void> {
-    if (graph.trim() === '') throw new GraphError('bad-graph', 'invalid active graph');
-    const openGraphs = await this.#openGraphNames();
-    if (!openGraphs.ok || !openGraphs.names.includes(graph)) throw new GraphError('graph-not-open', 'the requested Logseq graph is not open in the app');
+    if (!graph.trim()) {
+      log.warn('Graph selection · bad-graph');
+      throw new GraphError('bad-graph', 'invalid active graph');
+    }
+    const { desktop, all } = await this.#servers(graph);
+    await this.#requireKnown(graph, all);
+    this.#pinned = !desktop.includes(graph);
     this.#moveTo(graph);
     this.#okUntil = Date.now() + this.ttlMs;
   }
@@ -96,6 +109,6 @@ export class GraphGuard implements GraphGuardPort {
   /** Looks now, instead of trusting the last look. */
   async refresh(): Promise<void> {
     this.#okUntil = 0;
-    await this.ensure();
+    await this.ensureGraphOpen();
   }
 }

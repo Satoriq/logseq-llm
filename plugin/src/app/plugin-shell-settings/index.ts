@@ -1,44 +1,58 @@
 import type { SettingSchemaDesc } from '@logseq/libs/dist/LSPlugin';
-import type { PanelSide } from '../../contracts/plugin-contracts';
+import { bridgeServiceHeading, globalSchema } from '../../settings/plugin-settings-schema/index.ts';
+import type { PanelSide, ProviderInfo } from '../../contracts/plugin-contracts';
+import { SHELL_SETTING_TEXT } from './plugin-shell-settings-constants.ts';
 import type { PluginSettings } from './types';
 
 export type { PluginSettings } from './types';
 
+const PANEL_SIZE_PX = { min: 260, max: 2_000, default: 420 } as const;
+
 export const PANEL_SIDES: PanelSide[] = ['right', 'left', 'top', 'bottom'];
 
-/** The shell's own connection and placement settings, before chat/bridge settings are added. */
-export const pluginShellSettings: SettingSchemaDesc[] = [
+const connectionSettings: SettingSchemaDesc[] = [
+  {
+    key: 'bridgeAutoStart',
+    type: 'boolean',
+    default: true,
+    title: 'Start Bridge with Logseq',
+    description:
+      'Start the bundled Bridge when the plugin loads. Turn this off for browser-only use. Login services are managed separately.',
+  },
   {
     key: 'bridgeUrl',
     type: 'string',
     default: 'http://127.0.0.1:47615',
-    title: 'Bridge URL',
-    description: 'Where the local bridge listens. Only http://127.0.0.1:<port> is accepted.',
+    ...SHELL_SETTING_TEXT.bridgeUrl,
   },
   {
     key: 'bridgeToken',
     type: 'string',
     default: '',
-    title: 'Bridge token',
-    description: 'Run the OS-specific setup or repair command from Bridge controls, then paste the token it prints.',
+    ...SHELL_SETTING_TEXT.bridgeToken,
   },
+];
+
+const panelSettings: SettingSchemaDesc[] = [
   {
     key: 'panelSide',
     type: 'enum',
     enumChoices: PANEL_SIDES,
     enumPicker: 'select',
     default: 'right',
-    title: 'Panel side',
-    description: 'Right and left sit next to the page (the page gets narrower). Top and bottom float over the page.',
+    ...SHELL_SETTING_TEXT.panelSide,
   },
   {
     key: 'panelSize',
     type: 'number',
     default: 420,
-    title: 'Panel size (px)',
-    description: 'Width for right/left, height for top/bottom. You can also drag the panel edge.',
+    ...SHELL_SETTING_TEXT.panelSize,
   },
 ];
+
+export function pluginSettingsSchema(providers: ProviderInfo[]): SettingSchemaDesc[] {
+  return [bridgeServiceHeading(), ...connectionSettings, ...globalSchema(providers, panelSettings)];
+}
 
 export function readPluginSettings(rawSettings: unknown): PluginSettings {
   return (rawSettings ?? {}) as PluginSettings;
@@ -51,5 +65,6 @@ export function panelSideFromSettings(settings: PluginSettings): PanelSide {
 
 export function panelSizeFromSettings(settings: PluginSettings): number {
   const panelSize = Number(settings.panelSize);
-  return Number.isFinite(panelSize) && panelSize >= 260 && panelSize <= 2000 ? Math.round(panelSize) : 420;
+  const isUsable = Number.isFinite(panelSize) && panelSize >= PANEL_SIZE_PX.min && panelSize <= PANEL_SIZE_PX.max;
+  return isUsable ? Math.round(panelSize) : PANEL_SIZE_PX.default;
 }

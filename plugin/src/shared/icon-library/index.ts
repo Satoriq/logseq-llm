@@ -1,4 +1,9 @@
+import { createSvgElement, SVG_ATTRIBUTE } from '../dom/svg.ts';
 import type { IconName } from './types';
+
+const ICON_VIEW_BOX = '0 0 24 24';
+const ICON_DEFAULT_SIZE_PX = 16;
+const ICON_STROKE_WIDTH = 1.8;
 
 export type { IconName } from './types';
 
@@ -16,7 +21,8 @@ const PATHS = {
   up: 'M12 19V5M6 11l6-6 6 6',
   stop: 'M7 7h10v10H7z',
   page: 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5',
-  globe: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.7-3.8-9s1.3-6.4 3.8-9z',
+  globe:
+    'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.7-3.8-9s1.3-6.4 3.8-9z',
   save: 'M12 4v11M7 11l5 5 5-5M5 20h14',
   bolt: 'M13 3 5 13.5h6L10 21l8-10.5h-6z',
   gauge: 'M12 14l3.5-3.5M4.5 18a9 9 0 1 1 15 0',
@@ -26,22 +32,23 @@ const PATHS = {
   list: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01',
   pencil: 'M4 20l1-4L16 5a2 2 0 0 1 3 3L8 19zM14 7l3 3',
   trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
+  mic: 'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM19 11a7 7 0 0 1-14 0M12 18v3M8 21h8',
 } as const satisfies Record<IconName, string>;
 
-export function icon(doc: Document, name: IconName, size = 16): SVGSVGElement {
-  const ns = 'http://www.w3.org/2000/svg';
-  const svg = doc.createElementNS(ns, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('width', String(size));
-  svg.setAttribute('height', String(size));
-  svg.setAttribute('fill', 'none');
-  svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '1.8');
-  svg.setAttribute('stroke-linecap', 'round');
-  svg.setAttribute('stroke-linejoin', 'round');
-  svg.setAttribute('aria-hidden', 'true');
-  const path = doc.createElementNS(ns, 'path');
-  path.setAttribute('d', PATHS[name]);
-  svg.appendChild(path);
-  return svg;
+/** A line icon. Decorative: the button or label around it carries the accessible name. */
+export function icon(doc: Document, name: IconName, size: number = ICON_DEFAULT_SIZE_PX): SVGSVGElement {
+  return createSvgElement(doc, 'svg', {
+    attributes: {
+      [SVG_ATTRIBUTE.viewBox]: ICON_VIEW_BOX,
+      [SVG_ATTRIBUTE.width]: size,
+      [SVG_ATTRIBUTE.height]: size,
+      [SVG_ATTRIBUTE.fill]: 'none',
+      [SVG_ATTRIBUTE.stroke]: 'currentColor',
+      [SVG_ATTRIBUTE.strokeWidth]: ICON_STROKE_WIDTH,
+      [SVG_ATTRIBUTE.strokeLinecap]: 'round',
+      [SVG_ATTRIBUTE.strokeLinejoin]: 'round',
+      [SVG_ATTRIBUTE.ariaHidden]: 'true',
+    },
+    children: [createSvgElement(doc, 'path', { attributes: { [SVG_ATTRIBUTE.d]: PATHS[name] } })],
+  });
 }

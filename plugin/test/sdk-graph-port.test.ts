@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { GraphError, PROPERTIES_QUERY } from '../../core/src/graph/graph-query.ts';
 import { normalizeSdkEntity, sdkResultRows, sdkResultTupleCount } from '../../core/src/graph/sdk-result-normalizer.ts';
-import { SDK_DB_SCHEMA_QUERY, SDK_GRAPH_PAGE_SIZE, SDK_LEGACY_SCHEMA_QUERY, SdkGraphPort } from '../src/engine/sdk-graph/index.ts';
+import {
+  SDK_DB_SCHEMA_QUERY,
+  SDK_GRAPH_PAGE_SIZE,
+  SDK_LEGACY_SCHEMA_QUERY,
+  SdkGraphPort,
+} from '../src/engine/sdk-graph/index.ts';
 import type { SdkDatabase } from '../src/engine/sdk-graph/index.ts';
 
 const UUID = '00000000-0000-4000-8000-000000000002';
@@ -87,6 +92,22 @@ class OversizedResultSdkDatabase extends FakeSdkDatabase {
   }
 }
 
+class FailingSdkDatabase extends FakeSdkDatabase {
+  readonly #failedQuery: string;
+  readonly #failure: Error;
+
+  constructor(failedQuery: string, failure: Error) {
+    super();
+    this.#failedQuery = failedQuery;
+    this.#failure = failure;
+  }
+
+  override async datascriptQuery<T = unknown>(query: string, ...inputs: unknown[]): Promise<T> {
+    if (query === this.#failedQuery) throw this.#failure;
+    return super.datascriptQuery<T>(query, ...inputs);
+  }
+}
+
 class PagedIndexSdkDatabase implements SdkDatabase {
   readonly calls: Call[] = [];
   readonly pageIds = Array.from({ length: SDK_GRAPH_PAGE_SIZE + 23 }, (_, index) => index + 1);
@@ -120,7 +141,9 @@ test('SDK result normalization keeps only the fixed graph pull surface', () => {
     [PROPERTY]: 3,
     'block/parent': { 'db/id': 6, 'block/title': 'Parent' },
   });
-  assert.deepEqual(sdkResultRows([[{ id: 8, title: 'Safe', content: 'not copied' }]]), [{ 'db/id': 8, 'block/title': 'Safe' }]);
+  assert.deepEqual(sdkResultRows([[{ id: 8, title: 'Safe', content: 'not copied' }]]), [
+    { 'db/id': 8, 'block/title': 'Safe' },
+  ]);
   assert.equal(sdkResultTupleCount({ data: { result: [[1], [2]] } }), 2);
 });
 
@@ -148,7 +171,10 @@ test('SDK graph reads bind text, validate UUIDs, and normalize host entities bef
   assert.match(uuidCall.query, new RegExp(`#uuid "${UUID}"`));
   assert.deepEqual(uuidCall.inputs, []);
 
-  await assert.rejects(reader.byUuids(['not-a-uuid']), (error: unknown) => error instanceof GraphError && error.code === 'bad-uuid');
+  await assert.rejects(
+    reader.byUuids(['not-a-uuid']),
+    (error: unknown) => error instanceof GraphError && error.code === 'bad-uuid',
+  );
 });
 
 test('SDK graph reads enforce result safety caps without unsupported Datalog limit syntax', async () => {
@@ -162,22 +188,65 @@ test('SDK graph reads enforce result safety caps without unsupported Datalog lim
 
 test('SDK graph reads fail closed when the host returns more than the requested result cap', async () => {
   const reader = new SdkGraphPort({ db: new OversizedResultSdkDatabase(), graph: 'AI Sandbox' });
-  await assert.rejects(reader.backlinks(1, 2), (error: unknown) => error instanceof GraphError && error.code === 'result-limit');
+  await assert.rejects(
+    reader.backlinks(1, 2),
+    (error: unknown) => error instanceof GraphError && error.code === 'result-limit',
+  );
+});
+
+test('SDK query boundaries translate host failures while schema probes keep their existing SDK error boundary', async () => {
+  const readFailure = new SdkGraphPort({
+    db: new FailingSdkDatabase(PROPERTIES_QUERY, new Error('host read failed')),
+    graph: 'AI Sandbox',
+  });
+  await assert.rejects(
+    readFailure.properties(),
+    (error: unknown) => error instanceof GraphError && error.code === 'sdk' && error.message === 'host read failed',
+  );
+
+  const schemaFailure = new SdkGraphPort({
+    db: new FailingSdkDatabase(SDK_DB_SCHEMA_QUERY, new GraphError('result-limit', 'schema probe failed')),
+    graph: 'AI Sandbox',
+  });
+  await assert.rejects(
+    schemaFailure.schema(),
+    (error: unknown) => error instanceof GraphError && error.code === 'sdk' && error.message === 'schema probe failed',
+  );
 });
 
 test('native indexing pages through the DB response cap instead of rejecting a normal-sized graph', async () => {
   const db = new PagedIndexSdkDatabase();
   const reader = new SdkGraphPort({ db, graph: 'AI Sandbox' });
   assert.deepEqual(await reader.indexPageIdsComplete(), db.pageIds);
-  assert.ok(db.calls.filter((call) => call.query.includes('[(> ?p ?lower)]')).length > 1, 'the oversized first range was split');
+  assert.ok(
+    db.calls.filter((call) => call.query.includes('[(> ?p ?lower)]')).length > 1,
+    'the oversized first range was split',
+  );
 });
 
 test('legacy Logseq schema is reported as unavailable without reading block content', async () => {
   const db = new LegacySdkDatabase();
   const reader = new SdkGraphPort({ db, graph: 'Legacy graph' });
-  assert.deepEqual(await reader.readiness(), { graph: 'Legacy graph', properties: 0, schema: 'legacy', supported: false });
-  await assert.rejects(reader.properties(), (error: unknown) => error instanceof GraphError && error.code === 'unsupported-schema');
-  await assert.rejects(reader.backlinks(1, 1), (error: unknown) => error instanceof GraphError && error.code === 'unsupported-schema');
-  assert.equal(db.calls.some((call) => call.query === PROPERTIES_QUERY), false);
-  assert.equal(db.calls.some((call) => call.query.includes(':block/refs ?p')), false);
+  assert.deepEqual(await reader.readiness(), {
+    graph: 'Legacy graph',
+    properties: 0,
+    schema: 'legacy',
+    supported: false,
+  });
+  await assert.rejects(
+    reader.properties(),
+    (error: unknown) => error instanceof GraphError && error.code === 'unsupported-schema',
+  );
+  await assert.rejects(
+    reader.backlinks(1, 1),
+    (error: unknown) => error instanceof GraphError && error.code === 'unsupported-schema',
+  );
+  assert.equal(
+    db.calls.some((call) => call.query === PROPERTIES_QUERY),
+    false,
+  );
+  assert.equal(
+    db.calls.some((call) => call.query.includes(':block/refs ?p')),
+    false,
+  );
 });

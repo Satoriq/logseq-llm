@@ -1,11 +1,24 @@
 import assert from 'node:assert/strict';
+import { isEventType } from '../../core/src/contracts/bridge-events.ts';
 import { mkdtemp, readFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { bearerFrom, loadOrCreateTokens, rotateTokens, scopeForToken, tokenEquals } from '../src/security/token-authentication/index.ts';
+import {
+  bearerFrom,
+  loadOrCreateTokens,
+  rotateTokens,
+  scopeForToken,
+  tokenEquals,
+} from '../src/security/token-authentication/index.ts';
 import { graphNamesFromList } from '../src/application/bridge-runtime/index.ts';
-import { dataPaths, defaultConfig, ensureDataDirs, loadConfig, mergeConfig } from '../src/configuration/bridge-configuration/index.ts';
+import {
+  dataPaths,
+  defaultConfig,
+  ensureDataDirs,
+  loadConfig,
+  mergeConfig,
+} from '../src/configuration/bridge-configuration/index.ts';
 import { EventLog } from '../src/chats/chat-event-log/index.ts';
 
 async function tempPaths() {
@@ -19,7 +32,7 @@ test('tokens: constant-time compare and bearer parsing', () => {
   assert.equal(tokenEquals('a'.repeat(43), 'a'.repeat(43)), true);
   assert.equal(tokenEquals('a'.repeat(43), 'b'.repeat(43)), false);
   assert.equal(tokenEquals('short', 'a'.repeat(43)), false);
-  assert.equal(bearerFrom('Bearer ' + 'x'.repeat(43)), 'x'.repeat(43));
+  assert.equal(bearerFrom(`Bearer ${'x'.repeat(43)}`), 'x'.repeat(43));
   assert.equal(bearerFrom('Basic abc'), null);
   assert.equal(bearerFrom('Bearer has spaces in it'), null);
   assert.equal(bearerFrom(undefined), null);
@@ -52,14 +65,24 @@ test('config: defaults are written on first load, unknown keys refused', async (
   assert.throws(() => mergeConfig(defaultConfig(), { port: 80 }), /port/);
   assert.throws(() => mergeConfig(defaultConfig(), { policy: { block: [] } }), /policy key/);
   assert.throws(() => mergeConfig(defaultConfig(), { autoApply: { 'AI Sandbox': 'everything' } }), /autoApply/);
-  assert.deepEqual(mergeConfig(defaultConfig(), { autoApply: { 'AI Sandbox': 'additions' } }).autoApply, { 'AI Sandbox': 'additions' });
-  const merged = mergeConfig(defaultConfig(), { graph: 'Sandbox', writeGraphs: ['Sandbox'], logseqBin: '~/bin/logseq' });
+  assert.deepEqual(mergeConfig(defaultConfig(), { autoApply: { 'AI Sandbox': 'additions' } }).autoApply, {
+    'AI Sandbox': 'additions',
+  });
+  const merged = mergeConfig(defaultConfig(), {
+    graph: 'Sandbox',
+    writeGraphs: ['Sandbox'],
+    logseqBin: '~/bin/logseq',
+  });
   assert.equal(merged.graph, 'Sandbox');
   assert.ok(merged.logseqBin.endsWith('/bin/logseq') && !merged.logseqBin.startsWith('~'));
 });
 
 test('graph list parsing keeps every graph and drops the current marker and count', () => {
-  assert.deepEqual(graphNamesFromList('  AI Sandbox\n* Logseq DB\n  archive\nCount: 3\n'), ['AI Sandbox', 'Logseq DB', 'archive']);
+  assert.deepEqual(graphNamesFromList('  AI Sandbox\n* Logseq DB\n  archive\nCount: 3\n'), [
+    'AI Sandbox',
+    'Logseq DB',
+    'archive',
+  ]);
 });
 
 test('data dirs are owner-only', async () => {
@@ -71,16 +94,23 @@ test('data dirs are owner-only', async () => {
 
 test('event log: sequence, since, gap, wait', async () => {
   const log = new EventLog('epoch-1', 3);
-  log.append('a');
-  log.append('b');
-  assert.deepEqual(log.since(0).events.map((e) => e.type), ['a', 'b']);
+  const note = (message: string): unknown => log.append('notice', { message });
+  note('a');
+  note('b');
+  assert.deepEqual(
+    log
+      .since(0)
+      .events.filter(isEventType('notice'))
+      .map((e) => e.data.message),
+    ['a', 'b'],
+  );
   assert.equal(log.since(1).events.length, 1);
-  log.append('c');
-  log.append('d'); // 'a' (seq 1) is dropped
+  note('c');
+  note('d'); // 'a' (seq 1) is dropped
   assert.equal(log.since(0).gap, true);
   assert.equal(log.since(1).gap, false);
   const waiting = log.waitForNew(4, 2000);
-  setTimeout(() => log.append('e'), 10);
+  setTimeout(() => note('e'), 10);
   const t0 = Date.now();
   await waiting;
   assert.ok(Date.now() - t0 < 1000);

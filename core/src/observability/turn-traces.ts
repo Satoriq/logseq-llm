@@ -1,3 +1,11 @@
+const SAFE_METADATA_VALUE = /^[a-z0-9_./:-]{1,120}$/iu;
+const SYSTEM_ERROR_CODE = /^[A-Z0-9_]{2,80}$/u;
+const OLLAMA_HTTP_STATUS = /Ollama answered\s+(\d{3})/iu;
+const CONTEXT_LENGTH_ERROR = /(?:input|context).*(?:length|long|exceed)|(?:length|long|exceed).*(?:input|context)/iu;
+const TIMEOUT_ERROR = /\btimeout\b|timed out/iu;
+const CONNECTION_REFUSED_ERROR = /\bECONNREFUSED\b/iu;
+const CANCELLATION_ERROR = /\bcancel(?:led|ed)?\b/iu;
+
 /** A deliberately content-free timing record for one user-visible turn. */
 export type TraceStepKind = 'retrieval' | 'model' | 'tool' | 'approval';
 
@@ -80,28 +88,72 @@ function finiteCount(value: unknown): number | undefined {
 
 function onlyCounts(counts: TraceCounts | undefined): TraceCounts | undefined {
   if (!counts) return undefined;
+
   const safe: TraceCounts = {};
-  for (const key of ['candidates', 'sources', 'chunks', 'dimensions', 'contextTokens', 'contextWindowTokens', 'hidden'] as const) {
+
+  for (const key of [
+    'candidates',
+    'sources',
+    'chunks',
+    'dimensions',
+    'contextTokens',
+    'contextWindowTokens',
+    'hidden',
+  ] as const) {
     const value = finiteCount(counts[key]);
     if (value !== undefined) safe[key] = value;
   }
+
   return Object.keys(safe).length > 0 ? safe : undefined;
 }
 
 function onlyUsage(usage: TraceTokenUsage | undefined): TraceTokenUsage | undefined {
   if (!usage) return undefined;
+
   const safe: TraceTokenUsage = {};
-  for (const key of ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens', 'reasoningTokens'] as const) {
+
+  for (const key of [
+    'inputTokens',
+    'outputTokens',
+    'cacheReadTokens',
+    'cacheWriteTokens',
+    'reasoningTokens',
+  ] as const) {
     const value = finiteCount(usage[key]);
     if (value !== undefined) safe[key] = value;
   }
+
   return Object.keys(safe).length > 0 ? safe : undefined;
 }
 
 function safeIdentifier(value: unknown, fallback: string): string {
   // Provider model identifiers commonly include a namespace slash (for example OpenRouter).
   // The character set remains deliberately narrower than arbitrary human-facing text.
-  return typeof value === 'string' && /^[a-z0-9_./:-]{1,120}$/iu.test(value) ? value : fallback;
+  return typeof value === 'string' && SAFE_METADATA_VALUE.test(value) ? value : fallback;
+}
+
+function codeFromErrorFields(error: unknown): string | null {
+  if (!error || typeof error !== 'object') return null;
+
+  const { code, name } = error as { code?: unknown; name?: unknown };
+  if (typeof code === 'string' && SYSTEM_ERROR_CODE.test(code)) return `system_${code.toLowerCase()}`;
+
+  return name === 'AbortError' ? 'cancelled' : null;
+}
+
+function ollamaErrorCode(message: string): string | null {
+  const status = OLLAMA_HTTP_STATUS.exec(message)?.[1];
+  if (!status) return null;
+
+  return status === '400' && CONTEXT_LENGTH_ERROR.test(message) ? 'ollama_input_too_long' : `ollama_http_${status}`;
+}
+
+function codeFromMessage(message: string): string {
+  if (TIMEOUT_ERROR.test(message)) return 'timeout';
+  if (CONNECTION_REFUSED_ERROR.test(message)) return 'system_econnrefused';
+  if (CANCELLATION_ERROR.test(message)) return 'cancelled';
+
+  return 'internal_error';
 }
 
 /**
@@ -109,35 +161,25 @@ function safeIdentifier(value: unknown, fallback: string): string {
  * compact stable reason, so they cannot become another note-text store.
  */
 export function traceErrorCode(error: unknown): string {
-  if (error && typeof error === 'object') {
-    const code = (error as { code?: unknown }).code;
-    if (typeof code === 'string' && /^[A-Z0-9_]{2,80}$/u.test(code)) return `system_${code.toLowerCase()}`;
-    const name = (error as { name?: unknown }).name;
-    if (name === 'AbortError') return 'cancelled';
-  }
   const message = error instanceof Error ? error.message : '';
-  const status = /Ollama answered\s+(\d{3})/iu.exec(message)?.[1];
-  if (status) {
-    if (status === '400' && /(?:input|context).*(?:length|long|exceed)|(?:length|long|exceed).*(?:input|context)/iu.test(message)) return 'ollama_input_too_long';
-    return `ollama_http_${status}`;
-  }
-  if (/\btimeout\b|timed out/iu.test(message)) return 'timeout';
-  if (/\bECONNREFUSED\b/iu.test(message)) return 'system_econnrefused';
-  if (/\bcancel(?:led|ed)?\b/iu.test(message)) return 'cancelled';
-  return 'internal_error';
+  return codeFromErrorFields(error) ?? ollamaErrorCode(message) ?? codeFromMessage(message);
 }
 
 /** Normalizes provider usage into safe, numeric GenAI-style totals. */
 export function traceUsage(raw: unknown): TraceTokenUsage | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+
   const value = raw as Record<string, unknown>;
+
   const first = (...keys: string[]): number | undefined => {
     for (const key of keys) {
       const result = finiteCount(value[key]);
       if (result !== undefined) return result;
     }
+
     return undefined;
   };
+
   return onlyUsage({
     inputTokens: first('inputTokens', 'input_tokens', 'prompt_eval_count', 'prompt_tokens'),
     outputTokens: first('outputTokens', 'output_tokens', 'eval_count', 'completion_tokens'),
@@ -146,6 +188,94 @@ export function traceUsage(raw: unknown): TraceTokenUsage | undefined {
     reasoningTokens: first('reasoningTokens', 'reasoning_tokens'),
   });
 }
+
+function approvalStepStatus(outcome: unknown): TraceStepEnd['status'] {
+  if (outcome === 'rejected') return 'rejected';
+
+  return outcome === 'failed' ? 'error' : 'ok';
+}
+
+/** The status of a step still running when its turn ended. */
+function unfinishedStepStatus(outcome: string): TraceStepStatus {
+  if (outcome === 'cancelled' || outcome === 'timeout') return 'cancelled';
+
+  return outcome === 'end' ? 'ok' : 'error';
+}
+
+export type TraceableEvent = { type: string; turnId?: string; ts: number; data: Record<string, unknown> };
+
+type EventData = TraceableEvent['data'];
+type EventObserver = {
+  idField: 'callId' | 'id';
+  observe: (recorder: TurnTraceRecorder, id: string, data: EventData) => void;
+};
+
+function contextCounts(data: EventData): TraceCounts {
+  return {
+    contextTokens: finiteCount(data.contextTokens),
+    contextWindowTokens: finiteCount(data.contextWindowTokens),
+  };
+}
+
+function modelStart(id: string, data: EventData): TraceStepStart {
+  return {
+    id: `model:${id}`,
+    kind: 'model',
+    operation: safeIdentifier(data.operation, 'chat'),
+    ...(typeof data.provider === 'string' ? { provider: data.provider } : {}),
+    ...(typeof data.model === 'string' ? { model: data.model } : {}),
+    counts: contextCounts(data),
+  };
+}
+
+function modelEnd(data: EventData): TraceStepEnd {
+  return {
+    status: data.ok === false ? 'error' : 'ok',
+    usage: traceUsage(data.usage),
+    counts: contextCounts(data),
+    ...(typeof data.error === 'string' ? { error: data.error } : {}),
+  };
+}
+
+function toolEnd(data: EventData): TraceStepEnd {
+  return {
+    status: data.ok === false ? 'error' : 'ok',
+    counts: { hidden: finiteCount(data.hiddenCount) },
+    ...(data.ok === false ? { error: 'tool_error' } : {}),
+  };
+}
+
+/** The events that open or close a step, and which of their fields names that step. */
+const EVENT_OBSERVERS: ReadonlyMap<string, EventObserver> = new Map<string, EventObserver>([
+  ['model.start', { idField: 'callId', observe: (recorder, id, data) => recorder.start(modelStart(id, data)) }],
+  ['model.first_token', { idField: 'callId', observe: (recorder, id) => recorder.firstToken(`model:${id}`) }],
+  ['model.end', { idField: 'callId', observe: (recorder, id, data) => recorder.end(`model:${id}`, modelEnd(data)) }],
+  [
+    'tool.start',
+    {
+      idField: 'callId',
+      observe: (recorder, id, data) =>
+        recorder.start({ id: `tool:${id}`, kind: 'tool', operation: safeIdentifier(data.name, 'tool') }),
+    },
+  ],
+  ['tool.end', { idField: 'callId', observe: (recorder, id, data) => recorder.end(`tool:${id}`, toolEnd(data)) }],
+  [
+    'approval.request',
+    {
+      idField: 'id',
+      observe: (recorder, id, data) =>
+        recorder.start({ id: `approval:${id}`, kind: 'approval', operation: safeIdentifier(data.tool, 'approval') }),
+    },
+  ],
+  ['approval.applying', { idField: 'id', observe: (recorder, id) => recorder.end(`approval:${id}`) }],
+  [
+    'approval.resolved',
+    {
+      idField: 'id',
+      observe: (recorder, id, data) => recorder.end(`approval:${id}`, { status: approvalStepStatus(data.outcome) }),
+    },
+  ],
+]);
 
 /**
  * Builds a trace in memory while a turn runs. Its public API accepts only fixed
@@ -174,6 +304,7 @@ export class TurnTraceRecorder {
     const id = safeIdentifier(step.id, `step:${this.#trace.steps.length + 1}`);
     const existing = this.#steps.get(id);
     if (existing && existing.status === 'running') return;
+
     const startedAt = now();
     const counts = onlyCounts(step.counts);
     const record: TurnTraceStep = {
@@ -194,12 +325,14 @@ export class TurnTraceRecorder {
     const safeId = safeIdentifier(id, '');
     const step = this.#steps.get(safeId);
     if (!step || step.status !== 'running') return;
+
     const endedAt = now();
     step.endedAt = endedAt;
     step.durationMs = Math.max(0, endedAt - step.startedAt);
     step.status = end.status ?? 'ok';
     const usage = onlyUsage(end.usage);
     if (usage) step.usage = usage;
+
     const counts = onlyCounts(end.counts);
     if (counts) step.counts = { ...(step.counts ?? {}), ...counts };
     if (end.error) step.error = safeIdentifier(end.error, 'internal_error');
@@ -208,78 +341,31 @@ export class TurnTraceRecorder {
   firstToken(id: string): void {
     const step = this.#steps.get(safeIdentifier(id, ''));
     if (!step || step.kind !== 'model' || step.ttftMs !== undefined) return;
+
     step.ttftMs = Math.max(0, now() - step.startedAt);
   }
 
   /** Events are read field-by-field: their payloads can contain human-facing text. */
-  observe(event: { type: string; turnId?: string; ts: number; data: Record<string, unknown> }): void {
+  observe(event: TraceableEvent): void {
     if (event.turnId !== this.#trace.turnId) return;
-    const callId = safeIdentifier(event.data.callId, '');
-    if (event.type === 'model.start' && callId) {
-      this.start({
-        id: `model:${callId}`,
-        kind: 'model',
-        operation: safeIdentifier(event.data.operation, 'chat'),
-        ...(typeof event.data.provider === 'string' ? { provider: event.data.provider } : {}),
-        ...(typeof event.data.model === 'string' ? { model: event.data.model } : {}),
-        counts: {
-          contextTokens: finiteCount(event.data.contextTokens),
-          contextWindowTokens: finiteCount(event.data.contextWindowTokens),
-        },
-      });
-      return;
-    }
-    if (event.type === 'model.first_token' && callId) {
-      this.firstToken(`model:${callId}`);
-      return;
-    }
-    if (event.type === 'model.end' && callId) {
-      this.end(`model:${callId}`, {
-        status: event.data.ok === false ? 'error' : 'ok',
-        usage: traceUsage(event.data.usage),
-        counts: {
-          contextTokens: finiteCount(event.data.contextTokens),
-          contextWindowTokens: finiteCount(event.data.contextWindowTokens),
-        },
-        ...(typeof event.data.error === 'string' ? { error: event.data.error } : {}),
-      });
-      return;
-    }
-    if (event.type === 'tool.start' && callId) {
-      this.start({ id: `tool:${callId}`, kind: 'tool', operation: safeIdentifier(event.data.name, 'tool') });
-      return;
-    }
-    if (event.type === 'tool.end' && callId) {
-      this.end(`tool:${callId}`, {
-        status: event.data.ok === false ? 'error' : 'ok',
-        counts: { hidden: finiteCount(event.data.hiddenCount) },
-        ...(event.data.ok === false ? { error: 'tool_error' } : {}),
-      });
-      return;
-    }
-    const approvalId = safeIdentifier(event.data.id, '');
-    if (event.type === 'approval.request' && approvalId) {
-      this.start({ id: `approval:${approvalId}`, kind: 'approval', operation: safeIdentifier(event.data.tool, 'approval') });
-      return;
-    }
-    if (event.type === 'approval.applying' && approvalId) {
-      this.end(`approval:${approvalId}`);
-      return;
-    }
-    if (event.type === 'approval.resolved' && approvalId) {
-      this.end(`approval:${approvalId}`, { status: event.data.outcome === 'rejected' ? 'rejected' : event.data.outcome === 'failed' ? 'error' : 'ok' });
-    }
+
+    const observer = EVENT_OBSERVERS.get(event.type);
+    const id = observer ? safeIdentifier(event.data[observer.idField], '') : '';
+    if (observer && id) observer.observe(this, id, event.data);
   }
 
   finish(outcome: string): TurnTrace {
     const endedAt = now();
+
     for (const step of this.#trace.steps) {
       if (step.status !== 'running') continue;
+
       step.endedAt = endedAt;
       step.durationMs = Math.max(0, endedAt - step.startedAt);
-      step.status = outcome === 'cancelled' || outcome === 'timeout' ? 'cancelled' : outcome === 'end' ? 'ok' : 'error';
+      step.status = unfinishedStepStatus(outcome);
       if (step.status === 'error' && !step.error) step.error = 'turn_error';
     }
+
     this.#trace.endedAt = endedAt;
     this.#trace.durationMs = Math.max(0, endedAt - this.#trace.startedAt);
     this.#trace.outcome = safeIdentifier(outcome, 'error');

@@ -1,11 +1,11 @@
+import { BRIDGE_EVENT, isApprovalEvent } from '../../../core/src/contracts/bridge-events.ts';
+import { APPS_CHAT_ID, INBOX_CHAT_ID } from '../../../core/src/contracts/fixed-chats.ts';
 import type { BridgeEvent } from '../contracts/plugin-contracts';
 import { answerPanelRequest } from '../chat/panel-requests/index.ts';
 import type { PanelRequestDeps } from '../chat/panel-requests/index.ts';
 import type { BridgeClient } from '../transport/bridge-client/index';
 
-/** The Bridge's fixed chats (bridge/src/mcp/client-connections, automation/graph-request-worker). */
-export const APPS_CHAT_ID = '00000000-0000-4000-8000-0000000000a1';
-export const INBOX_CHAT_ID = '00000000-0000-4000-8000-0000000000a3';
+export { APPS_CHAT_ID, INBOX_CHAT_ID };
 
 /** Approval events kept for a panel opened later. */
 const MAX_APP_EVENTS = 300;
@@ -35,22 +35,29 @@ export type BridgeChannelsDeps = {
  * index and rename pages through this window. The Inbox stream keeps the @ai list current.
  */
 export class BridgeChannels {
-  readonly #deps: BridgeChannelsDeps;
+  readonly #dependencies: BridgeChannelsDeps;
   readonly #appEvents: BridgeEvent[] = [];
   #stops: (() => void)[] = [];
 
-  constructor(deps: BridgeChannelsDeps) {
-    this.#deps = deps;
+  constructor(dependencies: BridgeChannelsDeps) {
+    this.#dependencies = dependencies;
   }
 
   /** (Re)connects both channels, for a new Bridge URL or token. */
   start(): void {
     this.stop();
-    const bridge = this.#deps.bridge();
+    const bridge = this.#dependencies.bridge();
     if (!bridge) return;
+
     this.#stops = [
-      bridge.subscribe(APPS_CHAT_ID, 0, (event) => this.#onApp(bridge, event), () => undefined),
-      bridge.subscribe(INBOX_CHAT_ID, 0, (event) => this.#onInbox(event), () => undefined),
+      bridge.subscribe(APPS_CHAT_ID, 0, {
+        onEvent: (event) => this.#onApp(bridge, event),
+        onState: () => undefined,
+      }),
+      bridge.subscribe(INBOX_CHAT_ID, 0, {
+        onEvent: (event) => this.#onInbox(event),
+        onState: () => undefined,
+      }),
     ];
   }
 
@@ -65,23 +72,32 @@ export class BridgeChannels {
     for (const event of this.#appEvents) panel.appEvent(event);
   }
 
-  #fresh(event: BridgeEvent): boolean {
-    return (this.#deps.now?.() ?? Date.now()) - event.ts < FRESH_CARD_MS;
+  #isFresh(event: BridgeEvent): boolean {
+    return (this.#dependencies.now?.() ?? Date.now()) - event.ts < FRESH_CARD_MS;
   }
 
   #onApp(bridge: ChannelBridge, event: BridgeEvent): void {
-    if (answerPanelRequest(event, { ...this.#deps.requests, bridge })) return;
-    if (!event.type.startsWith('approval.')) return;
+    if (answerPanelRequest(event, { ...this.#dependencies.requests, bridge })) return;
+    if (!isApprovalEvent(event)) return;
+
     this.#appEvents.push(event);
     if (this.#appEvents.length > MAX_APP_EVENTS) this.#appEvents.shift();
-    this.#deps.panel()?.appEvent(event);
+
+    this.#dependencies.panel()?.appEvent(event);
+
     // The backlog replays old cards on every start, and those shouldn't pop the panel open.
-    if (event.type === 'approval.request' && event.data.auto !== true && this.#fresh(event)) this.#deps.open();
+    if (event.type === BRIDGE_EVENT.approvalRequest && event.data.auto !== true && this.#isFresh(event)) {
+      this.#dependencies.open();
+    }
   }
 
   #onInbox(event: BridgeEvent): void {
-    if (event.type !== 'inbox.changed') return;
-    void this.#deps.panel()?.inboxChanged();
-    if ((event.data.state === 'draft' || event.data.state === 'waiting') && this.#fresh(event)) this.#deps.open();
+    if (event.type !== BRIDGE_EVENT.inboxChanged) return;
+
+    void this.#dependencies.panel()?.inboxChanged();
+
+    if ((event.data.state === 'draft' || event.data.state === 'waiting') && this.#isFresh(event)) {
+      this.#dependencies.open();
+    }
   }
 }

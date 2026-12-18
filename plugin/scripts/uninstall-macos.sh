@@ -9,4 +9,4 @@ uid="$(id -u)"
 
 launchctl bootout "gui/${uid}/${label}" >/dev/null 2>&1 || true
 rm -f -- "$plist"
-printf '%s\n' 'Removed the Logseq AI Bridge login service. Local data and the downloaded Node runtime were kept.'
+printf '%s\n' 'Removed the Logseq AI Bridge login service. Local data was kept.'

@@ -6,7 +6,8 @@ import { test } from 'node:test';
 import { AuditLog } from '../src/observability/audit-log/index.ts';
 import { ChatStore, messageText } from '../src/chats/chat-store/index.ts';
 import type { Locality } from '../src/chats/chat-store/index.ts';
-import { TurnError, TurnRunner } from '../src/chats/turn-runner/index.ts';
+import type { TurnError } from '../src/chats/turn-runner/index.ts';
+import { TurnRunner } from '../src/chats/turn-runner/index.ts';
 import type { Provider, TurnRequest } from '../src/providers/provider-types.ts';
 
 async function setup() {
@@ -29,10 +30,17 @@ async function setup() {
       return { stopReason: 'end' };
     },
   });
-  const turns = new TurnRunner({ store, providers: [fake('claude', 'cloud'), fake('gpt', 'cloud'), fake('ollama', 'local')], audit: new AuditLog(audit), epoch: 'e' });
+  const turns = new TurnRunner({
+    store,
+    providers: [fake('claude', 'cloud'), fake('gpt', 'cloud'), fake('ollama', 'local')],
+    audit: new AuditLog(audit),
+    epoch: 'e',
+  });
   const chat = await store.create('t');
   const say = async (text: string, providerId: string): Promise<void> => {
-    await (await turns.start(chat.id, { text, providerId, model: 'm', effort: 'auto', contextUuids: [] })).done;
+    await (
+      await turns.start(chat.id, { text, providerId, model: 'm', effort: 'auto', contextUuids: [] })
+    ).done;
   };
   return { turns, chat, say, seen, shared, audit, store, release: () => release?.() };
 }
@@ -88,12 +96,20 @@ test('no: it stays hidden, and you are not asked again until there is something 
   assert.equal(again.unseen, 4, 'a yes now would cover the earlier part too, so the count includes it');
 });
 
-test('an old chat with the model you\'re on asks nothing, and says nothing about private notes', async () => {
+test("an old chat with the model you're on asks nothing, and says nothing about private notes", async () => {
   const { turns, chat, store } = await setup();
   await store.append(chat.id, { role: 'user', parts: [{ type: 'text', text: 'old' }], meta: { turnId: 't1' } });
-  await store.append(chat.id, { role: 'assistant', parts: [{ type: 'text', text: 'old reply' }], meta: { turnId: 't1', provider: 'claude', locality: 'cloud' } });
+  await store.append(chat.id, {
+    role: 'assistant',
+    parts: [{ type: 'text', text: 'old reply' }],
+    meta: { turnId: 't1', provider: 'claude', locality: 'cloud' },
+  });
   assert.deepEqual(await turns.shareState(chat.id, 'claude'), { ask: false, unseen: 0, local: false });
-  assert.deepEqual(await turns.shareState(chat.id, 'gpt'), { ask: true, unseen: 2, local: false }, 'it was a cloud chat, so no warning about local text');
+  assert.deepEqual(
+    await turns.shareState(chat.id, 'gpt'),
+    { ask: true, unseen: 2, local: false },
+    'it was a cloud chat, so no warning about local text',
+  );
 });
 
 test('no answer at all means not shared', async () => {
@@ -104,9 +120,15 @@ test('no answer at all means not shared', async () => {
   void chat;
 });
 
-test('an answer can\'t land in the middle of a reply', async () => {
+test("an answer can't land in the middle of a reply", async () => {
   const { turns, chat, release } = await setup();
-  const { done } = await turns.start(chat.id, { text: 'hold', providerId: 'ollama', model: 'm', effort: 'auto', contextUuids: [] });
+  const { done } = await turns.start(chat.id, {
+    text: 'hold',
+    providerId: 'ollama',
+    model: 'm',
+    effort: 'auto',
+    contextUuids: [],
+  });
   await new Promise((r) => setTimeout(r, 20));
   await assert.rejects(turns.share(chat.id, 'claude', true), (e: TurnError) => e.status === 409);
   release();
@@ -121,21 +143,54 @@ test('an unknown provider is refused, and the audit log holds the answer but no 
   await turns.share(chat.id, 'gpt', false);
   const log = await readFile(audit, 'utf8');
   assert.ok(!log.includes('very private'));
-  const answers = log.trim().split('\n').map((l) => JSON.parse(l)).filter((l) => l.kind === 'consent');
-  assert.deepEqual(answers.map((a) => [a.provider, a.outcome]), [['claude', 'shared 2 messages'], ['gpt', 'not shared']]);
+  const answers = log
+    .trim()
+    .split('\n')
+    .map((l) => JSON.parse(l))
+    .filter((l) => l.kind === 'consent');
+  assert.deepEqual(
+    answers.map((a) => [a.provider, a.outcome]),
+    [
+      ['claude', 'shared 2 messages'],
+      ['gpt', 'not shared'],
+    ],
+  );
 });
 
 test('a chat carried over from browser-local stays local until you share it with a cloud model', async () => {
   const { turns, store, seen } = await setup();
   const imported = await store.create('carried over');
-  for (const [role, text] of [['user', 'what is in my salary notes?'], ['assistant', 'Your #private note says 5,000.']] as const) {
-    await store.append(imported.id, { role, parts: [{ type: 'text', text }], meta: { locality: 'local', provider: 'browser-local' } });
+  for (const [role, text] of [
+    ['user', 'what is in my salary notes?'],
+    ['assistant', 'Your #private note says 5,000.'],
+  ] as const) {
+    await store.append(imported.id, {
+      role,
+      parts: [{ type: 'text', text }],
+      meta: { locality: 'local', provider: 'browser-local' },
+    });
   }
   assert.deepEqual(await turns.shareState(imported.id, 'claude'), { ask: true, unseen: 2, local: true });
   assert.equal((await turns.shareState(imported.id, 'ollama')).ask, false, 'a local Bridge model may see it');
-  await (await turns.start(imported.id, { text: 'go on', providerId: 'claude', model: 'm', effort: 'auto', contextUuids: [] })).done;
+  await (
+    await turns.start(imported.id, {
+      text: 'go on',
+      providerId: 'claude',
+      model: 'm',
+      effort: 'auto',
+      contextUuids: [],
+    })
+  ).done;
   assert.deepEqual(seen.get('claude'), ['go on'], 'without a yes, Claude sees only what was said to it');
   await turns.share(imported.id, 'claude', true);
-  await (await turns.start(imported.id, { text: 'and now?', providerId: 'claude', model: 'm', effort: 'auto', contextUuids: [] })).done;
+  await (
+    await turns.start(imported.id, {
+      text: 'and now?',
+      providerId: 'claude',
+      model: 'm',
+      effort: 'auto',
+      contextUuids: [],
+    })
+  ).done;
   assert.equal(seen.get('claude')?.[1], 'Your #private note says 5,000.', 'after yes, the earlier messages go along');
 });

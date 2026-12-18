@@ -1,6 +1,9 @@
 import type { ServerResponse } from 'node:http';
 
-export function sendJson(response: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
+export function sendJson(
+  response: ServerResponse,
+  { status, body, headers = {} }: { status: number; body: unknown; headers?: Record<string, string> },
+): void {
   const responseBody = JSON.stringify(body);
   response.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
@@ -13,5 +16,6 @@ export function sendJson(response: ServerResponse, status: number, body: unknown
 
 export function corsHeaders(origin: string | undefined): Record<string, string> {
   if (!origin) return {};
+
   return { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' };
 }

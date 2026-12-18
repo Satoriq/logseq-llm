@@ -1,5 +1,18 @@
+import { classNames } from '../shared/dom/class-names.ts';
+import { Component } from '../shared/dom/component.ts';
+import { anchoredOverlayPosition } from '../shared/dom/anchored-overlay.ts';
+import { setChildren, createElement, DOM_ATTRIBUTE, isNode, setAttributes } from '../shared/dom/element.ts';
 import { icon } from '../shared/icon-library/index';
 import type { ContextPreferences, SidebarPage } from '../contracts/plugin-contracts';
+import {
+  CONTEXT_POPOVER_CLASS,
+  CONTEXT_POPOVER_KEY,
+  CONTEXT_POPOVER_LAYOUT,
+  CONTEXT_POPOVER_ROLE,
+  CONTEXT_POPOVER_TEXT,
+} from './context-popover-constants.ts';
+import { PERCENT } from '../../../core/src/shared/units.ts';
+import { formatThousands } from '../../../core/src/shared/text-format.ts';
 
 export type CurrentContextPage = { uuid: string; title: string; kind: 'page' | 'block' } | null;
 
@@ -26,222 +39,346 @@ export type ConversationContext = {
   compress?: () => Promise<CompressResult>;
 };
 
+type CompressState = { phase: 'idle' | 'working' | 'done' | 'failed'; message?: string };
+type ToggleOptions = { label: string; detail: string; on: boolean; onToggle: () => void };
+
 const tokens = (count: number): string => count.toLocaleString('en-US');
-const thousands = (count: number): string => `${Math.round(count / 100) / 10}k`;
 
-/**
- * A purpose-built popover rather than a generic action menu: the two sources need independent,
- * persistent switches and the right source is discovered asynchronously from Logseq's DOM.
- */
-export function openContextPopover(options: ContextPopoverOptions): () => void {
-  const { document, host, anchor } = options;
-  const popover = document.createElement('section');
-  popover.className = 'lsai-context-pop';
-  popover.setAttribute('role', 'dialog');
-  popover.setAttribute('aria-label', 'Context sources');
-  popover.tabIndex = -1;
-  let preferences = { ...options.preferences };
-  let rightPages: SidebarPage[] | null = null;
-  let closed = false;
-  let compressState: { phase: 'idle' | 'working' | 'done' | 'failed'; message?: string } = { phase: 'idle' };
+function createContextPopoverRoot(document: Document): HTMLElement {
+  return createElement(document, 'section', {
+    className: CONTEXT_POPOVER_CLASS.root,
+    tabIndex: -1,
+    attributes: {
+      [DOM_ATTRIBUTE.role]: CONTEXT_POPOVER_ROLE.dialog,
+      [DOM_ATTRIBUTE.ariaLabel]: CONTEXT_POPOVER_TEXT.dialogLabel,
+    },
+  });
+}
 
-  const close = (): void => {
-    if (closed) return;
-    closed = true;
-    popover.remove();
-    anchor.classList.remove('lsai-open');
-    anchor.setAttribute('aria-expanded', 'false');
-    document.removeEventListener('pointerdown', outside, true);
-    document.removeEventListener('keydown', onKeydown, true);
-    options.onClose?.();
-  };
+function compressFailureMessage(error: unknown): string {
+  return error instanceof Error && error.message ? error.message : CONTEXT_POPOVER_TEXT.compressFailed;
+}
 
-  const outside = (event: Event): void => {
-    const target = event.target as Node;
-    if (!popover.contains(target) && !anchor.contains(target)) close();
-  };
-  const onKeydown = (event: KeyboardEvent): void => {
-    if (event.key !== 'Escape') return;
+/** A purpose-built source picker with lifecycle-owned listeners and asynchronous right-sidebar discovery. */
+class ContextPopover extends Component {
+  readonly #options: ContextPopoverOptions;
+  readonly #document: Document;
+  readonly #host: HTMLElement;
+  readonly #anchor: HTMLButtonElement;
+  #preferences: ContextPreferences;
+  #rightPages: SidebarPage[] | null = null;
+  #closed = false;
+  #compressState: CompressState = { phase: 'idle' };
+
+  constructor(options: ContextPopoverOptions) {
+    super(createContextPopoverRoot(options.document));
+    this.#options = options;
+    this.#document = options.document;
+    this.#host = options.host;
+    this.#anchor = options.anchor;
+    this.#preferences = { ...options.preferences };
+  }
+
+  mount(): void {
+    this.#host.appendChild(this.root);
+    this.#anchor.classList.add(CONTEXT_POPOVER_CLASS.anchorOpen);
+    this.#setAnchorExpanded(true);
+    this.#render();
+    this.#listenForDismissal();
+    this.#loadRightSidebarPages();
+  }
+
+  close(): void {
+    if (this.#closed) return;
+
+    this.#closed = true;
+    this.destroy();
+    this.root.remove();
+    this.#anchor.classList.remove(CONTEXT_POPOVER_CLASS.anchorOpen);
+    this.#setAnchorExpanded(false);
+    this.#options.onClose?.();
+  }
+
+  #setAnchorExpanded(expanded: boolean): void {
+    setAttributes(this.#anchor, { [DOM_ATTRIBUTE.ariaExpanded]: String(expanded) });
+  }
+
+  #listenForDismissal(): void {
+    this.#document.addEventListener('keydown', (event) => this.#handleKeydown(event), {
+      capture: true,
+      signal: this.signal,
+    });
+    setTimeout(() => {
+      if (this.signal.aborted) return;
+
+      this.#document.addEventListener('pointerdown', (event) => this.#handleOutsidePointer(event), {
+        capture: true,
+        signal: this.signal,
+      });
+    }, CONTEXT_POPOVER_LAYOUT.outsideListenerDelayMs);
+  }
+
+  #handleOutsidePointer(event: PointerEvent): void {
+    const target = event.target;
+    if (!isNode(target)) return;
+    if (!this.root.contains(target) && !this.#anchor.contains(target)) this.close();
+  }
+
+  #handleKeydown(event: KeyboardEvent): void {
+    if (event.key !== CONTEXT_POPOVER_KEY.close) return;
+
     event.preventDefault();
     event.stopPropagation();
-    close();
-    anchor.focus();
-  };
+    this.close();
+    this.#anchor.focus();
+  }
 
-  const text = (className: string, value: string): HTMLElement => {
-    const element = document.createElement('div');
-    element.className = className;
-    element.textContent = value;
-    return element;
-  };
-  const toggle = (label: string, detail: string, on: boolean, set: () => void): HTMLButtonElement => {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'lsai-context-toggle';
-    button.setAttribute('role', 'switch');
-    button.setAttribute('aria-checked', String(on));
-    const words = document.createElement('span');
-    words.className = 'lsai-context-toggle-words';
-    const name = document.createElement('span');
-    name.className = 'lsai-context-toggle-name';
-    name.textContent = label;
-    const hint = document.createElement('span');
-    hint.className = 'lsai-context-toggle-hint';
-    hint.textContent = detail;
-    words.append(name, hint);
-    const sw = document.createElement('span');
-    sw.className = `lsai-switch${on ? ' lsai-on' : ''}`;
-    button.append(words, sw);
-    button.addEventListener('click', () => set());
+  #text(className: string, value: string): HTMLDivElement {
+    return createElement(this.#document, 'div', { className, text: value });
+  }
+
+  #createSection(className: string, title: string): HTMLElement {
+    return createElement(this.#document, 'section', {
+      className,
+      children: [this.#text(CONTEXT_POPOVER_CLASS.sectionTitle, title)],
+    });
+  }
+
+  #createToggle(options: ToggleOptions): HTMLButtonElement {
+    const words = createElement(this.#document, 'span', {
+      className: CONTEXT_POPOVER_CLASS.toggleWords,
+      children: [
+        createElement(this.#document, 'span', { className: CONTEXT_POPOVER_CLASS.toggleName, text: options.label }),
+        createElement(this.#document, 'span', { className: CONTEXT_POPOVER_CLASS.toggleHint, text: options.detail }),
+      ],
+    });
+    const switchIndicator = createElement(this.#document, 'span', {
+      className: classNames(CONTEXT_POPOVER_CLASS.switch, { [CONTEXT_POPOVER_CLASS.switchOn]: options.on }),
+    });
+    const button = createElement(this.#document, 'button', {
+      className: CONTEXT_POPOVER_CLASS.toggle,
+      attributes: {
+        [DOM_ATTRIBUTE.type]: 'button',
+        [DOM_ATTRIBUTE.role]: CONTEXT_POPOVER_ROLE.switch,
+        [DOM_ATTRIBUTE.ariaChecked]: String(options.on),
+      },
+      children: [words, switchIndicator],
+    });
+    button.addEventListener('click', options.onToggle, { signal: this.signal });
     return button;
-  };
-  const source = (name: string, value: string): HTMLElement => {
-    const element = document.createElement('div');
-    element.className = 'lsai-context-source';
-    element.append(icon(document, 'page', 14), text('lsai-context-source-name', name), text('lsai-context-source-value', value));
-    return element;
-  };
+  }
 
-  const position = (): void => {
-    const panelBounds = host.getBoundingClientRect();
-    const anchorBounds = anchor.getBoundingClientRect();
-    const gap = 6;
-    const width = popover.offsetWidth;
-    const height = popover.offsetHeight;
-    const spaceAbove = anchorBounds.top - panelBounds.top - height - gap;
-    popover.style.top = `${spaceAbove >= gap ? spaceAbove : anchorBounds.bottom - panelBounds.top + gap}px`;
-    popover.style.left = `${Math.max(gap, Math.min(anchorBounds.left - panelBounds.left, panelBounds.width - width - gap))}px`;
-  };
+  #createSource(name: string, value: string): HTMLElement {
+    return createElement(this.#document, 'div', {
+      className: CONTEXT_POPOVER_CLASS.source,
+      children: [
+        icon(this.#document, 'page', CONTEXT_POPOVER_LAYOUT.sourceIconSize),
+        this.#text(CONTEXT_POPOVER_CLASS.sourceName, name),
+        this.#text(CONTEXT_POPOVER_CLASS.sourceValue, value),
+      ],
+    });
+  }
 
-  const render = (): void => {
-    popover.replaceChildren();
-    const heading = document.createElement('header');
-    heading.className = 'lsai-context-head';
-    heading.append(text('lsai-context-title', 'Context'), text('lsai-context-copy', 'What pages Claude should know about starting from next message, updates included.'));
-    const sections = document.createElement('div');
-    sections.className = 'lsai-context-sections';
+  #render(): void {
+    const conversation = this.#conversationSection();
+    setChildren(this.root, [this.#createHeading(), this.#sourceSections(), conversation]);
+    this.#position();
+  }
 
-    const left = document.createElement('section');
-    left.className = 'lsai-context-section';
-    left.append(text('lsai-context-section-title', 'Left page'));
-    const current = options.currentPage;
-    left.append(source(current?.kind === 'block' ? 'Zoomed block' : 'Open page', current?.title || 'No page open'));
+  #createHeading(): HTMLElement {
+    return createElement(this.#document, 'header', {
+      className: CONTEXT_POPOVER_CLASS.heading,
+      children: [
+        this.#text(CONTEXT_POPOVER_CLASS.title, CONTEXT_POPOVER_TEXT.title),
+        this.#text(CONTEXT_POPOVER_CLASS.copy, CONTEXT_POPOVER_TEXT.description),
+      ],
+    });
+  }
+
+  #sourceSections(): HTMLElement {
+    return createElement(this.#document, 'div', {
+      className: CONTEXT_POPOVER_CLASS.sections,
+      children: [this.#leftSection(), this.#rightSection()],
+    });
+  }
+
+  #leftSection(): HTMLElement {
+    const left = this.#createSection(CONTEXT_POPOVER_CLASS.section, CONTEXT_POPOVER_TEXT.leftSection);
+    const current = this.#options.currentPage;
+    const title = current?.title ?? '';
     left.append(
-      toggle('Add open page metadata', 'Name, tags, properties and dates', preferences.leftMetadata, () => {
-        preferences = { ...preferences, leftMetadata: !preferences.leftMetadata };
-        options.onChange(preferences);
-        render();
+      this.#createSource(
+        current?.kind === 'block' ? CONTEXT_POPOVER_TEXT.zoomedBlock : CONTEXT_POPOVER_TEXT.openPage,
+        title === '' ? CONTEXT_POPOVER_TEXT.noPageOpen : title,
+      ),
+      this.#createPreferenceToggle('leftMetadata', {
+        label: CONTEXT_POPOVER_TEXT.addMetadata,
+        detail: CONTEXT_POPOVER_TEXT.metadataHint,
       }),
-      toggle('Full page text', 'Page blocks allowed by your privacy rules', preferences.leftText, () => {
-        preferences = { ...preferences, leftText: !preferences.leftText };
-        options.onChange(preferences);
-        render();
+      this.#createPreferenceToggle('leftText', {
+        label: CONTEXT_POPOVER_TEXT.fullPageText,
+        detail: CONTEXT_POPOVER_TEXT.textHint,
       }),
     );
+    return left;
+  }
 
-    const right = document.createElement('section');
-    right.className = 'lsai-context-section lsai-context-right';
-    right.append(text('lsai-context-section-title', 'Right pages'));
-    const rightSummary =
-      rightPages === null
-        ? 'Checking the right sidebar…'
-        : rightPages.length === 0
-          ? 'No pages open in the right sidebar'
-          : rightPages.map((page) => `${page.title}${page.collapsed ? ' (collapsed)' : ''}`).join(' · ');
-    right.append(source('Open pages', rightSummary));
+  #rightSection(): HTMLElement {
+    const right = this.#createSection(
+      classNames(CONTEXT_POPOVER_CLASS.section, { [CONTEXT_POPOVER_CLASS.rightSection]: true }),
+      CONTEXT_POPOVER_TEXT.rightSection,
+    );
     right.append(
-      toggle('Add open page metadata', 'Name, tags, properties and dates', preferences.rightMetadata, () => {
-        preferences = { ...preferences, rightMetadata: !preferences.rightMetadata };
-        options.onChange(preferences);
-        render();
+      this.#createSource(CONTEXT_POPOVER_TEXT.openPages, this.#rightPageSummary()),
+      this.#createPreferenceToggle('rightMetadata', {
+        label: CONTEXT_POPOVER_TEXT.addMetadata,
+        detail: CONTEXT_POPOVER_TEXT.metadataHint,
       }),
-      toggle('Full pages text', 'Page blocks allowed by your privacy rules', preferences.rightText, () => {
-        preferences = { ...preferences, rightText: !preferences.rightText };
-        options.onChange(preferences);
-        render();
+      this.#createPreferenceToggle('rightText', {
+        label: CONTEXT_POPOVER_TEXT.fullPagesText,
+        detail: CONTEXT_POPOVER_TEXT.textHint,
       }),
-      toggle('Include collapsed', 'Also add closed right-sidebar pages', preferences.rightCollapsed, () => {
-        preferences = { ...preferences, rightCollapsed: !preferences.rightCollapsed };
-        options.onChange(preferences);
-        render();
+      this.#createPreferenceToggle('rightCollapsed', {
+        label: CONTEXT_POPOVER_TEXT.includeCollapsed,
+        detail: CONTEXT_POPOVER_TEXT.includeCollapsedHint,
       }),
     );
-    sections.append(left, right);
-    popover.append(heading, sections);
-    const conversation = conversationSection();
-    if (conversation) popover.append(conversation);
-    position();
-  };
+    return right;
+  }
+
+  #createPreferenceToggle(key: keyof ContextPreferences, text: Pick<ToggleOptions, 'label' | 'detail'>): HTMLElement {
+    return this.#createToggle({
+      ...text,
+      on: this.#preferences[key],
+      onToggle: () => this.#updatePreferences({ ...this.#preferences, [key]: !this.#preferences[key] }),
+    });
+  }
+
+  #updatePreferences(preferences: ContextPreferences): void {
+    this.#preferences = preferences;
+    this.#options.onChange(preferences);
+    this.#render();
+  }
+
+  #rightPageSummary(): string {
+    if (this.#rightPages === null) return CONTEXT_POPOVER_TEXT.checkingRightSidebar;
+    if (this.#rightPages.length === 0) return CONTEXT_POPOVER_TEXT.noRightSidebarPages;
+
+    return this.#rightPages
+      .map((page) => `${page.title}${page.collapsed ? CONTEXT_POPOVER_TEXT.collapsedSuffix : ''}`)
+      .join(CONTEXT_POPOVER_TEXT.sourceSeparator);
+  }
 
   /** How full this chat's context is, and Compress when the model can do it. */
-  const conversationSection = (): HTMLElement | null => {
-    const conversation = options.conversation;
+  #conversationSection(): HTMLElement | null {
+    const conversation = this.#options.conversation;
     if (!conversation) return null;
-    const section = document.createElement('section');
-    section.className = 'lsai-context-section lsai-context-conversation';
-    section.append(text('lsai-context-section-title', 'Conversation'));
+
+    const section = this.#createSection(
+      classNames(CONTEXT_POPOVER_CLASS.section, { [CONTEXT_POPOVER_CLASS.conversationSection]: true }),
+      CONTEXT_POPOVER_TEXT.conversationSection,
+    );
     const used = conversation.used;
     section.append(
-      text(
-        'lsai-context-usage',
+      this.#text(
+        CONTEXT_POPOVER_CLASS.usage,
         used
-          ? `The last reply used ${tokens(used.used)} of ${tokens(used.window)} tokens (${Math.round((used.used / used.window) * 100)}%).`
-          : 'No reply in this chat has reported its context size yet.',
+          ? CONTEXT_POPOVER_TEXT.contextUsage(
+              tokens(used.used),
+              tokens(used.window),
+              Math.round((used.used / used.window) * PERCENT),
+            )
+          : CONTEXT_POPOVER_TEXT.noReportedContext,
       ),
     );
     const compress = conversation.compress;
     if (!compress) return section;
-    const row = document.createElement('div');
-    row.className = 'lsai-context-compress';
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'lsai-btn2 lsai-context-compress-button';
-    button.textContent = compressState.phase === 'working' ? 'Compressing…' : 'Compress context';
-    button.disabled = compressState.phase === 'working';
-    button.title = `${conversation.modelLabel} summarizes the earlier part of this chat, so later messages have more room`;
-    button.addEventListener('click', () => {
-      if (compressState.phase === 'working') return;
-      compressState = { phase: 'working' };
-      render();
-      void compress()
-        .then((result) => {
-          compressState = {
-            phase: 'done',
-            message: result.preTokens !== undefined && result.postTokens !== undefined ? `Compressed: about ${thousands(result.preTokens)} → ${thousands(result.postTokens)} tokens.` : 'Compressed.',
-          };
-        })
-        .catch((error: unknown) => {
-          compressState = { phase: 'failed', message: error instanceof Error && error.message ? error.message : 'Could not compress.' };
-        })
-        .finally(() => {
-          if (!closed) render();
-        });
-    });
-    const note = compressState.message
-      ? text(`lsai-context-toggle-hint${compressState.phase === 'failed' ? ' lsai-bad' : ''}`, compressState.message)
-      : text('lsai-context-toggle-hint', `${conversation.modelLabel} summarizes the earlier messages in its own session. Nothing new is sent.`);
-    row.append(button, note);
-    section.append(row);
-    return section;
-  };
 
-  host.appendChild(popover);
-  anchor.classList.add('lsai-open');
-  anchor.setAttribute('aria-expanded', 'true');
-  render();
-  setTimeout(() => document.addEventListener('pointerdown', outside, true), 0);
-  document.addEventListener('keydown', onKeydown, true);
-  void options
-    .rightSidebarPages()
-    .then((pages) => {
-      if (closed) return;
-      rightPages = pages;
-      render();
-    })
-    .catch(() => {
-      if (closed) return;
-      rightPages = [];
-      render();
+    const button = createElement(this.#document, 'button', {
+      className: CONTEXT_POPOVER_CLASS.compressionButton,
+      text: this.#compressState.phase === 'working' ? CONTEXT_POPOVER_TEXT.compressing : CONTEXT_POPOVER_TEXT.compress,
+      title: CONTEXT_POPOVER_TEXT.compressTitle(conversation.modelLabel),
+      attributes: { [DOM_ATTRIBUTE.type]: 'button' },
     });
-  return close;
+    button.disabled = this.#compressState.phase === 'working';
+    button.addEventListener('click', () => this.#startCompression(compress), { signal: this.signal });
+    const note = this.#compressState.message
+      ? this.#text(
+          classNames(CONTEXT_POPOVER_CLASS.toggleHint, {
+            [CONTEXT_POPOVER_CLASS.failure]: this.#compressState.phase === 'failed',
+          }),
+          this.#compressState.message,
+        )
+      : this.#text(CONTEXT_POPOVER_CLASS.toggleHint, CONTEXT_POPOVER_TEXT.compressNote(conversation.modelLabel));
+    section.append(
+      createElement(this.#document, 'div', {
+        className: CONTEXT_POPOVER_CLASS.compression,
+        children: [button, note],
+      }),
+    );
+    return section;
+  }
+
+  #startCompression(compress: () => Promise<CompressResult>): void {
+    if (this.#compressState.phase === 'working') return;
+
+    this.#compressState = { phase: 'working' };
+    this.#render();
+    void compress()
+      .then((result) => {
+        this.#compressState = {
+          phase: 'done',
+          message:
+            result.preTokens !== undefined && result.postTokens !== undefined
+              ? CONTEXT_POPOVER_TEXT.compressedAbout(
+                  formatThousands(result.preTokens),
+                  formatThousands(result.postTokens),
+                )
+              : CONTEXT_POPOVER_TEXT.compressed,
+        };
+      })
+      .catch((error: unknown) => {
+        this.#compressState = { phase: 'failed', message: compressFailureMessage(error) };
+      })
+      .finally(() => {
+        if (!this.#closed) this.#render();
+      });
+  }
+
+  #position(): void {
+    const hostBounds = this.#host.getBoundingClientRect();
+    const anchorBounds = this.#anchor.getBoundingClientRect();
+    const { top, left } = anchoredOverlayPosition({
+      hostBounds,
+      anchorBounds,
+      overlaySize: { width: this.root.offsetWidth, height: this.root.offsetHeight },
+    });
+    this.root.style.top = `${top}px`;
+    this.root.style.left = `${left}px`;
+  }
+
+  #loadRightSidebarPages(): void {
+    void this.#options
+      .rightSidebarPages()
+      .then((pages) => {
+        if (this.#closed) return;
+
+        this.#rightPages = pages;
+        this.#render();
+      })
+      .catch(() => {
+        // Logseq's sidebar is optional; its unavailable state remains the existing empty-source fallback.
+        if (this.#closed) return;
+
+        this.#rightPages = [];
+        this.#render();
+      });
+  }
+}
+
+/** Opens a purpose-built source picker rather than a generic action menu. */
+export function openContextPopover(options: ContextPopoverOptions): () => void {
+  const popover = new ContextPopover(options);
+  popover.mount();
+  return () => popover.close();
 }

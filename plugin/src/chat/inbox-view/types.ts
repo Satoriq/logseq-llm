@@ -5,6 +5,7 @@ export type InboxDeps = {
   doc: Document;
   bridge: () => BridgeClient | null;
   editor: EditorPort;
+  onWarning: (message: string) => void;
   openChat: (id: string) => void;
   /** The list changed. */
   onChange: () => void;

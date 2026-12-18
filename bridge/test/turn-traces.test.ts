@@ -22,17 +22,49 @@ test('turn trace keeps timings and counters while rejecting human-facing event t
     ts: Date.now(),
     data: { callId: 'chat-1', operation: 'chat', provider: 'ollama', model: 'qwen3:latest', contextWindowTokens: 4096 },
   });
-  recorder.observe({ type: 'model.first_token', turnId: 'turn-1', ts: Date.now(), data: { callId: 'chat-1', text: 'SECRET first model text' } });
+  recorder.observe({
+    type: 'model.first_token',
+    turnId: 'turn-1',
+    ts: Date.now(),
+    data: { callId: 'chat-1', text: 'SECRET first model text' },
+  });
   recorder.observe({
     type: 'model.end',
     turnId: 'turn-1',
     ts: Date.now(),
-    data: { callId: 'chat-1', ok: true, usage: { inputTokens: 321, outputTokens: 45, cacheReadTokens: 222 }, contextTokens: 321, contextWindowTokens: 4096, message: 'SECRET model error' },
+    data: {
+      callId: 'chat-1',
+      ok: true,
+      usage: { inputTokens: 321, outputTokens: 45, cacheReadTokens: 222 },
+      contextTokens: 321,
+      contextWindowTokens: 4096,
+      message: 'SECRET model error',
+    },
   });
-  recorder.observe({ type: 'tool.start', turnId: 'turn-1', ts: Date.now(), data: { callId: 'tool-1', name: 'search_knowledge', label: 'SECRET note title' } });
-  recorder.observe({ type: 'tool.end', turnId: 'turn-1', ts: Date.now(), data: { callId: 'tool-1', ok: true, summary: 'SECRET tool result', hiddenCount: 2 } });
-  recorder.observe({ type: 'approval.request', turnId: 'turn-1', ts: Date.now(), data: { id: 'approval-1', tool: 'update_block', body: 'SECRET approval preview' } });
-  recorder.observe({ type: 'approval.resolved', turnId: 'turn-1', ts: Date.now(), data: { id: 'approval-1', outcome: 'rejected', note: 'SECRET user explanation' } });
+  recorder.observe({
+    type: 'tool.start',
+    turnId: 'turn-1',
+    ts: Date.now(),
+    data: { callId: 'tool-1', name: 'search_knowledge', label: 'SECRET note title' },
+  });
+  recorder.observe({
+    type: 'tool.end',
+    turnId: 'turn-1',
+    ts: Date.now(),
+    data: { callId: 'tool-1', ok: true, summary: 'SECRET tool result', hiddenCount: 2 },
+  });
+  recorder.observe({
+    type: 'approval.request',
+    turnId: 'turn-1',
+    ts: Date.now(),
+    data: { id: 'approval-1', tool: 'update_block', body: 'SECRET approval preview' },
+  });
+  recorder.observe({
+    type: 'approval.resolved',
+    turnId: 'turn-1',
+    ts: Date.now(),
+    data: { id: 'approval-1', outcome: 'rejected', note: 'SECRET user explanation' },
+  });
 
   const trace = recorder.finish('end');
   const serialized = JSON.stringify(trace);
@@ -53,7 +85,10 @@ test('turn trace normalizes provider usage and safe error reasons', () => {
     cacheReadTokens: 90,
     reasoningTokens: 12,
   });
-  assert.equal(traceErrorCode(new Error('Ollama answered 400: input length exceeds the context')), 'ollama_input_too_long');
+  assert.equal(
+    traceErrorCode(new Error('Ollama answered 400: input length exceeds the context')),
+    'ollama_input_too_long',
+  );
   assert.equal(traceErrorCode(new Error('unrecognizable details that must not persist')), 'internal_error');
 });
 
@@ -61,7 +96,14 @@ test('deleting a chat removes its append-only trace lines', async () => {
   const root = await mkdtemp(join(tmpdir(), 'lsai-turn-traces-'));
   const log = new TraceLog(join(root, 'traces.jsonl'));
   const trace = (chatId: string, turnId: string) => {
-    const recorder = new TurnTraceRecorder({ chatId, turnId, provider: 'echo', model: 'echo', locality: 'local', effort: 'auto' });
+    const recorder = new TurnTraceRecorder({
+      chatId,
+      turnId,
+      provider: 'echo',
+      model: 'echo',
+      locality: 'local',
+      effort: 'auto',
+    });
     recorder.start({ id: 'retrieval', kind: 'retrieval', operation: 'retrieve_notes' });
     return recorder.finish('end');
   };

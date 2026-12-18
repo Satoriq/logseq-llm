@@ -32,8 +32,19 @@ function node(overrides: Partial<GNode> = {}): GNode {
 
 class FakeGraph {
   graph = 'synthetic';
-  readonly page = node({ id: 1, uuid: '00000000-0000-4000-8000-000000000001', title: 'Public page', name: 'public page' });
-  readonly secret = node({ id: 4, uuid: '00000000-0000-4000-8000-000000000004', title: 'Secret page', name: 'secret page', tags: [{ id: 8, title: 'private', ident: null }] });
+  readonly page = node({
+    id: 1,
+    uuid: '00000000-0000-4000-8000-000000000001',
+    title: 'Public page',
+    name: 'public page',
+  });
+  readonly secret = node({
+    id: 4,
+    uuid: '00000000-0000-4000-8000-000000000004',
+    title: 'Secret page',
+    name: 'secret page',
+    tags: [{ id: 8, title: 'private', ident: null }],
+  });
   readonly privateBlock = node({
     id: 2,
     uuid: '00000000-0000-4000-8000-000000000002',
@@ -64,7 +75,7 @@ class FakeGraph {
   }
 
   async byIds(ids: readonly number[]): Promise<GNode[]> {
-    return ids.flatMap((id) => id === this.secret.id ? [this.secret] : []);
+    return ids.flatMap((id) => (id === this.secret.id ? [this.secret] : []));
   }
 }
 
@@ -95,7 +106,10 @@ test('plugin engine shares the privacy-filtered read-tool catalog without a grap
   assert.equal(output.text.includes('Secret page'), false);
   assert.equal(output.text.includes('Private block'), false);
   assert.equal(graphChecks(), 1);
-  assert.equal(tools.every((candidate) => candidate.kind === 'read'), true);
+  assert.equal(
+    tools.every((candidate) => candidate.kind === 'read'),
+    true,
+  );
 });
 
 test('shared read tools keep malformed block ids as canonical tool-input errors', async () => {

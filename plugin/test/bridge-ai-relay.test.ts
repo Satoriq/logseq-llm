@@ -18,13 +18,21 @@ test('only @ai blocks are reported, by id, once you have left them', async () =>
     editingBlock: async () => editing,
     quietMs: 10,
   });
-  relay.noteChanged([{ uuid: A, text: '@ai what is due today?' }, { uuid: B, text: 'still typing @ai wha' }, { uuid: 'c', text: 'no mention, email@ai.com' }]);
+  relay.noteChanged([
+    { uuid: A, text: '@ai what is due today?' },
+    { uuid: B, text: 'still typing @ai wha' },
+    { uuid: 'c', text: 'no mention, email@ai.com' },
+  ]);
   await settle(30);
   assert.deepEqual(sent, [[A.toLowerCase()]], 'the block being edited waits');
   editing = null;
   await settle(30);
   assert.deepEqual(sent, [[A.toLowerCase()], [B.toLowerCase()]]);
-  assert.deepEqual(texts, ['@ai what is due today?', 'still typing @ai wha'], 'the text goes along for the panel\'s own note search');
+  assert.deepEqual(
+    texts,
+    ['@ai what is due today?', 'still typing @ai wha'],
+    "the text goes along for the panel's own note search",
+  );
   relay.stop();
   relay.noteChanged([{ uuid: A, text: '@ai again' }]);
   await settle(30);

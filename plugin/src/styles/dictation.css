@@ -1,0 +1,22 @@
+/* Voice input: the composer's mic (a voice model on this Mac). */
+#lsai-panel .lsai-dictate {
+  color: var(--lsai-fg2);
+}
+#lsai-panel .lsai-dictate.lsai-dictate-recording {
+  color: var(--lsai-bad);
+  background: color-mix(in srgb, var(--lsai-bad) 12%, transparent);
+  animation: lsai-pulse 1.6s infinite;
+}
+#lsai-panel .lsai-dictate.lsai-dictate-working {
+  opacity: 0.6;
+  cursor: progress;
+}
+#lsai-panel .lsai-dictation-notice {
+  padding: var(--lsai-space-1) 0 var(--lsai-space-3);
+  font-size: var(--lsai-font-12);
+  line-height: 1.35;
+}
+#lsai-panel .lsai-mic-help-text {
+  font-size: 12.5px;
+  line-height: 1.45;
+}

@@ -92,11 +92,14 @@ test('plugin engine shares UI-only editor navigation definitions without a host 
     sentUuids: [],
     hiddenCount: 0,
   });
-  assert.deepEqual(await byName('open_block').run({ uuid: '00000000-0000-4000-8000-000000000002' }, { locality: 'cloud', emit }), {
-    text: 'Opened the block in Logseq.',
-    sentUuids: [],
-    hiddenCount: 0,
-  });
+  assert.deepEqual(
+    await byName('open_block').run({ uuid: '00000000-0000-4000-8000-000000000002' }, { locality: 'cloud', emit }),
+    {
+      text: 'Opened the block in Logseq.',
+      sentUuids: [],
+      hiddenCount: 0,
+    },
+  );
   assert.deepEqual(events, [
     { type: 'editor.open_page', data: { title: 'Public page' } },
     { type: 'editor.open_block', data: { uuid: '00000000-0000-4000-8000-000000000002' } },
@@ -111,7 +114,11 @@ test('shared editor tools keep external and hidden navigation fail-closed', asyn
     ToolInputError,
   );
   await assert.rejects(
-    () => byName('open_block').run({ uuid: '00000000-0000-4000-8000-000000000003' }, { locality: 'cloud', emit: () => undefined }),
+    () =>
+      byName('open_block').run(
+        { uuid: '00000000-0000-4000-8000-000000000003' },
+        { locality: 'cloud', emit: () => undefined },
+      ),
     ToolInputError,
   );
 });

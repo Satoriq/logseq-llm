@@ -30,7 +30,10 @@ test('local graph assets are bounded to visible Markdown images inside assets/',
 });
 
 test('asset link parsing rejects URLs and paths outside the graph assets directory', () => {
-  assert.deepEqual(assetImagePaths('![one](../assets/one.png) ![two](assets/two.webp) ![web](https://example.test/x.png)'), ['one.png', 'two.webp']);
+  assert.deepEqual(
+    assetImagePaths('![one](../assets/one.png) ![two](assets/two.webp) ![web](https://example.test/x.png)'),
+    ['one.png', 'two.webp'],
+  );
   assert.equal(safeAssetPath('../assets/../secrets.txt'), null);
   assert.equal(safeAssetPath('/etc/passwd'), null);
   assert.equal(safeAssetPath('../assets/picture.png?token=no'), null);

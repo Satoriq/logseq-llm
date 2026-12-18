@@ -6,32 +6,89 @@ import { PLUGIN_ENGINE_TURN_LOCK_PREFIX, PluginEngineTurnRunner } from '../turn-
 import { editorTools } from '../../../../core/src/tools/editor-tools.ts';
 import { readTools as sharedReadTools } from '../../../../core/src/tools/graph-read-tools.ts';
 import type { PluginEngineReadOnlyRuntime, PluginEngineReadOnlyRuntimeOptions } from './types.ts';
+import type { ToolDef } from '../../../../core/src/contracts/tool.ts';
+import { hasMethods } from '../../../../core/src/shared/guards.ts';
+import { omitUndefined } from '../../../../core/src/shared/objects.ts';
 
 export type { PluginEngineReadOnlyRuntime, PluginEngineReadOnlyRuntimeOptions } from './types.ts';
 
-function assertOptions(options: PluginEngineReadOnlyRuntimeOptions): void {
-  if (!options || typeof options !== 'object') throw new Error('plugin-engine read-only runtime requires explicit options');
-  if (!options.reader || !options.policy || typeof options.ensureGraph !== 'function') {
-    throw new Error('plugin-engine read-only runtime requires a graph reader, policy, and graph guard');
-  }
-  if (!options.chats || typeof options.chats.read !== 'function' || typeof options.chats.append !== 'function' || typeof options.chats.remove !== 'function' || !options.lock || typeof options.lock.runExclusive !== 'function') {
-    throw new Error('plugin-engine read-only runtime requires chat and exclusive-lock ports');
-  }
-  if (!options.ollama || typeof options.ollama.complete !== 'function' || typeof options.ollama.completeToolRound !== 'function') {
-    throw new Error('plugin-engine read-only runtime requires buffered text and tool-round Ollama ports');
-  }
-  if (!options.review || typeof options.review.reviewText !== 'function') {
-    throw new Error('plugin-engine read-only runtime requires a content-review boundary');
-  }
-  if (!options.audit || typeof options.audit.record !== 'function' || typeof options.audit.forget !== 'function' || typeof options.events !== 'function') {
-    throw new Error('plugin-engine read-only runtime requires audit and activity ports');
-  }
-  if (options.writeTools !== undefined && (!Array.isArray(options.writeTools) || options.writeTools.some((tool) => tool.kind !== 'write'))) {
+function assertWriteTools({ writeTools = [], approvals }: PluginEngineReadOnlyRuntimeOptions): void {
+  if (!Array.isArray(writeTools) || writeTools.some((tool: ToolDef) => tool.kind !== 'write')) {
     throw new Error('plugin-engine runtime write tools must be explicit write definitions');
   }
-  if ((options.writeTools?.length ?? 0) > 0 && !options.approvals) {
+
+  if (writeTools.length > 0 && !approvals) {
     throw new Error('plugin-engine runtime write tools require approval cards');
   }
+}
+
+function assertOptions(options: PluginEngineReadOnlyRuntimeOptions): void {
+  if (!options || typeof options !== 'object') {
+    throw new Error('plugin-engine read-only runtime requires explicit options');
+  }
+
+  if (!options.reader || !options.policy || !hasMethods(options, ['ensureGraph'])) {
+    throw new Error('plugin-engine read-only runtime requires a graph reader, policy, and graph guard');
+  }
+
+  assertTurnPorts(options);
+  assertWriteTools(options);
+}
+
+function assertTurnPorts(options: PluginEngineReadOnlyRuntimeOptions): void {
+  if (!hasMethods(options.chats, ['read', 'append', 'remove']) || !hasMethods(options.lock, ['runExclusive'])) {
+    throw new Error('plugin-engine read-only runtime requires chat and exclusive-lock ports');
+  }
+
+  if (!hasMethods(options.ollama, ['complete', 'completeToolRound'])) {
+    throw new Error('plugin-engine read-only runtime requires buffered text and tool-round Ollama ports');
+  }
+
+  if (!hasMethods(options.review, ['reviewText'])) {
+    throw new Error('plugin-engine read-only runtime requires a content-review boundary');
+  }
+
+  if (!hasMethods(options.audit, ['record', 'forget']) || !hasMethods(options, ['events'])) {
+    throw new Error('plugin-engine read-only runtime requires audit and activity ports');
+  }
+}
+
+function runtimeTools(
+  options: PluginEngineReadOnlyRuntimeOptions,
+): Pick<PluginEngineReadOnlyRuntime, 'readTools' | 'toolDefinitions'> {
+  const { reader, policy, ensureGraph } = options;
+  const graphPorts = { reader, policy, ensureGraph };
+  const readTools = new PluginEngineReadOnlyTools(graphPorts);
+  const nativeReadDefinitions = pluginEngineReadOnlyToolDefinitions(readTools, options.appendRef);
+  const nativeNames = new Set(nativeReadDefinitions.map((tool) => tool.name));
+  // `get_page` and `search_pages` above deliberately replace their shared
+  // counterparts: a native write must receive an opaque handle, never a raw
+  // UUID. The rest is copied shared Bridge logic, not a second implementation.
+  const sharedReadDefinitions = sharedReadTools(graphPorts).filter((tool) => !nativeNames.has(tool.name));
+  return {
+    readTools,
+    toolDefinitions: [
+      ...nativeReadDefinitions,
+      ...sharedReadDefinitions,
+      ...editorTools(graphPorts),
+      ...(options.writeTools ?? []),
+    ],
+  };
+}
+
+function chatRemover({ lock, chats, audit }: PluginEngineReadOnlyRuntimeOptions): (chatId: string) => Promise<void> {
+  return async (chatId) => {
+    if (!isEngineChatId(chatId)) throw new Error('invalid engine chat id');
+
+    await lock.runExclusive(PLUGIN_ENGINE_TURN_LOCK_PREFIX + chatId, async () => {
+      // Erase the audit evidence first. If that fails, leave the journal for a
+      // retry; deleting the journal first could strand identifiers permanently.
+      if (!(await chats.read(chatId))) return;
+
+      await audit.forget(chatId);
+      await chats.remove(chatId);
+    });
+  };
 }
 
 /**
@@ -41,65 +98,38 @@ function assertOptions(options: PluginEngineReadOnlyRuntimeOptions): void {
  * native reviewed writes. Every other browser-safe read and editor action is
  * the same implementation the Bridge uses.
  */
-export function createPluginEngineReadOnlyRuntime(options: PluginEngineReadOnlyRuntimeOptions): PluginEngineReadOnlyRuntime {
+export function createPluginEngineReadOnlyRuntime(
+  options: PluginEngineReadOnlyRuntimeOptions,
+): PluginEngineReadOnlyRuntime {
   assertOptions(options);
-  const nativeReadTools = new PluginEngineReadOnlyTools({
-    reader: options.reader,
-    policy: options.policy,
-    ensureGraph: options.ensureGraph,
-  });
-  const nativeReadDefinitions = pluginEngineReadOnlyToolDefinitions(nativeReadTools, options.appendRef);
-  const nativeNames = new Set(nativeReadDefinitions.map((tool) => tool.name));
-  const sharedGraphDependencies = {
-    reader: options.reader,
-    policy: options.policy,
-    ensureGraph: options.ensureGraph,
-  };
-  // `get_page` and `search_pages` above deliberately replace their shared
-  // counterparts: a native write must receive an opaque handle, never a raw
-  // UUID. The rest is copied shared Bridge logic, not a second implementation.
-  const sharedReadDefinitions = sharedReadTools(sharedGraphDependencies).filter((tool) => !nativeNames.has(tool.name));
-  const toolDefinitions = [
-    ...nativeReadDefinitions,
-    ...sharedReadDefinitions,
-    ...editorTools(sharedGraphDependencies),
-    ...(options.writeTools ?? []),
-  ];
+  const { chats, ollama, lock, audit, review, events } = options;
+  const { readTools, toolDefinitions } = runtimeTools(options);
+  const optionalPorts = omitUndefined({ identity: options.identity });
+  const preflight = omitUndefined({ beforeRun: options.beforeTurn });
   const toolRunner = new ToolRunner({
     tools: toolDefinitions,
-    review: options.review,
-    audit: options.audit,
-    events: options.events,
-    ...(options.approvals === undefined ? {} : { approvals: options.approvals }),
-    ...(options.identity === undefined ? {} : { identity: options.identity }),
-    ...(options.reportUnexpected === undefined ? {} : { reportUnexpected: options.reportUnexpected }),
+    review,
+    audit,
+    events,
+    ...optionalPorts,
+    ...omitUndefined({ approvals: options.approvals, reportUnexpected: options.reportUnexpected }),
   });
   const toolLoop = new PluginEngineToolLoop({
-    ollama: options.ollama,
+    ollama,
     tools: toolRunner,
-    ...(options.writeTools?.length ? { allowWrites: true } : {}),
-    ...(options.beforeTurn === undefined ? {} : { beforeRun: options.beforeTurn }),
+    allowWrites: (options.writeTools ?? []).length > 0,
+    ...preflight,
   });
   const turnRunner = new PluginEngineTurnRunner({
-    chats: options.chats,
-    ollama: options.ollama,
-    lock: options.lock,
+    chats,
+    ollama,
+    lock,
     systemPrompt: options.systemPrompt,
     toolLoop,
-    audit: options.audit,
-    ...(options.beforeTurn === undefined ? {} : { beforeRun: options.beforeTurn }),
-    ...(options.identity === undefined ? {} : { identity: options.identity }),
-    ...(options.emit === undefined ? {} : { emit: options.emit }),
+    audit,
+    ...preflight,
+    ...optionalPorts,
+    ...omitUndefined({ emit: options.emit }),
   });
-  const removeChat = async (chatId: string): Promise<void> => {
-    if (!isEngineChatId(chatId)) throw new Error('invalid engine chat id');
-    await options.lock.runExclusive(PLUGIN_ENGINE_TURN_LOCK_PREFIX + chatId, async () => {
-      // Erase the audit evidence first. If that fails, leave the journal for a
-      // retry; deleting the journal first could strand identifiers permanently.
-      if (!(await options.chats.read(chatId))) return;
-      await options.audit.forget(chatId);
-      await options.chats.remove(chatId);
-    });
-  };
-  return { readTools: nativeReadTools, toolDefinitions, toolRunner, toolLoop, turnRunner, removeChat };
+  return { readTools, toolDefinitions, toolRunner, toolLoop, turnRunner, removeChat: chatRemover(options) };
 }

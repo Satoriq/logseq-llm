@@ -1,0 +1,146 @@
+/* An @ai reply that isn't in your notes yet. */
+#lsai-panel .lsai-draft {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--lsai-space-6);
+  padding: var(--lsai-space-6) var(--lsai-space-8) var(--lsai-space-6) var(--lsai-space-12);
+  font-size: 12.5px;
+  color: var(--lsai-fg2);
+  background: var(--lsai-bg2);
+  border: 1px solid var(--lsai-border);
+  border-radius: var(--lsai-radius-10);
+}
+#lsai-panel .lsai-draft[hidden] {
+  display: none;
+}
+#lsai-panel .lsai-draft-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Your plan's limit, in one place rather than under every reply. */
+#lsai-panel .lsai-banner {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--lsai-space-8);
+  margin: 0 var(--lsai-space-8) -20px;
+  padding: var(--lsai-space-4) var(--lsai-space-6) var(--lsai-space-18) var(--lsai-space-12);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--lsai-warn);
+  background: var(--lsai-warn-bg);
+  border: 1px solid color-mix(in srgb, var(--lsai-dot) 35%, transparent);
+  border-radius: var(--lsai-radius-12) var(--lsai-radius-12) 0 0;
+}
+#lsai-panel .lsai-banner[hidden] {
+  display: none;
+}
+#lsai-panel .lsai-banner-text {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+#lsai-panel .lsai-banner .lsai-linkbtn {
+  flex: 0 0 auto;
+  margin-right: auto;
+  color: inherit;
+  font-size: 12.5px;
+}
+#lsai-panel .lsai-banner-close {
+  width: 24px;
+  height: 24px;
+  color: inherit;
+}
+
+/* What's waiting from @ai in your notes. */
+#lsai-panel .lsai-inbox {
+  flex: 0 1 auto;
+  max-height: 55%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--lsai-space-6);
+  padding: var(--lsai-space-8) var(--lsai-space-12);
+  border-top: 1px solid var(--lsai-border);
+  background: var(--lsai-bg2);
+}
+#lsai-panel .lsai-inbox[hidden] {
+  display: none;
+}
+#lsai-panel .lsai-inbox-head {
+  display: flex;
+  align-items: center;
+  gap: var(--lsai-space-6);
+  padding: 0;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--lsai-fg);
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+#lsai-panel .lsai-inbox-head svg {
+  margin-left: auto;
+  color: var(--lsai-fg2);
+  transition: transform 0.12s;
+}
+#lsai-panel .lsai-inbox.lsai-collapsed .lsai-inbox-head svg {
+  transform: rotate(-90deg);
+}
+#lsai-panel .lsai-inbox.lsai-collapsed .lsai-inbox-list {
+  display: none;
+}
+#lsai-panel .lsai-inbox-head .lsai-hint {
+  flex: 0 0 auto;
+}
+#lsai-panel .lsai-inbox-list {
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--lsai-space-6);
+}
+#lsai-panel .lsai-job {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lsai-space-5);
+  padding: var(--lsai-space-8) var(--lsai-space-10);
+  background: var(--lsai-bg);
+  border: 1px solid var(--lsai-border);
+  border-radius: var(--lsai-radius-10);
+}
+#lsai-panel .lsai-job-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--lsai-space-8);
+  min-width: 0;
+}
+#lsai-panel .lsai-job .lsai-job-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--lsai-fg2);
+  text-align: left;
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#lsai-panel .lsai-job .lsai-job-text:hover {
+  text-decoration: underline;
+}
+#lsai-panel .lsai-job-reply {
+  font-size: 13.5px;
+  max-height: 220px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+#lsai-panel .lsai-job .lsai-job-chat {
+  margin-right: auto;
+  font-size: var(--lsai-font-12);
+  color: var(--lsai-fg2);
+}
+#lsai-panel .lsai-job .lsai-card-actions {
+  justify-content: flex-end;
+}

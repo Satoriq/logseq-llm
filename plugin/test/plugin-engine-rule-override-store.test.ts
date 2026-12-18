@@ -14,11 +14,23 @@ import { MAX_SYSTEM_RULES_CHARS } from '../../core/src/prompts/rule-overrides.ts
 class FakeFileStorage implements FileStorageLike {
   readonly values = new Map<string, unknown>();
 
-  getItem(key: string): Promise<unknown> { return Promise.resolve(this.values.get(key)); }
-  setItem(key: string, value: string): Promise<void> { this.values.set(key, value); return Promise.resolve(); }
-  removeItem(key: string): Promise<void> { this.values.delete(key); return Promise.resolve(); }
-  hasItem(key: string): Promise<boolean> { return Promise.resolve(this.values.has(key)); }
-  allKeys(): Promise<string[]> { return Promise.resolve([...this.values.keys()]); }
+  getItem(key: string): Promise<unknown> {
+    return Promise.resolve(this.values.get(key));
+  }
+  setItem(key: string, value: string): Promise<void> {
+    this.values.set(key, value);
+    return Promise.resolve();
+  }
+  removeItem(key: string): Promise<void> {
+    this.values.delete(key);
+    return Promise.resolve();
+  }
+  hasItem(key: string): Promise<boolean> {
+    return Promise.resolve(this.values.has(key));
+  }
+  allKeys(): Promise<string[]> {
+    return Promise.resolve([...this.values.keys()]);
+  }
 }
 
 class SerialLock implements ExclusiveLock {
@@ -30,7 +42,11 @@ class SerialLock implements ExclusiveLock {
   }
 }
 
-function store(raw: FakeFileStorage, lock = new SerialLock(), now = (): number => 123): { rules: PluginEngineRuleOverrideStore; lock: SerialLock } {
+function store(
+  raw: FakeFileStorage,
+  lock = new SerialLock(),
+  now = (): number => 123,
+): { rules: PluginEngineRuleOverrideStore; lock: SerialLock } {
   return { rules: new PluginEngineRuleOverrideStore({ storage: new ScopedFileStorage(raw), lock, now }), lock };
 }
 
@@ -58,7 +74,7 @@ test('plugin engine custom rules reject invalid replacements before storage and 
   const { rules } = store(raw);
   await rules.save('Keep this.');
   raw.values.set('unrelated-setting', 'keep');
-  const key = PLUGIN_ENGINE_STORAGE_SCOPE + '/' + PLUGIN_ENGINE_RULE_OVERRIDE_STORAGE_KEY;
+  const key = `${PLUGIN_ENGINE_STORAGE_SCOPE}/${PLUGIN_ENGINE_RULE_OVERRIDE_STORAGE_KEY}`;
   const before = raw.values.get(key);
 
   await assert.rejects(() => rules.save('   '), /cannot be empty/);
@@ -72,7 +88,7 @@ test('plugin engine custom rules fail closed on malformed durable state and prod
   const raw = new FakeFileStorage();
   const { rules } = store(raw);
   raw.values.set(
-    PLUGIN_ENGINE_STORAGE_SCOPE + '/' + PLUGIN_ENGINE_RULE_OVERRIDE_STORAGE_KEY,
+    `${PLUGIN_ENGINE_STORAGE_SCOPE}/${PLUGIN_ENGINE_RULE_OVERRIDE_STORAGE_KEY}`,
     JSON.stringify({ version: 1, text: 'normalizable\r\ntext', updatedAt: 1 }),
   );
   await assert.rejects(() => rules.read(), /record text is not normalized/);
@@ -80,8 +96,9 @@ test('plugin engine custom rules fail closed on malformed durable state and prod
 
   assert.throws(() => createPluginEngineRuleOverrideStore(raw, {}), /Web Locks are unavailable/);
   const locks: WebLockManagerLike = {
-    request: async <T>(_name: string, _options: { mode: 'exclusive' }, operation: () => Promise<T>): Promise<T> => operation(),
+    request: async <T>(_name: string, _options: { mode: 'exclusive' }, operation: () => Promise<T>): Promise<T> =>
+      operation(),
   };
   await createPluginEngineRuleOverrideStore(raw, { locks }).save('Use concise answers.');
-  assert.equal(raw.values.has(PLUGIN_ENGINE_STORAGE_SCOPE + '/' + PLUGIN_ENGINE_RULE_OVERRIDE_STORAGE_KEY), true);
+  assert.equal(raw.values.has(`${PLUGIN_ENGINE_STORAGE_SCOPE}/${PLUGIN_ENGINE_RULE_OVERRIDE_STORAGE_KEY}`), true);
 });

@@ -1,3 +1,27 @@
+import { INERT_CODE_POINT, INVISIBLE_CODE_POINT_RANGES } from './inert-text-constants.ts';
+import { CARRIAGE_RETURN_LINE_BREAK } from '../../../../core/src/shared/text-patterns.ts';
+
+const MARKDOWN_IMAGE = /!\[([^\]\n]*)\]\([^)\n]*\)/gu;
+const MARKDOWN_LINK = /\[([^\]\n]+)\]\(([^)\n]+)\)/gu;
+const PAGE_LINK = /\[\[([^[\]\n]*)\]\]/gu;
+const PAGE_LINK_OPENING = /\[\[/gu;
+const PAGE_LINK_CLOSING = /\]\]/gu;
+const BLOCK_REF_OPENING = /\(\(/gu;
+const BLOCK_REF_CLOSING = /\)\)/gu;
+const TAG_HASH = /#(?=\S)/gu;
+const MACRO_OPENING = /\{\{/gu;
+const MACRO_CLOSING = /\}\}/gu;
+const PROPERTY_MARKER = /:{2,}/gu;
+const DOUBLE_AT_SIGN = /@@/gu;
+const HICCUP_OPENING = /\[:/gu;
+const HTML_TAG_OPENING = /<(?=[A-Za-z/!?])/gu;
+const AI_MENTION = /@ai(?![\w@.-]*\w)/giu;
+const TRAILING_LINE_WHITESPACE = /[ \t]+\n/gu;
+const EXTRA_BLANK_LINES = /\n{3,}/gu;
+
+/** Deeper [[a [[b]] c]] nesting than this is neutralized rather than unwrapped. */
+const MAX_LINK_NESTING = 4;
+
 /**
  * Model output that Logseq stores as block content must stay words. Logseq
  * parses content on insert, so markup in a reply would become graph structure
@@ -12,52 +36,49 @@
 export const INERT_TEXT_MAX_CHARS = 4_000;
 
 const char = (codePoint: number): string => String.fromCodePoint(codePoint);
-const range = (from: number, to: number): string => `${char(from)}-${char(to)}`;
+const range = ([from, to]: readonly [number, number]): string => `${char(from)}-${char(to)}`;
 
-/**
- * C0 and C1 controls (except tab and newline), soft hyphen, zero-width
- * characters, bidi embeddings and isolates, word joiners and the BOM: they can
- * hide instructions or split syntax without being visible.
- */
-const INVISIBLE = new RegExp(`[${[
-  range(0x00, 0x08), range(0x0b, 0x0c), range(0x0e, 0x1f), range(0x7f, 0x9f), char(0xad),
-  range(0x200b, 0x200f), range(0x202a, 0x202e), range(0x2060, 0x2064), range(0x2066, 0x2069), char(0xfeff),
-].join('')}]`, 'gu');
+const INVISIBLE = new RegExp(`[${INVISIBLE_CODE_POINT_RANGES.map(range).join('')}]`, 'gu');
 const BLOCK_REF = /\(\(\s*[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\s*\)\)/giu;
 /** Fullwidth number sign (U+FF03): reads like `#` but never starts a Logseq tag. */
-const INERT_HASH = char(0xff03);
+const INERT_HASH = char(INERT_CODE_POINT.fullwidthHash);
 /** Single left-pointing angle quotation mark (U+2039): reads like `<` but opens no HTML tag. */
-const INERT_ANGLE = char(0x2039);
-const ELLIPSIS = char(0x2026);
+const INERT_ANGLE = char(INERT_CODE_POINT.singleLeftAngleQuote);
+const ELLIPSIS = char(INERT_CODE_POINT.ellipsis);
 
 export function inertGraphText(text: string, maxChars = INERT_TEXT_MAX_CHARS): string {
-  let value = String(text ?? '').replace(/\r\n?/gu, '\n').replace(INVISIBLE, '');
+  let value = String(text ?? '')
+    .replace(CARRIAGE_RETURN_LINE_BREAK, '\n')
+    .replace(INVISIBLE, '');
   // Images first, so their URL never reaches a renderer; the alt text stays.
-  value = value.replace(/!\[([^\]\n]*)\]\([^)\n]*\)/gu, (_match, alt: string) => (alt.trim() === '' ? 'image' : alt));
+  value = value.replace(MARKDOWN_IMAGE, (_match, alt: string) => (alt.trim() === '' ? 'image' : alt));
   // Inline links keep their words and show the destination as plain text.
-  value = value.replace(/\[([^\]\n]+)\]\(([^)\n]+)\)/gu, '$1 ($2)');
+  value = value.replace(MARKDOWN_LINK, '$1 ($2)');
+
   // [[Page]] keeps its title; repeat for nested references.
-  for (let pass = 0; pass < 4; pass += 1) {
-    const next = value.replace(/\[\[([^[\]\n]*)\]\]/gu, '$1');
-    if (next === value) break;
-    value = next;
+  for (let pass = 0; pass < MAX_LINK_NESTING; pass += 1) {
+    const unwrapped = value.replace(PAGE_LINK, '$1');
+    if (unwrapped === value) break;
+
+    value = unwrapped;
   }
+
   value = value
     .replace(BLOCK_REF, '')
-    .replace(/\[\[/gu, '[ [')
-    .replace(/\]\]/gu, '] ]')
-    .replace(/\(\(/gu, '( (')
-    .replace(/\)\)/gu, ') )')
+    .replace(PAGE_LINK_OPENING, '[ [')
+    .replace(PAGE_LINK_CLOSING, '] ]')
+    .replace(BLOCK_REF_OPENING, '( (')
+    .replace(BLOCK_REF_CLOSING, ') )')
     // Every # directly before a character would start a tag (or #+BEGIN).
-    .replace(/#(?=\S)/gu, INERT_HASH)
-    .replace(/\{\{/gu, '{ {')
-    .replace(/\}\}/gu, '} }')
-    .replace(/:{2,}/gu, ':')
-    .replace(/@@/gu, '@ @')
-    .replace(/\[:/gu, '[ :')
-    .replace(/<(?=[A-Za-z/!?])/gu, INERT_ANGLE)
+    .replace(TAG_HASH, INERT_HASH)
+    .replace(MACRO_OPENING, '{ {')
+    .replace(MACRO_CLOSING, '} }')
+    .replace(PROPERTY_MARKER, ':')
+    .replace(DOUBLE_AT_SIGN, '@ @')
+    .replace(HICCUP_OPENING, '[ :')
+    .replace(HTML_TAG_OPENING, INERT_ANGLE)
     // The trigger word itself, so a reply can never start another @ai run.
-    .replace(/@ai(?![\w@.-]*\w)/giu, 'AI');
-  value = value.replace(/[ \t]+\n/gu, '\n').replace(/\n{3,}/gu, '\n\n').trim();
+    .replace(AI_MENTION, 'AI');
+  value = value.replace(TRAILING_LINE_WHITESPACE, '\n').replace(EXTRA_BLANK_LINES, '\n\n').trim();
   return value.length > maxChars ? `${value.slice(0, maxChars).trimEnd()}${ELLIPSIS}` : value;
 }

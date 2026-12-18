@@ -16,7 +16,9 @@ const UUID_A = '00000000-0000-4000-8000-0000000000a1';
 test('the panel may send only bounded block references as retrieved sources', () => {
   assert.equal(parseClientRetrieved({}), undefined);
   assert.deepEqual(parseClientRetrieved({ retrieved: [] }), []);
-  assert.deepEqual(parseClientRetrieved({ retrieved: [{ uuid: UUID_A.toUpperCase(), ordinal: 2 }] }), [{ uuid: UUID_A, ordinal: 2 }]);
+  assert.deepEqual(parseClientRetrieved({ retrieved: [{ uuid: UUID_A.toUpperCase(), ordinal: 2 }] }), [
+    { uuid: UUID_A, ordinal: 2 },
+  ]);
   for (const retrieved of [
     'not a list',
     [{ uuid: 'not-a-uuid', ordinal: 0 }],
@@ -29,7 +31,7 @@ test('the panel may send only bounded block references as retrieved sources', ()
   }
 });
 
-test('a turn renders only the sources the panel found, in the model\'s own privacy view', async () => {
+test("a turn renders only the sources the panel found, in the model's own privacy view", async () => {
   const dir = await mkdtemp(join(tmpdir(), 'lsai-client-retrieval-'));
   const store = new ChatStore(dir);
   const chat = await store.create('native index');
@@ -57,8 +59,21 @@ test('a turn renders only the sources the panel found, in the model\'s own priva
       };
     },
   };
-  const turns = new TurnRunner({ store, providers: [provider], audit: new AuditLog(join(dir, 'audit.jsonl')), epoch: 'client-retrieval', notes });
-  const started = await turns.start(chat.id, { text: 'When is the launch?', providerId: 'claude', model: 'haiku', effort: 'auto', contextUuids: [], retrieved: [{ uuid: UUID_A, ordinal: 1 }] });
+  const turns = new TurnRunner({
+    store,
+    providers: [provider],
+    audit: new AuditLog(join(dir, 'audit.jsonl')),
+    epoch: 'client-retrieval',
+    notes,
+  });
+  const started = await turns.start(chat.id, {
+    text: 'When is the launch?',
+    providerId: 'claude',
+    model: 'haiku',
+    effort: 'auto',
+    contextUuids: [],
+    retrieved: [{ uuid: UUID_A, ordinal: 1 }],
+  });
   await started.done;
   assert.deepEqual(rendered, [{ refs: [{ uuid: UUID_A, ordinal: 1 }], locality: 'cloud' }]);
   assert.equal(mainContext, '<retrieved_notes>LIVE NOTE RENDERED BY THE BRIDGE</retrieved_notes>');

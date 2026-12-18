@@ -4,7 +4,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { dataPaths, defaultConfig, ensureDataDirs, loadConfig, mergeConfig } from '../src/configuration/bridge-configuration/index.ts';
+import {
+  dataPaths,
+  defaultConfig,
+  ensureDataDirs,
+  loadConfig,
+  mergeConfig,
+} from '../src/configuration/bridge-configuration/index.ts';
 import { runDoctor } from '../src/diagnostics/bridge-doctor/index.ts';
 import { formatDiagnosticCommand } from '../src/diagnostics/provider-check/index.ts';
 
@@ -30,8 +36,10 @@ test('ednString and userPropertyRefIds', async () => {
   assert.equal(ednString('AI "Test"\n'), '"AI \\"Test\\"\\n"');
   const sample = {
     status: 'ok',
-    data: [[{ 'db/id': 1, 'user.property/ai-access-x1': { 'db/id': 42 }, 'block/tags': [{ 'db/id': 7 }] }],
-      [{ ':db/id': 2, ':user.property/topic-y': [{ ':db/id': 43 }, { ':db/id': 44 }] }]],
+    data: [
+      [{ 'db/id': 1, 'user.property/ai-access-x1': { 'db/id': 42 }, 'block/tags': [{ 'db/id': 7 }] }],
+      [{ ':db/id': 2, ':user.property/topic-y': [{ ':db/id': 43 }, { ':db/id': 44 }] }],
+    ],
   };
   assert.deepEqual(userPropertyRefIds(sample).sort(), [42, 43, 44]);
 });

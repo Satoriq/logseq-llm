@@ -1,4 +1,5 @@
 import { UserInstructionsError } from './user-instructions.ts';
+import { CARRIAGE_RETURN_LINE_BREAK, UNSAFE_CONTROL_CHARACTERS } from '../shared/text-patterns.ts';
 
 /** The editable replacement for a built-in system prompt remains deliberately bounded. */
 export const MAX_SYSTEM_RULES_CHARS = 20_000;
@@ -10,9 +11,12 @@ export const MAX_SYSTEM_RULES_CHARS = 20_000;
  */
 export function cleanSystemRules(raw: unknown): string {
   if (typeof raw !== 'string') throw new UserInstructionsError('"rules" must be a string');
-  const text = raw.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim();
+
+  const text = raw.replace(CARRIAGE_RETURN_LINE_BREAK, '\n').replace(UNSAFE_CONTROL_CHARACTERS, '').trim();
+
   if (text.length > MAX_SYSTEM_RULES_CHARS) {
     throw new UserInstructionsError(`rules are too long (max ${MAX_SYSTEM_RULES_CHARS} characters)`);
   }
+
   return text;
 }

@@ -30,7 +30,11 @@ const B = '00000000-0000-4000-8000-0000000000b2';
 test('DB changes never rebuild: without a refresh port they only report the missing blocks', async () => {
   const reported: number[] = [];
   const timers = manualTimers();
-  const scheduler = new NativeRagRefreshScheduler({ hasIndex: async () => true, onPending: (count) => reported.push(count), ...timers });
+  const scheduler = new NativeRagRefreshScheduler({
+    hasIndex: async () => true,
+    onPending: (count) => reported.push(count),
+    ...timers,
+  });
   await scheduler.noteChanged([A, A, B, '', 7]);
   await scheduler.noteChanged([A]);
   assert.deepEqual(reported, [2, 2]);
@@ -40,7 +44,11 @@ test('DB changes never rebuild: without a refresh port they only report the miss
 
 test('changes are ignored until an index was explicitly built', async () => {
   const reported: number[] = [];
-  const scheduler = new NativeRagRefreshScheduler({ hasIndex: async () => false, onPending: (count) => reported.push(count), refresh: async () => assert.fail('no refresh without an index') });
+  const scheduler = new NativeRagRefreshScheduler({
+    hasIndex: async () => false,
+    onPending: (count) => reported.push(count),
+    refresh: async () => assert.fail('no refresh without an index'),
+  });
   await scheduler.noteChanged([A]);
   assert.deepEqual(reported, []);
   assert.equal(scheduler.pendingCount, 0);
@@ -53,7 +61,9 @@ test('an incremental refresh gets exactly the changed blocks, after the user is 
   const reported: number[] = [];
   const scheduler = new NativeRagRefreshScheduler({
     hasIndex: async () => true,
-    refresh: async (uuids) => { refreshed.push([...uuids]); },
+    refresh: async (uuids) => {
+      refreshed.push([...uuids]);
+    },
     isEditing: async () => editing,
     onPending: (count) => reported.push(count),
     ...timers,
@@ -76,7 +86,9 @@ test('a failed refresh keeps its blocks and waits for the next change instead of
   const errors: unknown[] = [];
   const scheduler = new NativeRagRefreshScheduler({
     hasIndex: async () => true,
-    refresh: async () => { throw new Error('WebGPU ran out of memory'); },
+    refresh: async () => {
+      throw new Error('WebGPU ran out of memory');
+    },
     onError: (error) => errors.push(error),
     ...timers,
   });
@@ -89,7 +101,11 @@ test('a failed refresh keeps its blocks and waits for the next change instead of
 
 test('stop and clear drop pending work', async () => {
   const timers = manualTimers();
-  const scheduler = new NativeRagRefreshScheduler({ hasIndex: async () => true, refresh: async () => assert.fail('stopped'), ...timers });
+  const scheduler = new NativeRagRefreshScheduler({
+    hasIndex: async () => true,
+    refresh: async () => assert.fail('stopped'),
+    ...timers,
+  });
   await scheduler.noteChanged([A]);
   scheduler.clear();
   assert.equal(scheduler.pendingCount, 0);

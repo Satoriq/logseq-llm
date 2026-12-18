@@ -1,0 +1,122 @@
+#lsai-panel .lsai-engine-body {
+  gap: var(--lsai-space-10);
+}
+#lsai-panel .lsai-engine-summary {
+  color: var(--lsai-fg2);
+  font-size: var(--lsai-font-13);
+  line-height: 1.4;
+}
+#lsai-panel .lsai-engine-row {
+  align-items: center;
+  background: var(--lsai-bg2);
+  border: 1px solid var(--lsai-border);
+  border-radius: var(--lsai-radius-9);
+  display: flex;
+  gap: var(--lsai-space-10);
+  justify-content: space-between;
+  padding: var(--lsai-space-9) var(--lsai-space-10);
+}
+#lsai-panel .lsai-engine-words {
+  min-width: 0;
+}
+#lsai-panel .lsai-engine-status {
+  color: var(--lsai-fg2);
+  font-size: var(--lsai-font-12);
+  margin-left: var(--lsai-space-7);
+}
+#lsai-panel .lsai-engine-row .lsai-hint {
+  margin-top: var(--lsai-space-3);
+}
+#lsai-panel .lsai-engine-status.lsai-bad {
+  color: var(--lsai-bad);
+}
+/* "Restart Bridge" stays one line instead of breaking mid-word in a narrow dialog. */
+#lsai-panel .lsai-engine-row > button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+/* Codex: a status line, then its two sources side by side, then how to install the CLI. */
+#lsai-panel .lsai-engine-codex {
+  align-items: stretch;
+  flex-direction: column;
+}
+#lsai-panel .lsai-engine-codex .lsai-hint {
+  overflow-wrap: anywhere;
+}
+#lsai-panel .lsai-engine-choices {
+  display: grid;
+  gap: var(--lsai-space-6);
+  grid-template-columns: 1fr 1fr;
+}
+#lsai-panel .lsai-engine-choice {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  align-items: flex-start;
+  background: var(--lsai-bg);
+  border: 1px solid var(--lsai-border);
+  border-radius: var(--lsai-radius-8);
+  color: var(--lsai-fg);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  font: inherit;
+  gap: var(--lsai-space-2);
+  padding: var(--lsai-space-7) var(--lsai-space-9);
+  text-align: left;
+}
+#lsai-panel .lsai-engine-choice:hover:not(:disabled) {
+  border-color: var(--lsai-fg2);
+}
+#lsai-panel .lsai-engine-choice[aria-checked='true'] {
+  border-color: var(--lsai-mark);
+  box-shadow: inset 0 0 0 1px var(--lsai-mark);
+}
+#lsai-panel .lsai-engine-choice:disabled {
+  cursor: wait;
+  opacity: 0.7;
+}
+#lsai-panel .lsai-engine-choice-label {
+  font-size: var(--lsai-font-13);
+  font-weight: 600;
+}
+#lsai-panel .lsai-engine-choice-note {
+  color: var(--lsai-fg2);
+  font-size: var(--lsai-font-12);
+}
+#lsai-panel .lsai-engine-choice-note.lsai-bad {
+  color: var(--lsai-bad);
+}
+#lsai-panel .lsai-engine-install {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lsai-space-6);
+}
+#lsai-panel .lsai-engine-command {
+  align-items: center;
+  display: flex;
+  gap: var(--lsai-space-8);
+}
+#lsai-panel .lsai-engine-command .lsai-code {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: var(--lsai-space-4) var(--lsai-space-7);
+}
+#lsai-panel .lsai-engine-copy {
+  flex: none;
+}
+#lsai-panel .lsai-engine-modal strong > .lsai-dot {
+  display: inline-block;
+  width: 8px;
+  margin-left: var(--lsai-space-7);
+  vertical-align: middle;
+}
+#lsai-panel .lsai-engine-modal .lsai-dot[data-state='online'] {
+  background: var(--lsai-good);
+}
+#lsai-panel .lsai-engine-modal .lsai-dot[data-state='offline'] {
+  background: var(--lsai-bad);
+}
+#lsai-panel .lsai-engine-choices:has(> :nth-child(3)) {
+  grid-template-columns: minmax(0, 1fr);
+}

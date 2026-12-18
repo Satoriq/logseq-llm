@@ -1,6 +1,44 @@
+import type { ClaudeSource, ClaudeStatus } from '../../../core/src/contracts/bridge-api';
+import { errorMessage } from '../../../core/src/shared/errors.ts';
 import type { PluginEngineChatClient } from '../app/plugin-engine-chat-client';
-import type { CodexSource, CodexStatus, ProviderInfo } from '../contracts/plugin-contracts';
+import type { CodexSource, CodexStatus } from '../contracts/plugin-contracts';
+import { wait } from '../shared/wait.ts';
+import type { BridgeServiceControls } from '../app/bridge-service/types';
+import { BridgeServiceCard } from '../settings/bridge-service-card/index.ts';
+import { createButton, flashButtonLabel } from '../shared/dom/buttons.ts';
+import { classNames } from '../shared/dom/class-names.ts';
+import { copyText } from '../shared/dom/clipboard.ts';
+import { createElement, DOM_ATTRIBUTE, setChildren } from '../shared/dom/element.ts';
+import { listen } from '../shared/dom/events.ts';
+import { STATE_CLASS } from '../shared/dom/state-classes.ts';
+import { createStatusLine, serviceHeading } from '../shared/dom/status-line.ts';
+import type { StatusMessage } from '../shared/dom/status-line.ts';
+import { ModalDialog } from '../shared/modal-dialog/index.ts';
 import type { BridgeClient } from '../transport/bridge-client/index';
+import {
+  ENGINE_CONTROL_CLASS,
+  ENGINE_CONTROL_INSTANCE_KEY,
+  ENGINE_CONTROL_LIMIT,
+  ENGINE_CONTROL_ROLE,
+  ENGINE_CONTROL_STATUS,
+  ENGINE_CONTROL_TEXT,
+} from './engine-control-dialog-constants.ts';
+import {
+  CHECKING_BRIDGE_RUNTIMES,
+  additionalSources,
+  claudeSummary,
+  codexChoices,
+  codexStateFromSettings,
+  codexSummary,
+  connectedBridgeRuntimes,
+  isPickedCodexSource,
+  nativeModelStatus,
+  noticeAfterAction,
+  OFFLINE_BRIDGE_RUNTIMES,
+  shouldOfferCodexInstall,
+  UNCONFIGURED_BRIDGE_RUNTIMES,
+} from './engine-control-status.ts';
+import type { BridgeRuntimes, CodexChoice, CodexState, RuntimeStatus } from './engine-control-status.ts';
 
 export type EngineControlOptions = {
   doc: Document;
@@ -10,277 +48,425 @@ export type EngineControlOptions = {
   nativeModel?: string;
   nativeModelLabel?: string;
   bridge: BridgeClient | null;
+  /** The Bridge's one-click buttons; without them its row only restarts it. */
+  service?: BridgeServiceControls | undefined;
   /** Reloads the Model menu after the Bridge starts running a different program. */
   onProvidersChanged?: () => void;
 };
 
-const CODEX_SOURCE_LABEL: Record<CodexSource, string> = { extension: 'ChatGPT extension', cli: 'Standalone CLI' };
+type EngineAction = { label: string; run: () => Promise<void> };
+type RuntimeRow = RuntimeStatus & { name: string; action: EngineAction | null };
+type ActionButtonOptions = { label: string; title: string; onClick: () => void };
 
-type EngineRow = { name: string; status: string; detail: string; action?: { label: string; run: () => Promise<void> } };
-
-function nativeModelStatus(client: PluginEngineChatClient | undefined, model: string | undefined, label: string | undefined): Pick<EngineRow, 'status' | 'detail'> {
-  const modelLabel = label ?? 'the default browser-local model';
-  const status = client?.nativeQwenStatus(model) ?? 'unavailable';
-  if (status === 'ready') return { status: 'Ready', detail: `${modelLabel} is loaded in this Logseq session.` };
-  if (status === 'preparing') return { status: 'Preparing', detail: `Downloading or preparing ${modelLabel} in the browser worker.` };
-  if (status === 'not-prepared') return { status: 'Not loaded', detail: `Choose ${modelLabel} in the Model menu to download it on first use.` };
-  return { status: 'Unavailable', detail: 'Browser-local Hugging Face is unavailable for this graph.' };
+async function answersHealthCheck(bridge: BridgeClient): Promise<boolean> {
+  try {
+    await bridge.health(ENGINE_CONTROL_LIMIT.restartHealthTimeoutMs);
+    return true;
+  } catch {
+    // Still restarting; the caller polls again.
+    return false;
+  }
 }
 
-function providerById(providers: readonly ProviderInfo[], id: string): ProviderInfo | undefined {
-  return providers.find((provider) => provider.id.toLowerCase() === id);
+/** Polls until a restarted Bridge answers. The status refresh afterwards explains a slow or failed restart. */
+async function waitForRestartedBridge(bridge: BridgeClient): Promise<void> {
+  for (let attempt = 0; attempt < ENGINE_CONTROL_LIMIT.restartPollAttempts; attempt += 1) {
+    await wait(ENGINE_CONTROL_LIMIT.restartPollIntervalMs);
+    if (await answersHealthCheck(bridge)) return;
+  }
+}
+
+function failureText(error: unknown): string {
+  return errorMessage(error, ENGINE_CONTROL_TEXT.unknownError);
+}
+
+/** Shows each runtime's status with its restart control. It never changes the chat's selected provider. */
+class EngineControlDialog {
+  readonly #options: EngineControlOptions;
+  readonly #document: Document;
+  readonly #modal: ModalDialog;
+  #serviceCard: BridgeServiceCard | null = null;
+  #runtimes: BridgeRuntimes;
+  #claude: ClaudeStatus | null = null;
+  #codex: CodexState = { kind: 'checking' };
+  #notice: StatusMessage | null = null;
+  #busy = false;
+
+  constructor(options: EngineControlOptions) {
+    this.#options = options;
+    this.#document = options.doc;
+    this.#runtimes = options.bridge ? CHECKING_BRIDGE_RUNTIMES : UNCONFIGURED_BRIDGE_RUNTIMES;
+    this.#modal = new ModalDialog({
+      document: options.doc,
+      host: options.host,
+      label: ENGINE_CONTROL_TEXT.dialogLabel,
+      title: ENGINE_CONTROL_TEXT.title,
+      closeTitle: ENGINE_CONTROL_TEXT.close,
+      wrapperClassName: ENGINE_CONTROL_CLASS.wrapper,
+      dialogClassName: ENGINE_CONTROL_CLASS.dialog,
+      bodyClassName: ENGINE_CONTROL_CLASS.body,
+      instanceKey: ENGINE_CONTROL_INSTANCE_KEY,
+    });
+  }
+
+  open(): void {
+    this.#modal.open();
+    if (this.#options.service) this.#addServiceCard(this.#options.service);
+
+    void this.#refreshStatus();
+  }
+
+  /** The card takes the place of the Bridge's row. The other rows depend on the Bridge, so they follow it. */
+  #addServiceCard(service: BridgeServiceControls): void {
+    const card = new BridgeServiceCard({ doc: this.#document, service, look: 'panel', hasTitle: true });
+    let wasRunning = false;
+    const unsubscribe = service.subscribe(({ running }) => {
+      if (wasRunning && running === null) void this.#refreshStatus();
+
+      wasRunning = running !== null;
+    });
+    this.#modal.lifecycleSignal.addEventListener('abort', () => {
+      unsubscribe();
+      card.destroy();
+    });
+    this.#serviceCard = card;
+  }
+
+  #render(): void {
+    if (this.#modal.isClosed) return;
+
+    setChildren(this.#modal.body, [
+      createElement(this.#document, 'div', {
+        className: ENGINE_CONTROL_CLASS.summary,
+        text: ENGINE_CONTROL_TEXT.summary(this.#options.current),
+      }),
+      ...this.#runtimeRows().map((row) => this.#createRuntimeRow(row)),
+      this.#createClaudeSection(),
+      this.#createCodexSection(),
+      this.#notice && createStatusLine(this.#document, this.#notice.text, this.#notice.tone),
+    ]);
+    setChildren(this.#modal.actions, [
+      this.#createActionButton({
+        label: ENGINE_CONTROL_TEXT.refresh,
+        title: ENGINE_CONTROL_TEXT.refreshHint,
+        onClick: () => {
+          void this.#options.service?.refresh();
+          void this.#refreshStatus();
+        },
+      }),
+    ]);
+  }
+
+  #runtimeRows(): RuntimeRow[] {
+    const { bridge, nativeQwen, nativeModel } = this.#options;
+    const state = nativeQwen?.nativeQwenStatus(nativeModel) ?? 'unavailable';
+    const native = nativeModelStatus(state, this.#options.nativeModelLabel);
+    const restartModel =
+      state === 'ready' && nativeQwen
+        ? { label: ENGINE_CONTROL_TEXT.restartModel, run: () => nativeQwen.restartNativeQwen(nativeModel) }
+        : null;
+    const restartBridge: EngineAction = { label: ENGINE_CONTROL_TEXT.restartBridge, run: () => this.#restartBridge() };
+    return [
+      { name: ENGINE_CONTROL_TEXT.nativeName, ...native, action: restartModel },
+      { name: ENGINE_CONTROL_TEXT.ollamaName, ...this.#runtimes.ollama, action: null },
+      { name: ENGINE_CONTROL_TEXT.bridgeName, ...this.#runtimes.bridge, action: bridge ? restartBridge : null },
+    ];
+  }
+
+  #createRuntimeRow(row: RuntimeRow): HTMLElement {
+    if (this.#serviceCard && row.name === ENGINE_CONTROL_TEXT.bridgeName) return this.#serviceCard.root;
+
+    const { action } = row;
+    return createElement(this.#document, 'section', {
+      className: ENGINE_CONTROL_CLASS.row,
+      children: [
+        this.#createRuntimeWords(row.name, row),
+        action &&
+          this.#createActionButton({
+            label: action.label,
+            title: ENGINE_CONTROL_TEXT.actionHint(row.name, action.label),
+            onClick: () => void this.#runAction(action),
+          }),
+      ],
+    });
+  }
+
+  #createRuntimeWords(name: string, runtime: RuntimeStatus, login?: boolean | null): HTMLElement {
+    const online =
+      runtime.status === ENGINE_CONTROL_STATUS.connected || runtime.status === ENGINE_CONTROL_STATUS.ready
+        ? true
+        : undefined;
+    return createElement(this.#document, 'div', {
+      className: ENGINE_CONTROL_CLASS.words,
+      children: [
+        serviceHeading(this.#document, name, login === undefined ? online : login),
+        createElement(this.#document, 'span', {
+          className: classNames(ENGINE_CONTROL_CLASS.status, { [STATE_CLASS.bad]: runtime.isMissing ?? false }),
+          text: runtime.status,
+        }),
+        login === undefined && createStatusLine(this.#document, runtime.detail),
+      ],
+    });
+  }
+
+  #createClaudeSection(): HTMLElement {
+    const status = this.#claude;
+    if (!status)
+      return this.#createRuntimeRow({ name: ENGINE_CONTROL_TEXT.claudeName, ...this.#runtimes.claude, action: null });
+    const summary = claudeSummary(status);
+    return createElement(this.#document, 'section', {
+      className: ENGINE_CONTROL_CLASS.codexSection,
+      children: [
+        this.#createRuntimeWords(ENGINE_CONTROL_TEXT.claudeName, summary, summary.isMissing ? false : status.signedIn),
+        createElement(this.#document, 'div', {
+          className: ENGINE_CONTROL_CLASS.choices,
+          attributes: {
+            [DOM_ATTRIBUTE.role]: ENGINE_CONTROL_ROLE.radioGroup,
+            [DOM_ATTRIBUTE.ariaLabel]: 'Which Claude the Bridge runs',
+          },
+          children: (['desktop', 'cli', ...additionalSources(status)] as const).map((source) => {
+            const found = status[source];
+            return this.#createChoice(
+              {
+                label:
+                  source === 'desktop'
+                    ? 'Claude Desktop'
+                    : source === 'cli'
+                      ? 'Standalone CLI'
+                      : (status[source]?.label ?? 'Other installation'),
+                title: found?.path ?? 'Not found',
+                note: found ? (found.version ?? 'Found') : 'Not found',
+                isSelected: status.source === source,
+                isFound: Boolean(found),
+              },
+              () => void this.#pickClaude(source),
+              !found,
+            );
+          }),
+        }),
+        createStatusLine(this.#document, summary.detail),
+      ],
+    });
+  }
+
+  async #pickClaude(source: ClaudeSource): Promise<void> {
+    const { bridge } = this.#options;
+    if (!bridge || this.#busy || this.#claude?.source === source) return;
+    await this.#runAction({
+      label: 'Switch Claude source',
+      run: async () => {
+        await bridge.saveClaudeSource(source);
+        this.#options.onProvidersChanged?.();
+      },
+    });
+  }
+
+  /** Codex: which of its two programs the Bridge runs, what it found, and how to get the CLI. */
+  #createCodexSection(): HTMLElement | null {
+    if (!this.#options.bridge) return null;
+
+    const status = this.#codex.kind === 'reported' ? this.#codex.status : null;
+    const summary = codexSummary(this.#codex);
+    const login =
+      summary.isMissing || status?.login === 'signed-out'
+        ? false
+        : status?.login === 'chatgpt' || status?.login === 'api-key'
+          ? true
+          : null;
+    return createElement(this.#document, 'section', {
+      className: ENGINE_CONTROL_CLASS.codexSection,
+      children: [
+        this.#createRuntimeWords(ENGINE_CONTROL_TEXT.codexName, summary, login),
+        status && this.#createCodexChoices(status),
+        !(status?.source === 'cli' && !status.cli) && createStatusLine(this.#document, summary.detail),
+        status && shouldOfferCodexInstall(status) && this.#createCodexInstall(status),
+      ],
+    });
+  }
+
+  #createCodexChoices(status: CodexStatus): HTMLElement {
+    return createElement(this.#document, 'div', {
+      className: ENGINE_CONTROL_CLASS.choices,
+      attributes: {
+        [DOM_ATTRIBUTE.role]: ENGINE_CONTROL_ROLE.radioGroup,
+        [DOM_ATTRIBUTE.ariaLabel]: ENGINE_CONTROL_TEXT.codexChoicesLabel,
+      },
+      children: codexChoices(status).map((choice) =>
+        this.#createChoice(choice, () => void this.#pickCodex(choice.source)),
+      ),
+    });
+  }
+
+  /** A radio whose visible label and note name it, so it gets no aria-label of its own. */
+  #createChoice(choice: Omit<CodexChoice, 'source'>, pick: () => void, disabled = false): HTMLButtonElement {
+    const button = createElement(this.#document, 'button', {
+      className: ENGINE_CONTROL_CLASS.choice,
+      title: choice.title,
+      attributes: {
+        [DOM_ATTRIBUTE.type]: 'button',
+        [DOM_ATTRIBUTE.role]: ENGINE_CONTROL_ROLE.radio,
+        [DOM_ATTRIBUTE.ariaChecked]: String(choice.isSelected),
+        [DOM_ATTRIBUTE.disabled]: this.#busy || disabled,
+      },
+      children: [
+        createElement(this.#document, 'span', { className: ENGINE_CONTROL_CLASS.choiceLabel, text: choice.label }),
+        createElement(this.#document, 'span', {
+          className: classNames(ENGINE_CONTROL_CLASS.choiceNote, { [STATE_CLASS.bad]: !choice.isFound }),
+          text: choice.note,
+        }),
+      ],
+    });
+    listen({
+      target: button,
+      type: 'click',
+      listener: pick,
+      signal: this.#modal.lifecycleSignal,
+    });
+    return button;
+  }
+
+  #createCodexInstall(status: CodexStatus): HTMLElement {
+    return createElement(this.#document, 'div', {
+      className: ENGINE_CONTROL_CLASS.install,
+      children: [
+        createStatusLine(this.#document, ENGINE_CONTROL_TEXT.codexInstall),
+        ...status.install.map((command) => this.#createInstallCommand(command)),
+      ],
+    });
+  }
+
+  #createInstallCommand(command: string): HTMLElement {
+    const copyButton = createButton(this.#document, {
+      className: ENGINE_CONTROL_CLASS.copyButton,
+      label: ENGINE_CONTROL_TEXT.copy,
+      title: ENGINE_CONTROL_TEXT.copyHint(command),
+      signal: this.#modal.lifecycleSignal,
+      onClick: () => void this.#copyInstallCommand(command, copyButton),
+    });
+    return createElement(this.#document, 'div', {
+      className: ENGINE_CONTROL_CLASS.command,
+      children: [
+        createElement(this.#document, 'code', { className: ENGINE_CONTROL_CLASS.code, text: command }),
+        copyButton,
+      ],
+    });
+  }
+
+  #createActionButton(options: ActionButtonOptions): HTMLButtonElement {
+    return createButton(this.#document, {
+      className: ENGINE_CONTROL_CLASS.actionButton,
+      label: options.label,
+      title: options.title,
+      disabled: this.#busy,
+      signal: this.#modal.lifecycleSignal,
+      onClick: options.onClick,
+    });
+  }
+
+  async #copyInstallCommand(command: string, copyButton: HTMLButtonElement): Promise<void> {
+    if (!(await copyText(this.#document, command))) return;
+
+    flashButtonLabel(copyButton, {
+      label: ENGINE_CONTROL_TEXT.copied,
+      restoreLabel: ENGINE_CONTROL_TEXT.copy,
+      durationMs: ENGINE_CONTROL_LIMIT.copiedLabelMs,
+    });
+  }
+
+  /** Locks every control and redraws, so a second click cannot start overlapping work. */
+  #startWork(notice: StatusMessage | null): void {
+    this.#busy = true;
+    this.#notice = notice;
+    this.#render();
+  }
+
+  async #refreshStatus(): Promise<void> {
+    if (this.#busy) return;
+
+    this.#startWork(null);
+    this.#notice = await this.#loadStatus();
+    this.#busy = false;
+    this.#render();
+  }
+
+  /** Reloads the Bridge's runtimes; returns the error to show when the Bridge did not answer. */
+  async #loadStatus(): Promise<StatusMessage | null> {
+    const { bridge } = this.#options;
+    if (!bridge) return null;
+
+    try {
+      const [health, providers, codex, claude] = await Promise.all([
+        bridge.health(ENGINE_CONTROL_LIMIT.refreshHealthTimeoutMs),
+        bridge.providers(),
+        bridge.codexStatus().catch(async () => (await bridge.settings().catch(() => null))?.codex),
+        bridge.claudeStatus?.().catch(() => null),
+      ]);
+      this.#claude = claude ?? null;
+      this.#codex = codexStateFromSettings(codex ? { codex } : null);
+      this.#runtimes = connectedBridgeRuntimes({ version: health.version, providers });
+      return null;
+    } catch (error) {
+      this.#codex = { kind: 'unreported' };
+      this.#claude = null;
+      this.#runtimes = OFFLINE_BRIDGE_RUNTIMES;
+      return { text: ENGINE_CONTROL_TEXT.refreshFailed(failureText(error)), tone: 'bad' };
+    }
+  }
+
+  async #runAction(action: EngineAction): Promise<void> {
+    if (this.#busy) return;
+
+    this.#startWork({ text: ENGINE_CONTROL_TEXT.actionRunning(action.label), tone: 'neutral' });
+    const outcome = await this.#actionOutcome(action);
+    this.#notice = noticeAfterAction(outcome, await this.#loadStatus());
+    this.#busy = false;
+    this.#render();
+  }
+
+  async #actionOutcome(action: EngineAction): Promise<StatusMessage> {
+    try {
+      await action.run();
+      return { text: ENGINE_CONTROL_TEXT.actionFinished(action.label), tone: 'neutral' };
+    } catch (error) {
+      return { text: ENGINE_CONTROL_TEXT.actionFailed(action.label, failureText(error)), tone: 'bad' };
+    }
+  }
+
+  async #pickCodex(source: CodexSource): Promise<void> {
+    const { bridge } = this.#options;
+    if (!bridge || this.#busy || isPickedCodexSource(this.#codex, source)) return;
+
+    this.#startWork(null);
+    const switched = await this.#saveCodexSource(bridge, source);
+    this.#busy = false;
+    // A refresh clears the notice, so a failed switch only redraws to keep its message.
+    if (switched) await this.#refreshStatus();
+    else this.#render();
+  }
+
+  async #saveCodexSource(bridge: BridgeClient, source: CodexSource): Promise<boolean> {
+    try {
+      const settings = await bridge.saveCodexSource(source);
+      if (settings.codex) this.#codex = { kind: 'reported', status: settings.codex };
+    } catch (error) {
+      this.#notice = { text: ENGINE_CONTROL_TEXT.codexSwitchFailed(failureText(error)), tone: 'bad' };
+      return false;
+    }
+
+    this.#options.onProvidersChanged?.();
+    return true;
+  }
+
+  async #restartBridge(): Promise<void> {
+    const { bridge } = this.#options;
+    if (!bridge) throw new Error(ENGINE_CONTROL_TEXT.bridgeMissingError);
+
+    await bridge.agentAction('restart');
+    await waitForRestartedBridge(bridge);
+  }
 }
 
 /** A compact control surface for runtimes; it never changes the selected chat provider. */
 export function openEngineControlDialog(options: EngineControlOptions): void {
-  options.host.querySelector('.lsai-engine-modal-wrap')?.remove();
-  const { doc } = options;
-  const create = <K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] => {
-    const element = doc.createElement(tag);
-    if (className) element.className = className;
-    if (text !== undefined) element.textContent = text;
-    return element;
-  };
-  const opener = doc.activeElement as HTMLElement | null;
-  const wrapper = create('div', 'lsai-modal-wrap lsai-engine-modal-wrap');
-  const dialog = create('div', 'lsai-modal lsai-engine-modal');
-  dialog.tabIndex = -1;
-  dialog.setAttribute('role', 'dialog');
-  dialog.setAttribute('aria-modal', 'true');
-  dialog.setAttribute('aria-label', 'Engine status and controls');
-  const header = create('div', 'lsai-modal-head');
-  const closeButton = create('button', 'lsai-icon', '×');
-  closeButton.type = 'button';
-  closeButton.title = 'Close engine controls';
-  header.append(create('strong', undefined, 'Engine'), closeButton);
-  const body = create('div', 'lsai-modal-body lsai-engine-body');
-  const actions = create('div', 'lsai-actions lsai-modal-actions');
-  dialog.append(header, body, actions);
-  wrapper.append(dialog);
-
-  let closed = false;
-  let busy = false;
-  let bridgeDetail = options.bridge ? 'Checking…' : 'Bridge is not configured for this plugin.';
-  let bridgeStatus = options.bridge ? 'Checking' : 'Not configured';
-  let ollamaDetail = options.bridge ? 'Checking through Bridge…' : 'Requires a configured Bridge.';
-  let ollamaStatus = options.bridge ? 'Checking' : 'Not configured';
-  let cliDetail = options.bridge ? 'Checking through Bridge…' : 'Requires a configured Bridge.';
-  let cliStatus = options.bridge ? 'Checking' : 'Not configured';
-  let codex: CodexStatus | null = null;
-  let codexChecked = false;
-  let notice = '';
-
-  const close = (): void => {
-    closed = true;
-    wrapper.remove();
-    opener?.focus();
-  };
-  closeButton.addEventListener('click', close);
-  wrapper.addEventListener('pointerdown', (event) => {
-    if (event.target === wrapper) close();
-  });
-  wrapper.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      close();
-    }
-  });
-
-  const button = (label: string, title: string, run: () => void, primary = false): HTMLButtonElement => {
-    const control = create('button', primary ? 'lsai-primary' : 'lsai-btn2', label);
-    control.type = 'button';
-    control.title = title;
-    control.disabled = busy;
-    control.addEventListener('click', run);
-    return control;
-  };
-
-  /** Codex: which of the two programs runs, what was found, and how to get the CLI. */
-  const codexSection = (): HTMLElement | null => {
-    if (!options.bridge) return null;
-    const element = create('section', 'lsai-engine-row lsai-engine-codex');
-    const words = create('div', 'lsai-engine-words');
-    element.append(words);
-    if (!codex) {
-      words.append(create('strong', undefined, 'Codex'), create('span', 'lsai-engine-status', codexChecked ? 'Unknown' : 'Checking'), create('div', 'lsai-hint', codexChecked ? 'This Bridge does not say where Codex comes from. Restart it after updating.' : 'Checking through Bridge…'));
-      return element;
-    }
-    const status = codex;
-    const sourceLabel = CODEX_SOURCE_LABEL[status.source];
-    const detail = status.path
-      ? `${status.picked ? 'Your choice' : 'Picked automatically'}: ${status.path}`
-      : `Codex is set up but its program is missing: no ${status.source === 'extension' ? 'ChatGPT extension' : 'standalone Codex CLI'} was found.`;
-    words.append(create('strong', undefined, 'Codex'), create('span', status.path ? 'lsai-engine-status' : 'lsai-engine-status lsai-bad', status.path ? sourceLabel : 'Program missing'), create('div', 'lsai-hint', detail));
-    const choices = create('div', 'lsai-engine-choices');
-    choices.setAttribute('role', 'radiogroup');
-    choices.setAttribute('aria-label', 'Which Codex the Bridge runs');
-    for (const source of ['extension', 'cli'] as const) {
-      const found = status[source];
-      const choice = create('button', 'lsai-engine-choice');
-      choice.type = 'button';
-      choice.setAttribute('role', 'radio');
-      choice.setAttribute('aria-checked', String(status.source === source));
-      choice.disabled = busy;
-      const note = found ? (source === 'extension' && status.extension?.version ? `Found, ${status.extension.version}` : 'Found') : 'Not found';
-      choice.title = found ? `Run ${found.path}` : `No ${CODEX_SOURCE_LABEL[source].toLowerCase()} on this Mac`;
-      choice.append(create('span', 'lsai-engine-choice-label', CODEX_SOURCE_LABEL[source]), create('span', found ? 'lsai-engine-choice-note' : 'lsai-engine-choice-note lsai-bad', note));
-      choice.addEventListener('click', () => void pickCodex(source));
-      choices.append(choice);
-    }
-    element.append(choices);
-    // The CLI keeps one path across updates. Offer it when it's missing and it's wanted or nothing works.
-    if (!status.cli && (status.source === 'cli' || !status.path)) {
-      const install = create('div', 'lsai-engine-install');
-      install.append(create('div', 'lsai-hint', 'No standalone Codex CLI was found. To install it, run one of these in Terminal, then press Refresh status:'));
-      for (const command of status.install) {
-        const line = create('div', 'lsai-engine-command');
-        const code = create('code', 'lsai-code', command);
-        const copy = create('button', 'lsai-btn2 lsai-engine-copy', 'Copy');
-        copy.type = 'button';
-        copy.title = `Copy “${command}”`;
-        copy.addEventListener('click', () => {
-          void doc.defaultView?.navigator.clipboard?.writeText(command).then(() => {
-            copy.textContent = 'Copied';
-            setTimeout(() => (copy.textContent = 'Copy'), 1200);
-          });
-        });
-        line.append(code, copy);
-        install.append(line);
-      }
-      element.append(install);
-    }
-    return element;
-  };
-
-  const draw = (): void => {
-    if (closed) return;
-    const native = nativeModelStatus(options.nativeQwen, options.nativeModel, options.nativeModelLabel);
-    const rows: EngineRow[] = [
-      {
-        name: 'Browser-local Hugging Face',
-        ...native,
-        ...(options.nativeQwen === undefined
-          ? {}
-          : { action: { label: native.status === 'Preparing' ? 'Preparing…' : 'Restart model', run: async () => options.nativeQwen?.restartNativeQwen(options.nativeModel) } }),
-      },
-      {
-        name: 'Ollama connection',
-        status: ollamaStatus,
-        detail: ollamaDetail,
-      },
-      {
-        name: 'Bridge service',
-        status: bridgeStatus,
-        detail: bridgeDetail,
-        ...(options.bridge === null ? {} : { action: { label: 'Restart Bridge', run: async () => restartBridge() } }),
-      },
-      { name: 'Bridge CLI', status: cliStatus, detail: cliDetail },
-    ];
-    body.replaceChildren(
-      create('div', 'lsai-engine-summary', `Current chat engine: ${options.current}. Pick any available model from the single Model menu; this panel only shows engine status and controls.`),
-      ...rows.map((row) => {
-        const element = create('section', 'lsai-engine-row');
-        const words = create('div', 'lsai-engine-words');
-        words.append(create('strong', undefined, row.name), create('span', 'lsai-engine-status', row.status), create('div', 'lsai-hint', row.detail));
-        element.append(words);
-        if (row.action) element.append(button(row.action.label, `${row.name}: ${row.action.label}`, () => void run(row.action!)));
-        return element;
-      }),
-      ...[codexSection()].filter((element): element is HTMLElement => element !== null),
-      ...(notice === '' ? [] : [create('div', notice.startsWith('Could not') ? 'lsai-hint lsai-bad' : 'lsai-hint', notice)]),
-    );
-    actions.replaceChildren(button('Refresh status', 'Check all available engine connections again', () => void refresh()));
-  };
-
-  const refresh = async (): Promise<void> => {
-    if (busy) return;
-    busy = true;
-    notice = '';
-    draw();
-    try {
-      const bridge = options.bridge;
-      if (!bridge) return;
-      const [health, providers, settings] = await Promise.all([bridge.health(3_000), bridge.providers(), bridge.settings().catch(() => null)]);
-      codex = settings?.codex ?? null;
-      codexChecked = true;
-      bridgeStatus = 'Connected';
-      bridgeDetail = `Bridge ${health.version ?? 'running'} is available. Its Ollama and CLI models appear in the same Model menu.`;
-      const ollama = providerById(providers, 'ollama');
-      ollamaStatus = ollama ? 'Connected' : 'Unavailable';
-      const names = ollama?.models.slice(0, 3).map((model) => model.label || model.id).join(' · ') ?? '';
-      ollamaDetail = ollama
-        ? `${ollama.models.length} local model${ollama.models.length === 1 ? '' : 's'} via Bridge${names === '' ? '.' : `: ${names}.`}`
-        : 'Bridge did not report a usable Ollama connection.';
-      const cli = providers.filter((provider) => /claude|codex/iu.test(provider.id));
-      cliStatus = cli.length > 0 ? 'Connected' : 'Unavailable';
-      cliDetail = cli.length > 0 ? cli.map((provider) => provider.label).join(' · ') : 'Bridge did not report Claude Code or Codex CLI.';
-    } catch (error) {
-      bridgeStatus = 'Offline';
-      bridgeDetail = 'Bridge did not answer its health check.';
-      ollamaStatus = 'Unknown';
-      ollamaDetail = 'Bridge is offline, so Ollama cannot be checked here.';
-      cliStatus = 'Unknown';
-      cliDetail = 'Bridge is offline, so CLI services cannot be checked here.';
-      notice = `Could not refresh Bridge status: ${error instanceof Error ? error.message : 'unknown error'}`;
-    } finally {
-      busy = false;
-      draw();
-    }
-  };
-
-  const run = async (action: { label: string; run: () => Promise<void> }): Promise<void> => {
-    if (busy) return;
-    busy = true;
-    notice = `${action.label}…`;
-    draw();
-    try {
-      await action.run();
-      notice = `${action.label} finished.`;
-    } catch (error) {
-      notice = `Could not ${action.label.toLowerCase()}: ${error instanceof Error ? error.message : 'unknown error'}`;
-    } finally {
-      busy = false;
-      await refresh();
-    }
-  };
-
-  const pickCodex = async (source: CodexSource): Promise<void> => {
-    const bridge = options.bridge;
-    if (!bridge || busy || codex?.source === source && codex.picked) return;
-    busy = true;
-    notice = '';
-    draw();
-    let switched = false;
-    try {
-      codex = (await bridge.saveCodexSource(source)).codex ?? codex;
-      switched = true;
-      options.onProvidersChanged?.();
-    } catch (error) {
-      notice = `Could not switch Codex: ${error instanceof Error ? error.message : 'unknown error'}`;
-    } finally {
-      busy = false;
-      // A refresh clears the notice, so a failed switch only redraws to keep its message.
-      if (switched) await refresh();
-      else draw();
-    }
-  };
-
-  const restartBridge = async (): Promise<void> => {
-    const bridge = options.bridge;
-    if (!bridge) throw new Error('Bridge is not configured.');
-    await bridge.agentAction('restart');
-    for (let attempt = 0; attempt < 8; attempt += 1) {
-      await new Promise<void>((resolve) => setTimeout(resolve, 500));
-      try {
-        await bridge.health(1_000);
-        return;
-      } catch {
-        // The status refresh below explains a slow or failed restart.
-      }
-    }
-  };
-
-  options.host.append(wrapper);
-  dialog.focus();
-  void refresh();
+  new EngineControlDialog(options).open();
 }

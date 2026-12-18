@@ -53,9 +53,21 @@ test('plain entries are whole words in any script and case; /regex/ matches anyw
   const passport = parseBannedTerm('паспорт');
   assert.deepEqual(matchedTerms('мій Паспорт тут', [passport]), ['паспорт'], 'Ukrainian words have real boundaries');
   assert.deepEqual(matchedTerms('паспортний стіл', [passport]), []);
-  assert.deepEqual(matchedTerms('the account   number is', [parseBannedTerm('account number')]), ['account number'], 'a phrase tolerates extra spaces');
-  assert.deepEqual(matchedTerms('bankruptcy', [parseBannedTerm('/bank/')]), ['/bank/'], 'a regex matches parts of words');
-  assert.deepEqual(matchedTerms('Паспорт 1234', [parseBannedTerm('/паспорт\\s*\\d+/')]), ['/паспорт\\s*\\d+/'], 'a regex is case-insensitive');
+  assert.deepEqual(
+    matchedTerms('the account   number is', [parseBannedTerm('account number')]),
+    ['account number'],
+    'a phrase tolerates extra spaces',
+  );
+  assert.deepEqual(
+    matchedTerms('bankruptcy', [parseBannedTerm('/bank/')]),
+    ['/bank/'],
+    'a regex matches parts of words',
+  );
+  assert.deepEqual(
+    matchedTerms('Паспорт 1234', [parseBannedTerm('/паспорт\\s*\\d+/')]),
+    ['/паспорт\\s*\\d+/'],
+    'a regex is case-insensitive',
+  );
   assert.throws(() => parseBannedTerm('/(unclosed/'), /isn't a valid regular expression/);
 });
 
@@ -65,7 +77,17 @@ test('text splits into blocks: bullets with their property lines, RAG sources, a
     splitTextUnits(outline).map((unit) => unit.lines),
     [['Page "Money"'], ['- Accounts'], ['  - Bank: 1234', '    pin:: 9999'], ['  - Groceries']],
   );
-  const retrieved = ['<retrieved_notes>', '[1] Money', 'Page: Money', '', 'Block: bank 1234', '', '[2] Trips', 'Block: Kyiv', '</retrieved_notes>'].join('\n');
+  const retrieved = [
+    '<retrieved_notes>',
+    '[1] Money',
+    'Page: Money',
+    '',
+    'Block: bank 1234',
+    '',
+    '[2] Trips',
+    'Block: Kyiv',
+    '</retrieved_notes>',
+  ].join('\n');
   assert.deepEqual(
     splitTextUnits(retrieved).map((unit) => unit.kind),
     ['line', 'source', 'source', 'line'],
@@ -74,7 +96,11 @@ test('text splits into blocks: bullets with their property lines, RAG sources, a
 
 test('Deny removes a block, Accept keeps one, and the answers hold for the rest of the chat', async () => {
   const text = ['- my bank is Mono', '  - card pin 1234', '  - groceries'].join('\n');
-  const { review, cards, outcomes } = reviewWith(['bank', 'pin'], (request) => ({ decision: 'apply', reason: 'user', accepted: [itemIds(request)[1] as string] }));
+  const { review, cards, outcomes } = reviewWith(['bank', 'pin'], (request) => ({
+    decision: 'apply',
+    reason: 'user',
+    accepted: [itemIds(request)[1] as string],
+  }));
   const first = await review.reviewText(text, place);
   assert.equal(cards.length, 1);
   assert.equal(cards[0]?.alwaysAsk, true, 'Apply all never covers a banned-words card');
@@ -87,11 +113,19 @@ test('Deny removes a block, Accept keeps one, and the answers hold for the rest 
   assert.equal(again.text, first.text);
 
   // An accepted block that now matches another banned word is asked about again.
-  const { review: wider, cards: widerCards } = reviewWith(['bank', 'pin', 'card'], () => ({ decision: 'apply', reason: 'user', accepted: [] }));
+  const { review: wider, cards: widerCards } = reviewWith(['bank', 'pin', 'card'], () => ({
+    decision: 'apply',
+    reason: 'user',
+    accepted: [],
+  }));
   await wider.reviewText(text, place);
   await wider.reviewText(text, place);
   assert.equal(widerCards.length, 1, 'only the first review asks; answers are remembered');
-  assert.equal(await review.reviewText(text, { ...place, chatId: 'another chat' }).then(() => cards.length), 2, 'another chat asks again');
+  assert.equal(
+    await review.reviewText(text, { ...place, chatId: 'another chat' }).then(() => cards.length),
+    2,
+    'another chat asks again',
+  );
 });
 
 test('Abort stops the question and sends nothing; no panel or a timeout denies without remembering', async () => {
@@ -120,11 +154,24 @@ test('Abort stops the question and sends nothing; no panel or a timeout denies w
 
 test('a banned-words card takes per-block answers and Abort while waiting, but never Apply all', async () => {
   const approvals = new Approvals({ events: () => new EventLog('banned-test'), requireUi: false });
-  const request: ApprovalRequest = { tool: 'banned_words', title: 'Review 2 blocks', target: 'x', body: { kind: 'banned', items: [{ id: '0', text: 'a', matches: ['a'] }, { id: '1', text: 'b', matches: ['b'] }] }, warnings: [], alwaysAsk: true };
+  const request: ApprovalRequest = {
+    tool: 'banned_words',
+    title: 'Review 2 blocks',
+    target: 'x',
+    body: {
+      kind: 'banned',
+      items: [
+        { id: '0', text: 'a', matches: ['a'] },
+        { id: '1', text: 'b', matches: ['b'] },
+      ],
+    },
+    warnings: [],
+    alwaysAsk: true,
+  };
   const pending = approvals.request('chat', 'turn', request);
   const [waiting] = approvals.pending('chat');
   assert.equal(approvals.decide(waiting?.id as string, 'apply-all'), false);
-  assert.equal(approvals.decide(waiting?.id as string, 'apply', undefined, ['1', 'invented']), true);
+  assert.equal(approvals.decide(waiting?.id as string, 'apply', { accepted: ['1', 'invented'] }), true);
   assert.deepEqual((await pending).decision.accepted, ['1'], 'unknown ids are dropped');
 
   const second = approvals.request('chat', 'turn', request);
@@ -144,15 +191,25 @@ test('every read result passes the review; Abort returns nothing and stops the q
   };
   const events = new EventLog('banned-test');
   const denying = reviewWith(['bank'], () => ({ decision: 'apply', reason: 'user', accepted: [] }));
-  const runner = new ToolRunner({ tools: [read], audit: new AuditLog(join(dir, 'audit.jsonl')), events: () => events, review: denying.review });
+  const runner = new ToolRunner({
+    tools: [read],
+    audit: new AuditLog(join(dir, 'audit.jsonl')),
+    events: () => events,
+    review: denying.review,
+  });
   const result = await runner.call('get_page', {}, { locality: 'cloud', chatId: 'chat', turnId: 'turn' });
   assert.equal(result.isError, false);
   assert.doesNotMatch(result.text, /bank/);
-  assert.match(result.text, /removed by the user/);
+  assert.match(result.text, /\[removed\]/);
   assert.match(result.text, /groceries/);
 
   const aborting = reviewWith(['bank'], () => ({ decision: 'reject', reason: 'aborted' }));
-  const stopped = new ToolRunner({ tools: [read], audit: new AuditLog(join(dir, 'audit.jsonl')), events: () => events, review: aborting.review });
+  const stopped = new ToolRunner({
+    tools: [read],
+    audit: new AuditLog(join(dir, 'audit.jsonl')),
+    events: () => events,
+    review: aborting.review,
+  });
   const aborted = await stopped.call('get_page', {}, { locality: 'cloud', chatId: 'chat', turnId: 'turn' });
   assert.equal(aborted.isError, true);
   assert.doesNotMatch(aborted.text, /bank|groceries/);
@@ -177,16 +234,40 @@ test('Abort on retrieved notes ends the turn before the model is called', async 
     words: async () => ['bank'],
     request: async (chatId, turnId, request) => {
       cards.push(request);
-      return { view: { ...request, id: 'card', chatId, turnId, createdAt: 0 }, decision: { decision: 'reject', reason: 'aborted' } };
+      return {
+        view: { ...request, id: 'card', chatId, turnId, createdAt: 0 },
+        decision: { decision: 'reject', reason: 'aborted' },
+      };
     },
     cancel: (chatId) => void turns?.cancel(chatId),
   });
-  turns = new TurnRunner({ store, providers: [new EchoProvider()], audit: new AuditLog(join(dir, 'audit.jsonl')), epoch: 'banned-test', notes, review: stopping });
-  const started = await turns.start(chat.id, { text: 'what is my bank?', providerId: 'echo', model: 'echo', effort: 'auto', contextUuids: [], retrieved: [{ uuid: '11111111-1111-4111-8111-111111111111', ordinal: 0 }] });
+  turns = new TurnRunner({
+    store,
+    providers: [new EchoProvider()],
+    audit: new AuditLog(join(dir, 'audit.jsonl')),
+    epoch: 'banned-test',
+    notes,
+    review: stopping,
+  });
+  const started = await turns.start(chat.id, {
+    text: 'what is my bank?',
+    providerId: 'echo',
+    model: 'echo',
+    effort: 'auto',
+    contextUuids: [],
+    retrieved: [{ uuid: '11111111-1111-4111-8111-111111111111', ordinal: 0 }],
+  });
   await started.done;
   assert.equal(cards.length, 1);
   const messages = await store.messages(chat.id);
-  assert.deepEqual(messages.map((message) => message.role), ['user'], 'the model never answered, so it was never called');
-  const end = turns.eventLog(chat.id).since(0).events.find((event) => event.type === 'turn.end');
+  assert.deepEqual(
+    messages.map((message) => message.role),
+    ['user'],
+    'the model never answered, so it was never called',
+  );
+  const end = turns
+    .eventLog(chat.id)
+    .since(0)
+    .events.find((event) => event.type === 'turn.end');
   assert.equal(end?.data.stopReason, 'cancelled');
 });

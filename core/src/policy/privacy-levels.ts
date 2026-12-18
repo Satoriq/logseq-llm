@@ -1,3 +1,4 @@
+import { isStringArray } from '../shared/guards.ts';
 import { PRIVATE_TAG } from './privacy-policy.ts';
 import type { Levels } from './privacy-policy.ts';
 import { parsePill, RuleError } from './privacy-rules.ts';
@@ -13,12 +14,19 @@ export function defaultPrivacyPills(): PrivacyPills {
 }
 
 function normalizePillList(rawRules: unknown, level: string): string[] {
-  if (!Array.isArray(rawRules) || rawRules.some((ruleText) => typeof ruleText !== 'string')) throw new RuleError(`"${level}" must be a list of rules`);
-  if (rawRules.length > MAX_PRIVACY_PILLS) throw new RuleError(`"${level}" has too many rules: ${MAX_PRIVACY_PILLS} at most`);
+  if (!isStringArray(rawRules)) {
+    throw new RuleError(`"${level}" must be a list of rules`);
+  }
+
+  if (rawRules.length > MAX_PRIVACY_PILLS) {
+    throw new RuleError(`"${level}" has too many rules: ${MAX_PRIVACY_PILLS} at most`);
+  }
+
   const seen = new Set<string>();
   return rawRules.flatMap((ruleText) => {
     const { source } = parsePill(ruleText);
     if (seen.has(source.toLowerCase())) return [];
+
     seen.add(source.toLowerCase());
     return [source];
   });
@@ -30,6 +38,7 @@ function normalizePillList(rawRules: unknown, level: string): string[] {
  */
 export function normalizePrivacyPills(raw: unknown): PrivacyPills {
   if (raw === null || typeof raw !== 'object') throw new RuleError('needs the local, cloud and none lists');
+
   const rawPills = raw as Record<string, unknown>;
   return {
     local: normalizePillList(rawPills.local, 'local'),

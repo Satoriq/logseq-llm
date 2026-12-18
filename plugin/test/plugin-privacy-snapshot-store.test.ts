@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { bannedWordsFromPluginPrivacySnapshot, createPluginPrivacySnapshotStore, defaultPluginPrivacySnapshotInput, ensurePluginPrivacySnapshotForGraph, PluginPrivacySnapshotStore, PLUGIN_PRIVACY_SNAPSHOT_LOCK_NAME, PLUGIN_PRIVACY_SNAPSHOT_STORAGE_KEY, updatePluginPrivacySnapshotForGraph } from '../src/engine/privacy-store/index.ts';
+import {
+  bannedWordsFromPluginPrivacySnapshot,
+  createPluginPrivacySnapshotStore,
+  defaultPluginPrivacySnapshotInput,
+  ensurePluginPrivacySnapshotForGraph,
+  PluginPrivacySnapshotStore,
+  PLUGIN_PRIVACY_SNAPSHOT_LOCK_NAME,
+  PLUGIN_PRIVACY_SNAPSHOT_STORAGE_KEY,
+  updatePluginPrivacySnapshotForGraph,
+} from '../src/engine/privacy-store/index.ts';
 import { PLUGIN_ENGINE_STORAGE_SCOPE, ScopedFileStorage } from '../src/engine/storage/index.ts';
 import type { PluginPrivacySnapshotInput } from '../src/engine/privacy-store/index.ts';
 import type { FileStorageLike, WebLockManagerLike } from '../src/engine/storage/index.ts';
@@ -52,7 +61,11 @@ function snapshotInput(overrides: Partial<PluginPrivacySnapshotInput> = {}): Plu
   };
 }
 
-function store(raw: FakeFileStorage, lock = new SerialLock(), now = (): number => 123): { privacy: PluginPrivacySnapshotStore; lock: SerialLock } {
+function store(
+  raw: FakeFileStorage,
+  lock = new SerialLock(),
+  now = (): number => 123,
+): { privacy: PluginPrivacySnapshotStore; lock: SerialLock } {
   return { privacy: new PluginPrivacySnapshotStore({ storage: new ScopedFileStorage(raw), lock, now }), lock };
 }
 
@@ -93,7 +106,8 @@ test('plugin privacy snapshot is absent until an explicit migration saves one', 
 test('the DB-native panel can establish its own conservative first-run policy without Bridge access', async () => {
   const raw = new FakeFileStorage();
   const locks: WebLockManagerLike = {
-    request: async <T>(_name: string, _options: { mode: 'exclusive' }, operation: () => Promise<T>): Promise<T> => operation(),
+    request: async <T>(_name: string, _options: { mode: 'exclusive' }, operation: () => Promise<T>): Promise<T> =>
+      operation(),
   };
 
   assert.deepEqual(defaultPluginPrivacySnapshotInput('Demo'), {
@@ -109,7 +123,11 @@ test('the DB-native panel can establish its own conservative first-run policy wi
   assert.deepEqual(second, first);
   const other = await ensurePluginPrivacySnapshotForGraph(raw, 'Other DB graph', { locks });
   assert.equal(other.graph, 'Other DB graph');
-  assert.notEqual([...raw.values.keys()].filter((key) => key.endsWith('/privacy/policy.json')).length, 1, 'each DB graph has its own policy record');
+  assert.notEqual(
+    [...raw.values.keys()].filter((key) => key.endsWith('/privacy/policy.json')).length,
+    1,
+    'each DB graph has its own policy record',
+  );
 });
 
 test('the direct DB settings editor can replace policy fields without changing the graph scope', async () => {
@@ -146,15 +164,35 @@ test('plugin privacy snapshot stores every policy input atomically and builds th
     bannedWords: ['payroll', '/account\\s+number/'],
     updatedAt: 456,
   });
-  const stored = JSON.parse(String(raw.values.get(PLUGIN_ENGINE_STORAGE_SCOPE + '/' + PLUGIN_PRIVACY_SNAPSHOT_STORAGE_KEY)));
+  const stored = JSON.parse(
+    String(raw.values.get(`${PLUGIN_ENGINE_STORAGE_SCOPE}/${PLUGIN_PRIVACY_SNAPSHOT_STORAGE_KEY}`)),
+  );
   assert.deepEqual(stored, saved);
 
   const policy = await privacy.readPolicyForGraph('Demo');
   assert.ok(policy);
   assert.equal(policy.evaluate({ node: node({ title: 'Project', name: 'project' }), chain: [] }).visibility, 'cloud');
-  assert.equal(policy.evaluate({ node: node({ title: 'Private', name: 'private', tags: [{ id: 2, title: 'private', ident: null }] }), chain: [] }).visibility, 'local');
-  assert.equal(policy.evaluate({ node: node({ title: 'Secret', name: 'secret', tags: [{ id: 3, title: 'secret', ident: null }] }), chain: [] }).visibility, 'hidden');
-  assert.equal(policy.evaluate({ node: node({ title: 'Blocked', name: 'blocked', tags: [{ id: 4, title: 'blocked', ident: null }] }), chain: [] }).visibility, 'hidden');
+  assert.equal(
+    policy.evaluate({
+      node: node({ title: 'Private', name: 'private', tags: [{ id: 2, title: 'private', ident: null }] }),
+      chain: [],
+    }).visibility,
+    'local',
+  );
+  assert.equal(
+    policy.evaluate({
+      node: node({ title: 'Secret', name: 'secret', tags: [{ id: 3, title: 'secret', ident: null }] }),
+      chain: [],
+    }).visibility,
+    'hidden',
+  );
+  assert.equal(
+    policy.evaluate({
+      node: node({ title: 'Blocked', name: 'blocked', tags: [{ id: 4, title: 'blocked', ident: null }] }),
+      chain: [],
+    }).visibility,
+    'hidden',
+  );
   assert.deepEqual(bannedWordsFromPluginPrivacySnapshot(saved), ['payroll', '/account\\s+number/']);
   const extracted = bannedWordsFromPluginPrivacySnapshot(saved);
   extracted.push('caller mutation');
@@ -165,13 +203,19 @@ test('plugin privacy snapshot validates a whole replacement before it changes du
   const raw = new FakeFileStorage();
   const { privacy } = store(raw);
   await privacy.save(snapshotInput());
-  const before = String(raw.values.get(PLUGIN_ENGINE_STORAGE_SCOPE + '/' + PLUGIN_PRIVACY_SNAPSHOT_STORAGE_KEY));
+  const before = String(raw.values.get(`${PLUGIN_ENGINE_STORAGE_SCOPE}/${PLUGIN_PRIVACY_SNAPSHOT_STORAGE_KEY}`));
 
   await assert.rejects(
-    () => privacy.save({ graph: 'Demo', staticRules: { deny: ['not a static rule'], allow: [] }, pills: { local: [], cloud: [], none: [] }, bannedWords: [] }),
+    () =>
+      privacy.save({
+        graph: 'Demo',
+        staticRules: { deny: ['not a static rule'], allow: [] },
+        pills: { local: [], cloud: [], none: [] },
+        bannedWords: [],
+      }),
     /expected <type>:<value>/,
   );
-  assert.equal(raw.values.get(PLUGIN_ENGINE_STORAGE_SCOPE + '/' + PLUGIN_PRIVACY_SNAPSHOT_STORAGE_KEY), before);
+  assert.equal(raw.values.get(`${PLUGIN_ENGINE_STORAGE_SCOPE}/${PLUGIN_PRIVACY_SNAPSHOT_STORAGE_KEY}`), before);
 
   const saved = await privacy.read();
   assert.deepEqual(saved?.pills, snapshotInput().pills);
@@ -186,33 +230,45 @@ test('plugin privacy snapshot rejects malformed banned words before replacing an
   const raw = new FakeFileStorage();
   const { privacy } = store(raw);
   await privacy.save(snapshotInput());
-  const before = String(raw.values.get(PLUGIN_ENGINE_STORAGE_SCOPE + '/' + PLUGIN_PRIVACY_SNAPSHOT_STORAGE_KEY));
+  const before = String(raw.values.get(`${PLUGIN_ENGINE_STORAGE_SCOPE}/${PLUGIN_PRIVACY_SNAPSHOT_STORAGE_KEY}`));
 
-  await assert.rejects(
-    () => privacy.save(snapshotInput({ bannedWords: ['line\nbreak'] })),
-    /bannedWords is invalid/,
-  );
-  assert.equal(raw.values.get(PLUGIN_ENGINE_STORAGE_SCOPE + '/' + PLUGIN_PRIVACY_SNAPSHOT_STORAGE_KEY), before);
+  await assert.rejects(() => privacy.save(snapshotInput({ bannedWords: ['line\nbreak'] })), /bannedWords is invalid/);
+  assert.equal(raw.values.get(`${PLUGIN_ENGINE_STORAGE_SCOPE}/${PLUGIN_PRIVACY_SNAPSHOT_STORAGE_KEY}`), before);
 });
 
 test('malformed or incomplete stored privacy never falls back to an inferred policy', async () => {
   const raw = new FakeFileStorage();
   const { privacy } = store(raw);
   raw.values.set(
-    PLUGIN_ENGINE_STORAGE_SCOPE + '/' + PLUGIN_PRIVACY_SNAPSHOT_STORAGE_KEY,
-    JSON.stringify({ version: 3, graph: 'Demo', staticRules: { deny: [], allow: [] }, pills: { local: ['#private'], cloud: [], none: [], extra: true }, bannedWords: [], updatedAt: 1 }),
+    `${PLUGIN_ENGINE_STORAGE_SCOPE}/${PLUGIN_PRIVACY_SNAPSHOT_STORAGE_KEY}`,
+    JSON.stringify({
+      version: 3,
+      graph: 'Demo',
+      staticRules: { deny: [], allow: [] },
+      pills: { local: ['#private'], cloud: [], none: [], extra: true },
+      bannedWords: [],
+      updatedAt: 1,
+    }),
   );
 
   await assert.rejects(() => privacy.read(), /invalid plugin privacy snapshot: pills has an unsupported shape/);
-  await assert.rejects(() => privacy.readPolicyForGraph('Demo'), /invalid plugin privacy snapshot: pills has an unsupported shape/);
+  await assert.rejects(
+    () => privacy.readPolicyForGraph('Demo'),
+    /invalid plugin privacy snapshot: pills has an unsupported shape/,
+  );
 });
 
 test('an older unbound privacy snapshot fails closed until the user explicitly imports again', async () => {
   const raw = new FakeFileStorage();
   const { privacy } = store(raw);
   raw.values.set(
-    PLUGIN_ENGINE_STORAGE_SCOPE + '/' + PLUGIN_PRIVACY_SNAPSHOT_STORAGE_KEY,
-    JSON.stringify({ version: 1, staticRules: { deny: [], allow: [] }, pills: { local: ['#private'], cloud: [], none: [] }, updatedAt: 1 }),
+    `${PLUGIN_ENGINE_STORAGE_SCOPE}/${PLUGIN_PRIVACY_SNAPSHOT_STORAGE_KEY}`,
+    JSON.stringify({
+      version: 1,
+      staticRules: { deny: [], allow: [] },
+      pills: { local: ['#private'], cloud: [], none: [] },
+      updatedAt: 1,
+    }),
   );
 
   await assert.rejects(() => privacy.readPolicyForGraph('Demo'), /invalid plugin privacy snapshot/);
@@ -234,7 +290,7 @@ test('removing a plugin privacy snapshot touches only its engine-owned key', asy
   raw.values.set('unrelated-setting', 'keep');
   await privacy.remove();
 
-  assert.equal(raw.values.has(PLUGIN_ENGINE_STORAGE_SCOPE + '/' + PLUGIN_PRIVACY_SNAPSHOT_STORAGE_KEY), false);
+  assert.equal(raw.values.has(`${PLUGIN_ENGINE_STORAGE_SCOPE}/${PLUGIN_PRIVACY_SNAPSHOT_STORAGE_KEY}`), false);
   assert.equal(raw.values.get('unrelated-setting'), 'keep');
   assert.equal(await privacy.read(), null);
 });
@@ -243,8 +299,9 @@ test('the production factory scopes privacy state and refuses an unsafe local lo
   const raw = new FakeFileStorage();
   assert.throws(() => createPluginPrivacySnapshotStore(raw, {}), /Web Locks are unavailable/);
   const locks: WebLockManagerLike = {
-    request: async <T>(_name: string, _options: { mode: 'exclusive' }, operation: () => Promise<T>): Promise<T> => operation(),
+    request: async <T>(_name: string, _options: { mode: 'exclusive' }, operation: () => Promise<T>): Promise<T> =>
+      operation(),
   };
   await createPluginPrivacySnapshotStore(raw, { locks }).save(snapshotInput());
-  assert.equal(raw.values.has(PLUGIN_ENGINE_STORAGE_SCOPE + '/' + PLUGIN_PRIVACY_SNAPSHOT_STORAGE_KEY), true);
+  assert.equal(raw.values.has(`${PLUGIN_ENGINE_STORAGE_SCOPE}/${PLUGIN_PRIVACY_SNAPSHOT_STORAGE_KEY}`), true);
 });

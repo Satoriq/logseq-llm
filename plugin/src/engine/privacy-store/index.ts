@@ -1,15 +1,32 @@
 import { Policy } from '../../../../core/src/policy/privacy-policy.ts';
-import { defaultPrivacyPills, normalizePrivacyPills, policyLevelsFromPills } from '../../../../core/src/policy/privacy-levels.ts';
+import {
+  defaultPrivacyPills,
+  normalizePrivacyPills,
+  policyLevelsFromPills,
+} from '../../../../core/src/policy/privacy-levels.ts';
 import { parseRules } from '../../../../core/src/policy/privacy-rules.ts';
 import { cleanBannedWords } from '../../../../core/src/policy/banned-words.ts';
+import { isRecord } from '../../../../core/src/shared/guards.ts';
 import type { PrivacyPills } from '../../../../core/src/policy/privacy-levels.ts';
 import type { FileStorageLike, WebLocksNavigatorLike } from '../storage/index.ts';
 import { createWebExclusiveLock, pluginEngineGraphStorageScope, ScopedFileStorage } from '../storage/index.ts';
 import { PLUGIN_PRIVACY_SNAPSHOT_VERSION } from './types.ts';
-import type { PluginPrivacySnapshot, PluginPrivacySnapshotInput, PluginPrivacySnapshotStoreOptions, PluginPrivacyStaticRules } from './types.ts';
+import type {
+  PluginPrivacySnapshot,
+  PluginPrivacySnapshotInput,
+  PluginPrivacySnapshotStoreOptions,
+  PluginPrivacyStaticRules,
+} from './types.ts';
+import { toBytes } from '../../../../core/src/shared/units.ts';
+import { LINE_BREAK_CHARACTER } from '../../../../core/src/shared/text-patterns.ts';
 
 export { PLUGIN_PRIVACY_SNAPSHOT_VERSION } from './types.ts';
-export type { PluginPrivacySnapshot, PluginPrivacySnapshotInput, PluginPrivacySnapshotStoreOptions, PluginPrivacyStaticRules } from './types.ts';
+export type {
+  PluginPrivacySnapshot,
+  PluginPrivacySnapshotInput,
+  PluginPrivacySnapshotStoreOptions,
+  PluginPrivacyStaticRules,
+} from './types.ts';
 
 /** One complete policy snapshot below engine-v1/. It is intentionally not a Logseq plugin setting. */
 export const PLUGIN_PRIVACY_SNAPSHOT_STORAGE_KEY = 'privacy/policy.json';
@@ -17,7 +34,7 @@ export const PLUGIN_PRIVACY_SNAPSHOT_STORAGE_KEY = 'privacy/policy.json';
 export const PLUGIN_PRIVACY_SNAPSHOT_LOCK_NAME = 'privacy-policy';
 export const MAX_PLUGIN_PRIVACY_STATIC_RULES = 200;
 export const MAX_PLUGIN_PRIVACY_STATIC_RULE_LENGTH = 2_000;
-export const MAX_PLUGIN_PRIVACY_SNAPSHOT_BYTES = 1024 * 1024;
+export const MAX_PLUGIN_PRIVACY_SNAPSHOT_BYTES = toBytes({ mebibytes: 1 });
 export const MAX_PLUGIN_PRIVACY_GRAPH_NAME_LENGTH = 300;
 
 const encoder = new TextEncoder();
@@ -28,10 +45,6 @@ function snapshotError(detail: string): Error {
 
 function assertSnapshot(condition: unknown, detail: string): asserts condition {
   if (!condition) throw snapshotError(detail);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function hasExactKeys(value: Record<string, unknown>, expected: readonly string[]): boolean {
@@ -50,6 +63,7 @@ function isTimestamp(value: unknown): value is number {
 function timestampFrom(clock: () => number): number {
   const value = clock();
   if (!isTimestamp(value)) throw new Error('plugin privacy snapshot clock returned an invalid timestamp');
+
   return value;
 }
 
@@ -76,7 +90,7 @@ function normalizeGraph(raw: unknown): string {
   assertSnapshot(typeof raw === 'string', 'graph is not text');
   assertSnapshot(raw.trim() !== '', 'graph is empty');
   assertSnapshot(raw.length <= MAX_PLUGIN_PRIVACY_GRAPH_NAME_LENGTH, 'graph is overlong');
-  assertSnapshot(!/[\n\r]/.test(raw), 'graph contains a line break');
+  assertSnapshot(!LINE_BREAK_CHARACTER.test(raw), 'graph contains a line break');
   // Preserve the exact host identity rather than trimming or normalizing it:
   // the native factory compares this string directly to Logseq's active graph.
   return raw;
@@ -86,11 +100,13 @@ function normalizeStaticRuleList(raw: unknown, name: string): string[] {
   assertSnapshot(Array.isArray(raw), `staticRules.${name} is not a list`);
   assertSnapshot(raw.length <= MAX_PLUGIN_PRIVACY_STATIC_RULES, `staticRules.${name} has too many rules`);
   const rules: string[] = [];
+
   for (const rule of raw) {
     assertSnapshot(typeof rule === 'string', `staticRules.${name} has a non-text rule`);
     assertSnapshot(rule.length <= MAX_PLUGIN_PRIVACY_STATIC_RULE_LENGTH, `staticRules.${name} has an overlong rule`);
     rules.push(rule);
   }
+
   // The static config grammar deliberately differs from the UI-pill grammar.
   // Compile every list before accepting a replacement, but retain the original
   // source text so the later settings UI can show exactly what was imported.
@@ -120,7 +136,10 @@ function normalizeBannedWords(raw: unknown): string[] {
 }
 
 function normalizeInput(raw: unknown): PluginPrivacySnapshotInput {
-  assertSnapshot(isRecord(raw) && hasExactKeys(raw, ['graph', 'staticRules', 'pills', 'bannedWords']), 'input has an unsupported shape');
+  assertSnapshot(
+    isRecord(raw) && hasExactKeys(raw, ['graph', 'staticRules', 'pills', 'bannedWords']),
+    'input has an unsupported shape',
+  );
   return {
     graph: normalizeGraph(raw.graph),
     staticRules: normalizeStaticRules(raw.staticRules),
@@ -145,27 +164,42 @@ export function defaultPluginPrivacySnapshotInput(graph: string): PluginPrivacyS
 }
 
 function normalizeSnapshot(raw: unknown): PluginPrivacySnapshot {
-  assertSnapshot(isRecord(raw) && hasExactKeys(raw, ['version', 'graph', 'staticRules', 'pills', 'bannedWords', 'updatedAt']), 'record has an unsupported shape');
+  assertSnapshot(
+    isRecord(raw) && hasExactKeys(raw, ['version', 'graph', 'staticRules', 'pills', 'bannedWords', 'updatedAt']),
+    'record has an unsupported shape',
+  );
   assertSnapshot(raw.version === PLUGIN_PRIVACY_SNAPSHOT_VERSION, 'record version is unsupported');
   assertSnapshot(isTimestamp(raw.updatedAt), 'record updatedAt is invalid');
-  const input = normalizeInput({ graph: raw.graph, staticRules: raw.staticRules, pills: raw.pills, bannedWords: raw.bannedWords });
+  const input = normalizeInput({
+    graph: raw.graph,
+    staticRules: raw.staticRules,
+    pills: raw.pills,
+    bannedWords: raw.bannedWords,
+  });
   return { version: PLUGIN_PRIVACY_SNAPSHOT_VERSION, ...input, updatedAt: raw.updatedAt };
 }
 
 function parseSnapshot(serialized: string): PluginPrivacySnapshot {
   if (byteLength(serialized) > MAX_PLUGIN_PRIVACY_SNAPSHOT_BYTES) throw snapshotError('record is too large');
+
   let parsed: unknown;
+
   try {
     parsed = JSON.parse(serialized);
   } catch {
     throw snapshotError('record is not valid JSON');
   }
+
   return normalizeSnapshot(parsed);
 }
 
 function serializeSnapshot(snapshot: PluginPrivacySnapshot): string {
-  const serialized = JSON.stringify(snapshot) + '\n';
-  if (byteLength(serialized) > MAX_PLUGIN_PRIVACY_SNAPSHOT_BYTES) throw new Error('plugin privacy snapshot is too large');
+  const serialized = `${JSON.stringify(snapshot)}\n`;
+
+  if (byteLength(serialized) > MAX_PLUGIN_PRIVACY_SNAPSHOT_BYTES) {
+    throw new Error('plugin privacy snapshot is too large');
+  }
+
   return serialized;
 }
 
@@ -176,7 +210,10 @@ function serializeSnapshot(snapshot: PluginPrivacySnapshot): string {
  */
 export function policyFromPluginPrivacySnapshot(snapshot: PluginPrivacySnapshot): Policy {
   const normalized = normalizeSnapshot(snapshot);
-  const policy = new Policy({ deny: parseRules(normalized.staticRules.deny), allow: parseRules(normalized.staticRules.allow) });
+  const policy = new Policy({
+    deny: parseRules(normalized.staticRules.deny),
+    allow: parseRules(normalized.staticRules.allow),
+  });
   policy.setLevels(policyLevelsFromPills(normalized.pills));
   return policy;
 }
@@ -222,6 +259,7 @@ export class PluginPrivacySnapshotStore {
     const snapshot = await this.read();
     if (snapshot === null) return null;
     if (snapshot.graph !== expectedGraph) throw new Error('plugin privacy snapshot belongs to a different graph');
+
     return snapshot;
   }
 
@@ -261,8 +299,14 @@ export class PluginPrivacySnapshotStore {
 }
 
 /** The only production construction path: scoped FileStorage plus browser Web Locks. */
-export function createPluginPrivacySnapshotStore(storage: FileStorageLike, locks?: WebLocksNavigatorLike): PluginPrivacySnapshotStore {
-  return new PluginPrivacySnapshotStore({ storage: new ScopedFileStorage(storage), lock: createWebExclusiveLock(locks) });
+export function createPluginPrivacySnapshotStore(
+  storage: FileStorageLike,
+  locks?: WebLocksNavigatorLike,
+): PluginPrivacySnapshotStore {
+  return new PluginPrivacySnapshotStore({
+    storage: new ScopedFileStorage(storage),
+    lock: createWebExclusiveLock(locks),
+  });
 }
 
 /**
@@ -276,10 +320,17 @@ export async function createPluginPrivacySnapshotStoreForGraph(
 ): Promise<PluginPrivacySnapshotStore> {
   const normalizedGraph = normalizeGraph(graph);
   const scope = await pluginEngineGraphStorageScope(normalizedGraph);
-  return new PluginPrivacySnapshotStore({ storage: new ScopedFileStorage(storage, scope), lock: createWebExclusiveLock(locks) });
+  return new PluginPrivacySnapshotStore({
+    storage: new ScopedFileStorage(storage, scope),
+    lock: createWebExclusiveLock(locks),
+  });
 }
 
-async function legacySnapshotForGraph(storage: FileStorageLike, graph: string, locks?: WebLocksNavigatorLike): Promise<PluginPrivacySnapshot | null> {
+async function legacySnapshotForGraph(
+  storage: FileStorageLike,
+  graph: string,
+  locks?: WebLocksNavigatorLike,
+): Promise<PluginPrivacySnapshot | null> {
   const legacy = createPluginPrivacySnapshotStore(storage, locks);
   const snapshot = await legacy.read();
   return snapshot?.graph === normalizeGraph(graph) ? snapshot : null;
@@ -298,8 +349,10 @@ export async function openPluginPrivacySnapshotForGraph(
   const privacy = await createPluginPrivacySnapshotStoreForGraph(storage, graph, locks);
   const snapshot = await privacy.readForGraph(graph);
   if (snapshot !== null) return { privacy, snapshot };
+
   const legacy = await legacySnapshotForGraph(storage, graph, locks);
   if (legacy === null) return { privacy, snapshot: null };
+
   return {
     privacy,
     snapshot: await privacy.save({
@@ -343,16 +396,15 @@ export async function updatePluginPrivacySnapshotForGraph(
   storage: FileStorageLike,
   graph: string,
   update: PluginPrivacySnapshotUpdater,
-  locks?: WebLocksNavigatorLike,
 ): Promise<PluginPrivacySnapshot> {
   const normalizedGraph = normalizeGraph(graph);
-  const { privacy, snapshot } = await openPluginPrivacySnapshotForGraph(storage, normalizedGraph, locks);
-  const current = snapshot ?? await privacy.save(defaultPluginPrivacySnapshotInput(normalizedGraph));
-  const next = await update(cloneSnapshot(current));
+  const { privacy, snapshot } = await openPluginPrivacySnapshotForGraph(storage, normalizedGraph);
+  const current = snapshot ?? (await privacy.save(defaultPluginPrivacySnapshotInput(normalizedGraph)));
+  const updatedSnapshot = await update(cloneSnapshot(current));
   return privacy.save({
     graph: normalizedGraph,
-    staticRules: next.staticRules,
-    pills: next.pills,
-    bannedWords: next.bannedWords,
+    staticRules: updatedSnapshot.staticRules,
+    pills: updatedSnapshot.pills,
+    bannedWords: updatedSnapshot.bannedWords,
   });
 }

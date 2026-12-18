@@ -1,0 +1,94 @@
+/* Under the composer: what's sent with the message, then who answers it and how. */
+#lsai-panel .lsai-under {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: var(--lsai-space-2) var(--lsai-space-4);
+  min-height: 28px;
+  padding: 0 var(--lsai-space-6);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+#lsai-panel .lsai-under::-webkit-scrollbar {
+  display: none;
+}
+#lsai-panel .lsai-under-page {
+  min-width: 0;
+  max-width: 55%;
+  display: flex;
+}
+#lsai-panel .lsai-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--lsai-space-5);
+  min-width: 0;
+  max-width: 100%;
+  height: 26px;
+  padding: 0 var(--lsai-space-7);
+  font: inherit;
+  font-size: var(--lsai-font-13);
+  color: var(--lsai-fg);
+  background: transparent;
+  border: none;
+  border-radius: var(--lsai-radius-7);
+  cursor: pointer;
+}
+#lsai-panel .lsai-pill span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#lsai-panel .lsai-pill svg {
+  flex: 0 0 auto;
+}
+#lsai-panel .lsai-pill:hover {
+  background: var(--lsai-bg3);
+}
+#lsai-panel .lsai-ctx:not(.lsai-on) {
+  color: var(--lsai-fg2);
+}
+#lsai-panel .lsai-ctx:not(.lsai-on) span {
+  text-decoration: line-through;
+}
+#lsai-panel .lsai-web {
+  color: var(--lsai-link);
+}
+#lsai-panel .lsai-fast {
+  color: var(--lsai-fg2);
+}
+#lsai-panel .lsai-fast.lsai-on {
+  color: var(--lsai-mark);
+}
+#lsai-panel .lsai-fast.lsai-on svg {
+  fill: currentColor;
+}
+#lsai-panel .lsai-model,
+#lsai-panel .lsai-effort,
+#lsai-panel .lsai-engine {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding-right: var(--lsai-space-4);
+}
+#lsai-panel .lsai-model svg,
+#lsai-panel .lsai-effort svg,
+#lsai-panel .lsai-engine svg {
+  color: var(--lsai-fg2);
+}
+#lsai-panel .lsai-effort {
+  color: var(--lsai-fg2);
+}
+#lsai-panel .lsai-engine {
+  color: var(--lsai-fg2);
+}
+#lsai-panel .lsai-pill.lsai-open {
+  background: var(--lsai-bg3);
+}
+#lsai-panel .lsai-pick-key {
+  flex: 0 0 auto;
+  white-space: pre;
+}
+#lsai-panel .lsai-open-settings {
+  width: 26px;
+  height: 26px;
+}

@@ -19,4 +19,5 @@ export type IconName =
   | 'link'
   | 'list'
   | 'pencil'
-  | 'trash';
+  | 'trash'
+  | 'mic';

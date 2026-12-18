@@ -16,7 +16,11 @@ test('shared content review needs only browser-safe digest and approval ports', 
     },
   });
 
-  const result = await review.reviewText('- my bank is local', { chatId: 'chat-1', turnId: 'turn-1', what: 'a fake read result' });
+  const result = await review.reviewText('- my bank is local', {
+    chatId: 'chat-1',
+    turnId: 'turn-1',
+    what: 'a fake read result',
+  });
   assert.equal(result.text, '- my bank is local');
   assert.deepEqual(cards, ['banned_words']);
 });

@@ -1,4 +1,8 @@
-export type ChatCompletionToolCall = { id: string; type: 'function'; function: { name: string; arguments: string } } & Record<string, unknown>;
+export type ChatCompletionToolCall = {
+  id: string;
+  type: 'function';
+  function: { name: string; arguments: string };
+} & Record<string, unknown>;
 
 export type ChatCompletionsAdapterOptions = {
   /** OpenRouter uses reasoning.effort; Gemini's compatible endpoint uses reasoning_effort. */

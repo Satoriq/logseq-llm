@@ -18,6 +18,28 @@ const pluginDirectory = resolve(scriptsDirectory, '..');
 const repositoryDirectory = resolve(pluginDirectory, '..');
 const releaseDirectory = resolve(pluginDirectory, 'release');
 const packageDirectory = resolve(releaseDirectory, 'package');
+/** The ZIP keeps file modes, and Logseq keeps them when it unpacks a Marketplace install. */
+const EXECUTABLE_BITS = 0o111;
+const APPS = [
+  { folder: 'scripts/logseq-ai-start.app', executable: 'start-bridge' },
+  { folder: 'scripts/logseq-ai-setup.app', executable: 'setup-bridge' },
+  { folder: 'scripts/logseq-ai-uninstall.app', executable: 'uninstall-bridge' },
+];
+const APP_EXECUTABLES = APPS.map(({ folder, executable }) => `${folder}/Contents/MacOS/${executable}`);
+/** Beside the two scripts a user runs: what those share, and what the panel's buttons open. */
+const WINDOWS_SUPPORT = [
+  'lib.ps1',
+  'bridge.ps1',
+  'run-in-background.ps1',
+  'logseq-ai-start.cmd',
+  'start-bridge.ps1',
+  'logseq-ai-setup.cmd',
+  'logseq-ai-uninstall.cmd',
+];
+/** What the panel's buttons open on Linux, through a link. */
+const LINUX_SUPPORT = ['logseq-ai-start.sh', 'logseq-ai-setup.sh', 'logseq-ai-uninstall.sh'];
+/** What the panel and the two apps leave beside a Bridge that was set up from this checkout. */
+const SETUP_LEFTOVERS = ['bridge/pairing-request.json', 'bridge/setup-result.txt'];
 const checkOnly = process.argv.includes('--check');
 const previewPath = 'plugin/test/ui/visual.spec.ts-snapshots/dark-rail-empty-chromium-darwin.png';
 
@@ -53,23 +75,39 @@ async function requireFiles(root, paths) {
 
 function validateMetadata() {
   expect(isRecord(packageJson), 'package.json must be an object');
-  expect(typeof packageJson.name === 'string' && /^[a-z0-9][a-z0-9-]*$/.test(packageJson.name), 'package name must be lowercase with hyphens');
-  expect(typeof packageJson.version === 'string' && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(packageJson.version), 'version must be valid SemVer');
+  expect(
+    typeof packageJson.name === 'string' && /^[a-z0-9][a-z0-9-]*$/.test(packageJson.name),
+    'package name must be lowercase with hyphens',
+  );
+  expect(
+    typeof packageJson.version === 'string' && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(packageJson.version),
+    'version must be valid SemVer',
+  );
   expect(packageJson.main === 'index.html', 'main must point to index.html');
   expect(isRecord(packageJson.logseq), 'missing logseq metadata');
   expect(packageJson.logseq.id === packageJson.name, 'logseq.id must match package name');
   expect(packageJson.logseq.effect === true, 'effect must stay true: the panel intentionally uses Logseq host UI');
-  expect(packageJson.logseq.supportsDB === true && packageJson.logseq.supportsDBOnly === true, 'the package must declare DB-only support');
-  expect(packageJson.repository?.url === 'https://github.com/Satoriq/logseq-llm.git', 'repository URL is not the public source repository');
+  expect(
+    packageJson.logseq.supportsDB === true && packageJson.logseq.supportsDBOnly === true,
+    'the package must declare DB-only support',
+  );
+  expect(
+    packageJson.repository?.url === 'https://github.com/Satoriq/logseq-llm.git',
+    'repository URL is not the public source repository',
+  );
 
   expect(isRecord(manifest), 'marketplace/manifest.json must be an object');
   expect(manifest.repo === 'Satoriq/logseq-llm', 'marketplace manifest repo does not match package repository');
   expect(manifest.effect === true, 'marketplace manifest must disclose effect mode');
-  expect(manifest.supportsDB === true && manifest.supportsDBOnly === true, 'marketplace manifest must declare DB-only support');
+  expect(
+    manifest.supportsDB === true && manifest.supportsDBOnly === true,
+    'marketplace manifest must declare DB-only support',
+  );
   expect(manifest.web === false, 'marketplace manifest must not advertise unsupported web usage');
 
   const tag = process.env.GITHUB_REF_NAME;
-  if (tag?.startsWith('v')) expect(tag === `v${packageJson.version}`, `tag ${tag} does not match package version ${packageJson.version}`);
+  if (tag?.startsWith('v'))
+    expect(tag === `v${packageJson.version}`, `tag ${tag} does not match package version ${packageJson.version}`);
 }
 
 async function validateInputs() {
@@ -83,12 +121,22 @@ async function validateInputs() {
     'bridge/bin/logseq-ai-bridge.ts',
     'core/src/contracts/graph-port.ts',
     'scripts/install-macos.sh',
+    'scripts/bridge.sh',
+    'scripts/run-in-background.sh',
+    ...APP_EXECUTABLES,
+    ...APPS.map(({ folder }) => `${folder}/Contents/Info.plist`),
     'scripts/uninstall-macos.sh',
     'scripts/install-linux.sh',
     'scripts/uninstall-linux.sh',
     'scripts/install-windows.ps1',
     'scripts/uninstall-windows.ps1',
+    ...[...WINDOWS_SUPPORT, ...LINUX_SUPPORT].map((file) => `scripts/${file}`),
+    'bridge/scripts/make-logseq-launcher-macos.sh',
   ]);
+  for (const executable of APP_EXECUTABLES) {
+    const { mode } = await stat(resolve(pluginDirectory, executable));
+    expect((mode & EXECUTABLE_BITS) === EXECUTABLE_BITS, `${executable} must be executable: macOS runs it`);
+  }
 }
 
 function artifactName() {
@@ -114,24 +162,56 @@ async function createPackage() {
     'README.md',
     'lib.sh',
     'install-macos.sh',
+    'bridge.sh',
+    'run-in-background.sh',
+    'logseq-ai-start.app',
+    'logseq-ai-setup.app',
+    'logseq-ai-uninstall.app',
     'uninstall-macos.sh',
     'install-linux.sh',
     'uninstall-linux.sh',
     'install-windows.ps1',
     'uninstall-windows.ps1',
+    ...WINDOWS_SUPPORT,
+    ...LINUX_SUPPORT,
   ]) {
-    await cp(resolve(scriptsDirectory, script), resolve(packageDirectory, 'scripts', script));
+    await cp(resolve(scriptsDirectory, script), resolve(packageDirectory, 'scripts', script), { recursive: true });
   }
 
   const artifact = resolve(releaseDirectory, artifactName());
   await execFile('zip', ['-X', '-q', '-r', artifact, '.'], { cwd: packageDirectory });
   const entries = (await execFile('unzip', ['-Z1', artifact])).stdout.split('\n').filter(Boolean);
-  for (const required of ['index.html', 'package.json', 'README.md', 'LICENSE', 'icon.svg', 'preview.png', 'build/index.js', 'bridge/bin/logseq-ai-bridge.ts', 'core/src/contracts/graph-port.ts']) {
+  for (const required of [
+    'index.html',
+    'package.json',
+    'README.md',
+    'LICENSE',
+    'icon.svg',
+    'preview.png',
+    'build/index.js',
+    'bridge/bin/logseq-ai-bridge.ts',
+    'core/src/contracts/graph-port.ts',
+    ...APP_EXECUTABLES,
+  ]) {
     expect(entries.includes(required), `release ZIP is missing ${required}`);
   }
-  expect(!entries.some((entry) => entry.includes('node_modules/') || entry.includes('/test/') || entry.startsWith('test/') || entry.endsWith('.DS_Store') || entry === 'scripts/package-release.mjs' || entry === 'scripts/stage-bridge.mjs'), 'release ZIP contains development-only files');
+  expect(
+    !entries.some(
+      (entry) =>
+        entry.includes('node_modules/') ||
+        entry.includes('/test/') ||
+        entry.startsWith('test/') ||
+        entry.endsWith('.DS_Store') ||
+        entry === 'scripts/package-release.mjs' ||
+        entry === 'scripts/stage-bridge.mjs' ||
+        SETUP_LEFTOVERS.includes(entry),
+    ),
+    'release ZIP contains development-only files',
+  );
 
-  const hash = createHash('sha256').update(await readFile(artifact)).digest('hex');
+  const hash = createHash('sha256')
+    .update(await readFile(artifact))
+    .digest('hex');
   const checksum = resolve(releaseDirectory, `${artifactName()}.sha256`);
   await writeFile(checksum, `${hash}  ${artifactName()}\n`);
   process.stdout.write(`Created ${artifact}\nCreated ${checksum}\n`);

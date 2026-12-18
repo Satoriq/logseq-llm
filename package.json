@@ -1,0 +1,32 @@
+{
+  "name": "logseq-ai-tooling",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint": "eslint \"bridge/**/*.{ts,cts,mts}\" \"core/**/*.{ts,cts,mts}\" \"plugin/**/*.{ts,cts,mts}\" --max-warnings 0 --suppressions-location eslint-suppressions.json",
+    "lint:baseline": "npm run lint -- --suppress-all --pass-on-unpruned-suppressions && npm run lint -- --prune-suppressions",
+    "lint:fix": "npm run lint -- --fix",
+    "lint:prune": "npm run lint -- --prune-suppressions",
+    "typecheck": "npm run typecheck:core && npm run typecheck:bridge && npm run typecheck:plugin",
+    "typecheck:bridge": "tsc --noEmit -p bridge/tsconfig.json",
+    "typecheck:core": "tsc --noEmit -p core/tsconfig.json",
+    "typecheck:plugin": "npm --prefix plugin run typecheck",
+    "verify": "npm run lint && npm run format:check && npm run typecheck"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "26.6.6",
+    "eslint": "10.16.0",
+    "prettier": "3.10.2",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.75.0"
+  },
+  "logseq": {
+    "id": "_bvus823sv"
+  }
+}

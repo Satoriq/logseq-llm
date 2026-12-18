@@ -56,4 +56,3 @@ export type PropValue = {
 };
 
 export type PropEntry = { info: PropertyInfo; values: PropValue[] };
-

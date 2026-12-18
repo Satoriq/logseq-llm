@@ -1,1 +1,1 @@
-export type Usage = { status: string; window?: string; used?: number; resetsAt?: number; credits?: boolean };
+export type { PlanUsage as Usage } from '../../../../core/src/contracts/provider.ts';

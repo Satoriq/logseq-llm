@@ -1,5 +1,9 @@
 import type { DigestPort } from '../../../../core/src/contracts/runtime.ts';
 import { PLUGIN_ENGINE_STORAGE_SCOPE } from './file-storage.ts';
+import { bytesToHex } from '../../../../core/src/shared/hex.ts';
+import { CONTROL_CHARACTER } from '../../../../core/src/shared/text-patterns.ts';
+
+const SHA256_HEX = /^[a-f0-9]{64}$/iu;
 
 /** Change only with an explicit graph-scoped engine-state migration. */
 export const PLUGIN_ENGINE_GRAPH_STORAGE_SCOPE_VERSION = 'g1';
@@ -12,9 +16,12 @@ const encoder = new TextEncoder();
 
 const browserDigest: DigestPort = {
   async sha256(value: string): Promise<string> {
-    if (!globalThis.crypto?.subtle) throw new Error('Web Crypto SHA-256 is unavailable for graph-scoped plugin-engine storage');
+    if (!globalThis.crypto?.subtle) {
+      throw new Error('Web Crypto SHA-256 is unavailable for graph-scoped plugin-engine storage');
+    }
+
     const bytes = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', encoder.encode(value)));
-    return [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+    return bytesToHex(bytes);
   },
 };
 
@@ -23,7 +30,7 @@ function assertGraphName(value: unknown): asserts value is string {
     typeof value !== 'string' ||
     value.trim() === '' ||
     value.length > MAX_PLUGIN_ENGINE_GRAPH_NAME_LENGTH ||
-    /[\u0000-\u001F\u007F]/u.test(value)
+    CONTROL_CHARACTER.test(value)
   ) {
     throw new Error('plugin-engine graph-scoped storage requires an active Logseq graph name');
   }
@@ -40,8 +47,10 @@ export async function pluginEngineGraphStorageScope(
 ): Promise<string> {
   assertGraphName(graph);
   const hash = await digest.sha256(GRAPH_SCOPE_COMPATIBILITY_DOMAIN + graph);
-  if (typeof hash !== 'string' || !/^[a-f0-9]{64}$/iu.test(hash)) {
+
+  if (typeof hash !== 'string' || !SHA256_HEX.test(hash)) {
     throw new Error('plugin-engine graph scope digest returned an invalid SHA-256 value');
   }
+
   return `${PLUGIN_ENGINE_STORAGE_SCOPE}/graphs/${PLUGIN_ENGINE_GRAPH_STORAGE_SCOPE_VERSION}-${hash.toLowerCase()}`;
 }

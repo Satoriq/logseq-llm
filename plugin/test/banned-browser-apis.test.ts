@@ -9,7 +9,8 @@ import { fileURLToPath } from 'node:url';
 // Logseq's page stopped answering DevTools. Not proven to be the cause (an open
 // DevTools pause is the other suspect), so the plugin never touches these APIs
 // until they are proven safe. See docs/HANDOFF.md §7.
-const BANNED = /\b(?:LanguageModel|Translator|Summarizer|LanguageDetector|(?:webkit)?SpeechRecognition)\b|\bai\.(?:languageModel|translator|summarizer)\b/;
+const BANNED =
+  /\b(?:LanguageModel|Translator|Summarizer|LanguageDetector|(?:webkit)?SpeechRecognition)\b|\bai\.(?:languageModel|translator|summarizer)\b/;
 
 const sourceFiles = (dir: string): string[] =>
   readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

@@ -7,7 +7,13 @@ import type { BridgeEvent } from '../src/contracts/plugin-contracts.ts';
 const ID = '00000000-0000-4000-8000-0000000000c1';
 const PAGE = '00000000-0000-4000-8000-000000000197';
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
-const event = (type: string, data: Record<string, unknown>, ago = 0, seq = 1): BridgeEvent => ({ seq, epoch: 'e', type, ts: Date.now() - ago, data });
+const event = (type: string, data: Record<string, unknown>, ago = 0, seq = 1): BridgeEvent => ({
+  seq,
+  epoch: 'e',
+  type,
+  ts: Date.now() - ago,
+  data,
+});
 
 function fakeBridge() {
   const streams = new Map<string, (event: BridgeEvent) => void>();
@@ -15,13 +21,22 @@ function fakeBridge() {
   const actions: unknown[] = [];
   let stopped = 0;
   return {
-    streams, searches, actions, stopped: () => stopped,
-    subscribe(chatId: string, _after: number, onEvent: (event: BridgeEvent) => void) {
+    streams,
+    searches,
+    actions,
+    stopped: () => stopped,
+    subscribe(chatId: string, _after: number, { onEvent }: { onEvent: (event: BridgeEvent) => void }) {
       streams.set(chatId, onEvent);
       return () => void stopped++;
     },
-    async completeNoteSearch(id: string, result: unknown) { searches.push({ id, result }); return { ok: true }; },
-    async completeEditorAction(id: string, ok: boolean, message?: string) { actions.push({ id, ok, ...(message ? { message } : {}) }); return { ok: true }; },
+    async completeNoteSearch(id: string, result: unknown) {
+      searches.push({ id, result });
+      return { ok: true };
+    },
+    async completeEditorAction(id: string, ok: boolean, message?: string) {
+      actions.push({ id, ok, ...(message ? { message } : {}) });
+      return { ok: true };
+    },
   };
 }
 
@@ -37,7 +52,11 @@ test('Connected apps and the Inbox are followed: cards reach the panel, fresh on
     requests: {},
   });
   channels.start();
-  assert.deepEqual([...bridge.streams.keys()].sort(), [APPS_CHAT_ID, INBOX_CHAT_ID].sort(), 'following them is what tells the Bridge a card can be seen');
+  assert.deepEqual(
+    [...bridge.streams.keys()].sort(),
+    [APPS_CHAT_ID, INBOX_CHAT_ID].sort(),
+    'following them is what tells the Bridge a card can be seen',
+  );
   bridge.streams.get(APPS_CHAT_ID)?.(event('approval.request', { id: 'x', auto: false }, 60_000));
   assert.equal(opened, 0, 'a replayed old card does not pop the panel open');
   bridge.streams.get(APPS_CHAT_ID)?.(event('approval.request', { id: 'y', auto: false }));
@@ -55,7 +74,7 @@ test('Connected apps and the Inbox are followed: cards reach the panel, fresh on
   assert.equal(bridge.stopped(), 2, 'a new connection closes the old streams');
 });
 
-test('a connected app searches this window\'s index and renames through it; another graph stays silent', async () => {
+test("a connected app searches this window's index and renames through it; another graph stays silent", async () => {
   const bridge = fakeBridge();
   const renamed: string[] = [];
   let graph = 'AI Sandbox';
@@ -65,7 +84,8 @@ test('a connected app searches this window\'s index and renames through it; anot
     open: () => undefined,
     requests: {
       showsGraph: async (name) => name === graph,
-      searchNotes: async ({ query, locality }) => (query === 'apples' && locality === 'cloud' ? [{ uuid: PAGE, ordinal: 0 }] : []),
+      searchNotes: async ({ query, locality }) =>
+        query === 'apples' && locality === 'cloud' ? [{ uuid: PAGE, ordinal: 0 }] : [],
       renamePage: async (oldTitle, newTitle) => void renamed.push(`${oldTitle}→${newTitle}`),
     },
   });
@@ -89,12 +109,30 @@ test('a connected app searches this window\'s index and renames through it; anot
 
 test('a request is answered with the reason when this window cannot do it', async () => {
   const bridge = fakeBridge();
-  const deps = { bridge, showsGraph: async () => true, searchNotes: async () => { throw new Error('This graph has no note index yet.'); }, renamePage: async () => { throw new Error('The page changed while its rename card was open.'); } };
-  assert.equal(answerPanelRequest(event('notes.search', { id: ID, query: 'x', locality: 'local', graph: 'G' }), deps), true);
-  assert.equal(answerPanelRequest(event('editor.rename_page', { id: ID, oldTitle: 'A', newTitle: 'B', pageUuid: PAGE }), deps), true, 'an older Bridge sends no graph');
+  const deps = {
+    bridge,
+    showsGraph: async () => true,
+    searchNotes: async () => {
+      throw new Error('This graph has no note index yet.');
+    },
+    renamePage: async () => {
+      throw new Error('The page changed while its rename card was open.');
+    },
+  };
+  assert.equal(
+    answerPanelRequest(event('notes.search', { id: ID, query: 'x', locality: 'local', graph: 'G' }), deps),
+    true,
+  );
+  assert.equal(
+    answerPanelRequest(event('editor.rename_page', { id: ID, oldTitle: 'A', newTitle: 'B', pageUuid: PAGE }), deps),
+    true,
+    'an older Bridge sends no graph',
+  );
   assert.equal(answerPanelRequest(event('notes.search', { id: 'not-a-uuid', query: 'x', graph: 'G' }), deps), true);
   assert.equal(answerPanelRequest(event('turn.text', {}), deps), false);
   await settle();
   assert.deepEqual(bridge.searches, [{ id: ID, result: { error: 'This graph has no note index yet.' } }]);
-  assert.deepEqual(bridge.actions, [{ id: ID, ok: false, message: 'The page changed while its rename card was open.' }]);
+  assert.deepEqual(bridge.actions, [
+    { id: ID, ok: false, message: 'The page changed while its rename card was open.' },
+  ]);
 });

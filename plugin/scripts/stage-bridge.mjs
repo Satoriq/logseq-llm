@@ -26,4 +26,10 @@ await cp(coreSource, coreTarget, {
   recursive: true,
   filter: (path) => !ignored.has(path.split(/[\\/]/).at(-1) ?? ''),
 });
+
+// The Bridge is distributed without node_modules. Keep PDFium and its local WASM together.
+const pdfium = resolve(plugin, 'node_modules/@hyzyla/pdfium');
+for (const file of ['dist/index.esm.js', 'dist/pdfium.wasm', 'LICENSE.md', 'THIRD_PARTY_NOTICES.md']) {
+  await cp(resolve(pdfium, file), resolve(target, 'src/pdf/vendor', file.split('/').at(-1)));
+}
 console.log(`Staged the self-contained Bridge runtime and shared core in ${plugin}`);

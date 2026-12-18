@@ -1,7 +1,13 @@
+import { withChatInstructions } from '../../../../core/src/prompts/chat-instructions.ts';
+import { isLowercaseUuid } from '../../../../core/src/shared/guards.ts';
 import type { IdentityPort } from '../../../../core/src/contracts/runtime.ts';
 import type { AuditEntry } from '../../../../core/src/contracts/audit.ts';
-import { isPluginOllamaCloudModel, pluginOllamaCompletionEvents, pluginOllamaModelStartEvent } from '../ollama/index.ts';
-import type { PluginOllamaMessage } from '../ollama/types.ts';
+import {
+  isPluginOllamaCloudModel,
+  pluginOllamaCompletionEvents,
+  pluginOllamaModelStartEvent,
+} from '../ollama/index.ts';
+import type { PluginOllamaCompletion, PluginOllamaMessage } from '../ollama/types.ts';
 import { boundedPluginEngineTranscript, pluginEnginePromptCharacterBudget } from './transcript.ts';
 import type {
   PluginEngineTurnEvent,
@@ -9,6 +15,8 @@ import type {
   PluginEngineTurnResult,
   PluginEngineTurnRunnerOptions,
 } from './types.ts';
+
+import { CONTROL_CHARACTER } from '../../../../core/src/shared/text-patterns.ts';
 
 export type {
   PluginEngineChatPort,
@@ -26,48 +34,57 @@ export {
 } from './transcript.ts';
 export type { PluginEngineTranscriptMessage } from './transcript.ts';
 
+const MAX_IDENTIFIER_CHARS = 200;
+
 export const PLUGIN_ENGINE_TURN_LOCK_PREFIX = 'turns/';
-export const MAX_PLUGIN_ENGINE_SYSTEM_PROMPT_BYTES = 256 * 1024;
-export const MAX_PLUGIN_ENGINE_TURN_TEXT_BYTES = 1024 * 1024;
 
-const ENGINE_CHAT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const MODEL_ID = /^[^\s\u0000-\u001F\u007F]{1,256}$/u;
+/** Control characters beyond ASCII (U+0080 to U+009F) were always accepted in an id. */
+const MODEL_ID = /^(?:[\u0080-\u009F]|[^\s\p{Cc}]){1,256}$/u;
 const EFFORTS = new Set(['auto', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
-const encoder = new TextEncoder();
-
-function byteLength(value: string): number {
-  return encoder.encode(value).byteLength;
-}
 
 function defaultIdentity(): IdentityPort {
   return {
     randomUUID(): string {
       const id = globalThis.crypto?.randomUUID?.();
       if (typeof id !== 'string') throw new Error('secure UUID generation is unavailable for plugin-engine turns');
+
       return id;
     },
   };
 }
 
 function assertSystemPrompt(value: unknown): asserts value is string {
-  if (typeof value !== 'string' || value.trim() === '' || value.includes('\0') || byteLength(value) > MAX_PLUGIN_ENGINE_SYSTEM_PROMPT_BYTES) {
-    throw new Error('plugin-engine system prompt must be non-empty text within the configured bound');
+  if (typeof value !== 'string' || value.trim() === '' || value.includes('\0')) {
+    throw new Error('plugin-engine system prompt must be non-empty text');
   }
+}
+
+function assertTurnText(text: unknown): void {
+  const isValid = typeof text === 'string' && text.trim() !== '' && !text.includes('\0');
+  if (!isValid) throw new Error('plugin-engine turn text must be non-empty text');
+}
+
+function assertModelRequest({ model, contextTokens, effort }: PluginEngineTurnInput): void {
+  if (typeof model !== 'string' || !MODEL_ID.test(model) || isPluginOllamaCloudModel(model)) {
+    throw new Error('plugin-engine turn model must be a local Ollama model id');
+  }
+
+  pluginEnginePromptCharacterBudget(contextTokens);
+  if (effort !== undefined && !EFFORTS.has(effort)) throw new Error('plugin-engine turn effort is invalid');
 }
 
 function assertInput(input: PluginEngineTurnInput): void {
   if (!input || typeof input !== 'object') throw new TypeError('plugin-engine turn input must be an object');
-  if (typeof input.chatId !== 'string' || !ENGINE_CHAT_ID.test(input.chatId)) throw new Error('invalid engine chat id');
+  if (typeof input.chatId !== 'string' || !isLowercaseUuid(input.chatId)) throw new Error('invalid engine chat id');
   if (input.turnId !== undefined) assertCallId(input.turnId);
-  if (typeof input.text !== 'string' || input.text.trim() === '' || input.text.includes('\0') || byteLength(input.text) > MAX_PLUGIN_ENGINE_TURN_TEXT_BYTES) {
-    throw new Error('plugin-engine turn text must be non-empty text within the configured bound');
+
+  assertTurnText(input.text);
+  assertModelRequest(input);
+
+  if (!input.signal || typeof input.signal.aborted !== 'boolean') {
+    throw new Error('plugin-engine turn needs an AbortSignal');
   }
-  if (typeof input.model !== 'string' || !MODEL_ID.test(input.model) || isPluginOllamaCloudModel(input.model)) {
-    throw new Error('plugin-engine turn model must be a local Ollama model id');
-  }
-  pluginEnginePromptCharacterBudget(input.contextTokens);
-  if (input.effort !== undefined && !EFFORTS.has(input.effort)) throw new Error('plugin-engine turn effort is invalid');
-  if (!input.signal || typeof input.signal.aborted !== 'boolean') throw new Error('plugin-engine turn needs an AbortSignal');
+
   if (input.signal.aborted) {
     const error = new Error('The request was aborted.');
     error.name = 'AbortError';
@@ -76,9 +93,15 @@ function assertInput(input: PluginEngineTurnInput): void {
 }
 
 function assertCallId(value: string): string {
-  if (typeof value !== 'string' || value.trim() === '' || value.length > 200 || /[\u0000-\u001F\u007F]/u.test(value)) {
+  if (
+    typeof value !== 'string' ||
+    value.trim() === '' ||
+    value.length > MAX_IDENTIFIER_CHARS ||
+    CONTROL_CHARACTER.test(value)
+  ) {
     throw new Error('plugin-engine turn identity returned an invalid call id');
   }
+
   return value;
 }
 
@@ -94,7 +117,10 @@ function messagesFor(
   );
 }
 
-function failedEvent(callId: string, contextTokens: number, cancelled: boolean): PluginEngineTurnEvent {
+/** A turn whose user message is saved: its visible id and the prompt the model gets. */
+type StartedTurn = PluginEngineTurnInput & { callId: string; messages: PluginOllamaMessage[] };
+
+function failedEvent({ callId, contextTokens }: StartedTurn, cancelled: boolean): PluginEngineTurnEvent {
   return {
     type: 'model.end',
     callId,
@@ -104,22 +130,20 @@ function failedEvent(callId: string, contextTokens: number, cancelled: boolean):
   };
 }
 
-function turnAuditEntry(
-  kind: 'turn.start' | 'turn.end',
-  input: PluginEngineTurnInput,
-  callId: string,
-  outcome?: string,
-): AuditEntry {
+function wasCancelled(turn: StartedTurn, error: unknown): boolean {
+  return turn.signal.aborted || (error instanceof Error && error.name === 'AbortError');
+}
+
+function turnAuditEntry(turn: StartedTurn, outcome?: string): AuditEntry {
   return {
-    kind,
-    chatId: input.chatId,
-    turnId: callId,
+    kind: outcome === undefined ? 'turn.start' : 'turn.end',
+    chatId: turn.chatId,
+    turnId: turn.callId,
     provider: 'ollama',
-    model: input.model,
-    ...(input.effort === undefined ? {} : { effort: input.effort }),
+    model: turn.model,
+    ...(turn.effort === undefined ? {} : { effort: turn.effort }),
     locality: 'local',
-    ...(kind === 'turn.start' ? { sentUuids: [] } : {}),
-    ...(outcome === undefined ? {} : { outcome }),
+    ...(outcome === undefined ? { sentUuids: [] } : { outcome }),
   };
 }
 
@@ -134,94 +158,131 @@ export class PluginEngineTurnRunner {
   readonly #identity: IdentityPort;
 
   constructor(options: PluginEngineTurnRunnerOptions) {
-    if (!options || !options.chats || !options.ollama || !options.lock || typeof options.lock.runExclusive !== 'function') {
+    if (
+      !options ||
+      !options.chats ||
+      !options.ollama ||
+      !options.lock ||
+      typeof options.lock.runExclusive !== 'function'
+    ) {
       throw new Error('plugin-engine turns require chat, Ollama, and exclusive-lock ports');
     }
+
     assertSystemPrompt(options.systemPrompt);
     this.#options = options;
     this.#identity = options.identity ?? defaultIdentity();
   }
 
+  async preview(
+    chatId: string | null,
+    { text, contextTokens, instructions }: Pick<PluginEngineTurnInput, 'text' | 'contextTokens' | 'instructions'>,
+  ) {
+    await this.#options.beforeRun?.();
+    const prior = chatId ? ((await this.#options.chats.read(chatId))?.messages ?? []) : [];
+    return messagesFor(
+      withChatInstructions(this.#options.systemPrompt, instructions),
+      { messages: [...prior, { role: 'user', text }] },
+      contextTokens,
+    );
+  }
+
   async run(input: PluginEngineTurnInput): Promise<PluginEngineTurnResult> {
     assertInput(input);
     // Fail before the journal/lock when even this turn's immutable prompt cannot fit.
-    boundedPluginEngineTranscript(this.#options.systemPrompt, [{ role: 'user', content: input.text }], input.contextTokens);
+    boundedPluginEngineTranscript(
+      withChatInstructions(this.#options.systemPrompt, input.instructions),
+      [{ role: 'user', content: input.text }],
+      input.contextTokens,
+    );
     // A concrete host-backed runtime uses this to verify that the graph and
     // imported policy have not moved before it writes the user turn or opens a
     // local model request. The source-only coordinator keeps it optional.
     await this.#options.beforeRun?.();
-    return this.#options.lock.runExclusive(PLUGIN_ENGINE_TURN_LOCK_PREFIX + input.chatId, async () => {
-      const original = await this.#options.chats.read(input.chatId);
-      if (!original) throw new Error('engine chat not found');
-      await this.#options.chats.append(input.chatId, 'user', input.text);
-      const transcript = await this.#options.chats.read(input.chatId);
-      if (!transcript) throw new Error('engine chat disappeared while starting a turn');
+    return this.#options.lock.runExclusive(PLUGIN_ENGINE_TURN_LOCK_PREFIX + input.chatId, () =>
+      this.#runExchange(input),
+    );
+  }
 
+  async #runExchange(input: PluginEngineTurnInput): Promise<PluginEngineTurnResult> {
+    const turn = await this.#start(input);
+    // A full runtime records the exposure boundary before a local model sees
+    // even the user's turn. The standalone dormant coordinator keeps this
+    // optional so it remains usable as a narrow source-only seam.
+    await this.#options.audit?.record(turnAuditEntry(turn));
+    this.#emit(pluginOllamaModelStartEvent(turn));
+    const completion = await this.#complete(turn);
+    const assistant = await this.#saveReply(turn, completion);
+    for (const event of pluginOllamaCompletionEvents(completion, turn)) this.#emit(event);
+    return { assistant, completion };
+  }
+
+  async #start(input: PluginEngineTurnInput): Promise<StartedTurn> {
+    const { chats, systemPrompt } = this.#options;
+    if (!(await chats.read(input.chatId))) throw new Error('engine chat not found');
+
+    await chats.append(input.chatId, 'user', input.text, input.instructions ?? '');
+    const transcript = await chats.read(input.chatId);
+    if (!transcript) throw new Error('engine chat disappeared while starting a turn');
+
+    return {
+      ...input,
       // Older durable messages are omitted only from this request; the journal is never pruned.
-      const promptMessages = messagesFor(this.#options.systemPrompt, transcript, input.contextTokens);
-
+      messages: messagesFor(withChatInstructions(systemPrompt, input.instructions), transcript, input.contextTokens),
       // A selected panel route creates its visible turn id first. Reuse it for
       // the tool loop, audit trail, and provider lifecycle so the UI never
       // splits one local turn into separate activity cards.
-      const callId = input.turnId === undefined ? assertCallId(this.#identity.randomUUID()) : input.turnId;
-      const eventContext = { callId, model: input.model, contextTokens: input.contextTokens };
-      // A full runtime records the exposure boundary before a local model sees
-      // even the user's turn. The standalone dormant coordinator keeps this
-      // optional so it remains usable as a narrow source-only seam.
-      await this.#options.audit?.record(turnAuditEntry('turn.start', input, callId));
-      this.#emit(pluginOllamaModelStartEvent(eventContext));
+      callId: input.turnId ?? assertCallId(this.#identity.randomUUID()),
+    };
+  }
 
-      let completion;
-      let completedAudit = false;
+  async #complete(turn: StartedTurn): Promise<PluginOllamaCompletion> {
+    try {
+      const completion = await this.#askModel(turn);
+      // Record the successful local completion before persisting/announcing
+      // it. If the audit boundary is unavailable, the response is withheld.
+      const outcome = completion.doneReason === 'length' ? 'length' : 'completed';
+      await this.#options.audit?.record(turnAuditEntry(turn, outcome));
+      return completion;
+    } catch (error) {
+      const isCancelled = wasCancelled(turn, error);
+
       try {
-        if (this.#options.toolLoop) {
-          completion = (await this.#options.toolLoop.run({
-            chatId: input.chatId,
-            turnId: callId,
-            locality: 'local',
-            model: input.model,
-            messages: promptMessages,
-            contextTokens: input.contextTokens,
-            ...(input.effort === undefined ? {} : { effort: input.effort }),
-            signal: input.signal,
-          })).completion;
-        } else {
-          completion = await this.#options.ollama.complete({
-            model: input.model,
-            messages: promptMessages,
-            contextTokens: input.contextTokens,
-            ...(input.effort === undefined ? {} : { effort: input.effort }),
-            signal: input.signal,
-          });
-        }
-        // Record the successful local completion before persisting/announcing
-        // it. If the audit boundary is unavailable, the response is withheld.
-        await this.#options.audit?.record(turnAuditEntry('turn.end', input, callId, completion.doneReason === 'length' ? 'length' : 'completed'));
-        completedAudit = true;
-      } catch (error) {
-        if (!completedAudit) {
-          const outcome = input.signal.aborted || (error instanceof Error && error.name === 'AbortError') ? 'cancelled' : 'error';
-          try {
-            await this.#options.audit?.record(turnAuditEntry('turn.end', input, callId, outcome));
-          } catch {
-            // Preserve the original model/audit failure; a future route can
-            // report it without exposing implementation detail in the event.
-          }
-        }
-        this.#emit(failedEvent(callId, input.contextTokens, input.signal.aborted || (error instanceof Error && error.name === 'AbortError')));
-        throw error;
+        await this.#options.audit?.record(turnAuditEntry(turn, isCancelled ? 'cancelled' : 'error'));
+      } catch {
+        // Preserve the original model/audit failure; a future route can
+        // report it without exposing implementation detail in the event.
       }
 
-      let assistant;
-      try {
-        assistant = await this.#options.chats.append(input.chatId, 'assistant', completion.text);
-      } catch (error) {
-        this.#emit(failedEvent(callId, input.contextTokens, false));
-        throw error;
-      }
-      for (const event of pluginOllamaCompletionEvents(completion, eventContext)) this.#emit(event);
-      return { assistant, completion };
-    });
+      this.#emit(failedEvent(turn, isCancelled));
+      throw error;
+    }
+  }
+
+  async #askModel(turn: StartedTurn): Promise<PluginOllamaCompletion> {
+    const { toolLoop, ollama } = this.#options;
+    const request = {
+      model: turn.model,
+      messages: turn.messages,
+      contextTokens: turn.contextTokens,
+      ...(turn.effort === undefined ? {} : { effort: turn.effort }),
+      signal: turn.signal,
+    };
+    if (!toolLoop) return ollama.complete(request);
+
+    const result = await toolLoop.run({ ...request, chatId: turn.chatId, turnId: turn.callId, locality: 'local' });
+    return result.completion;
+  }
+
+  async #saveReply(
+    turn: StartedTurn,
+    completion: PluginOllamaCompletion,
+  ): Promise<PluginEngineTurnResult['assistant']> {
+    try {
+      return await this.#options.chats.append(turn.chatId, 'assistant', completion.text);
+    } catch (error) {
+      this.#emit(failedEvent(turn, false));
+      throw error;
+    }
   }
 
   #emit(event: PluginEngineTurnEvent): void {

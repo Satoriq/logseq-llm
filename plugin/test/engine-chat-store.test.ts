@@ -7,7 +7,11 @@ import {
   ENGINE_CHAT_STORAGE_PREFIX,
   pluginEngineChatGraphStorageScope,
 } from '../src/engine/chat-store/index.ts';
-import { PLUGIN_ENGINE_STORAGE_SCOPE, pluginEngineGraphStorageScope, ScopedFileStorage } from '../src/engine/storage/index.ts';
+import {
+  PLUGIN_ENGINE_STORAGE_SCOPE,
+  pluginEngineGraphStorageScope,
+  ScopedFileStorage,
+} from '../src/engine/storage/index.ts';
 import type { FileStorageLike } from '../src/engine/storage/index.ts';
 import type { WebLockManagerLike } from '../src/engine/storage/index.ts';
 import type { ExclusiveLock } from '../../core/src/contracts/storage-port.ts';
@@ -83,7 +87,12 @@ function clock(...values: number[]): () => number {
   };
 }
 
-function store(raw: FakeFileStorage, lock = new SerialLock(), createId = ids(CHAT_A, MESSAGE_A, MESSAGE_B), now = clock(100, 110, 120)): { chats: EngineChatStore; lock: SerialLock } {
+function store(
+  raw: FakeFileStorage,
+  lock = new SerialLock(),
+  createId = ids(CHAT_A, MESSAGE_A, MESSAGE_B),
+  now = clock(100, 110, 120),
+): { chats: EngineChatStore; lock: SerialLock } {
   return { chats: new EngineChatStore({ storage: new ScopedFileStorage(raw), lock, createId, now }), lock };
 }
 
@@ -97,28 +106,45 @@ test('the shared graph scope preserves the existing chat namespace digest', asyn
   };
   const chatScope = await pluginEngineChatGraphStorageScope('Demo', digest);
   assert.equal(supplied, 'logseq-ai/plugin-engine/chat-scope/v1\0Demo');
-  assert.equal(chatScope, PLUGIN_ENGINE_STORAGE_SCOPE + '/graphs/g1-' + 'a'.repeat(64));
+  assert.equal(chatScope, `${PLUGIN_ENGINE_STORAGE_SCOPE}/graphs/g1-${'a'.repeat(64)}`);
   assert.equal(await pluginEngineGraphStorageScope('Demo', digest), chatScope);
 });
 
 test('engine chats are isolated versioned JSONL journals and never import legacy state', async () => {
   const raw = new FakeFileStorage();
-  raw.values.set('legacy/chats/' + CHAT_B + '.jsonl', '{"old":true}\n');
-  raw.values.set('other-plugin/chats/' + CHAT_B + '.jsonl', '{"old":true}\n');
+  raw.values.set(`legacy/chats/${CHAT_B}.jsonl`, '{"old":true}\n');
+  raw.values.set(`other-plugin/chats/${CHAT_B}.jsonl`, '{"old":true}\n');
   const { chats } = store(raw);
 
   assert.deepEqual(await chats.list(), []);
   const meta = await chats.create('  Engine beta  ');
-  assert.deepEqual(meta, { version: 1, id: CHAT_A, title: 'Engine beta', createdAt: 100, updatedAt: 100, messageCount: 0 });
+  assert.deepEqual(meta, {
+    version: 1,
+    id: CHAT_A,
+    title: 'Engine beta',
+    createdAt: 100,
+    updatedAt: 100,
+    messageCount: 0,
+  });
   assert.deepEqual(await chats.list(), [meta]);
   assert.deepEqual([...raw.values.keys()].sort(), [
-    PLUGIN_ENGINE_STORAGE_SCOPE + '/' + ENGINE_CHAT_STORAGE_PREFIX + CHAT_A + '.jsonl',
-    'legacy/chats/' + CHAT_B + '.jsonl',
-    'other-plugin/chats/' + CHAT_B + '.jsonl',
+    `${PLUGIN_ENGINE_STORAGE_SCOPE}/${ENGINE_CHAT_STORAGE_PREFIX}${CHAT_A}.jsonl`,
+    `legacy/chats/${CHAT_B}.jsonl`,
+    `other-plugin/chats/${CHAT_B}.jsonl`,
   ]);
 
-  const journal = String(raw.values.get(PLUGIN_ENGINE_STORAGE_SCOPE + '/' + ENGINE_CHAT_STORAGE_PREFIX + CHAT_A + '.jsonl'));
-  assert.equal(journal, JSON.stringify({ kind: 'meta', version: 1, id: CHAT_A, title: 'Engine beta', createdAt: 100, updatedAt: 100 }) + '\n');
+  const journal = String(raw.values.get(`${PLUGIN_ENGINE_STORAGE_SCOPE}/${ENGINE_CHAT_STORAGE_PREFIX}${CHAT_A}.jsonl`));
+  assert.equal(
+    journal,
+    `${JSON.stringify({
+      kind: 'meta',
+      version: 1,
+      id: CHAT_A,
+      title: 'Engine beta',
+      createdAt: 100,
+      updatedAt: 100,
+    })}\n`,
+  );
   assert.deepEqual(await chats.read(CHAT_A), { meta, messages: [] });
 });
 
@@ -134,26 +160,35 @@ test('engine chat appends serialize under one collection lock and preserve conti
   ]);
   assert.deepEqual([first.sequence, second.sequence], [1, 2]);
   const chat = await chats.read(CHAT_A);
-  assert.deepEqual(chat?.messages.map((message) => [message.sequence, message.role, message.text]), [
-    [1, 'user', 'first'],
-    [2, 'assistant', 'second'],
-  ]);
+  assert.deepEqual(
+    chat?.messages.map((message) => [message.sequence, message.role, message.text]),
+    [
+      [1, 'user', 'first'],
+      [2, 'assistant', 'second'],
+    ],
+  );
   assert.equal(chat?.meta.updatedAt, 120);
-  assert.deepEqual(lock.names, [ENGINE_CHAT_LOCK_NAME, ENGINE_CHAT_LOCK_NAME, ENGINE_CHAT_LOCK_NAME, ENGINE_CHAT_LOCK_NAME]);
+  assert.deepEqual(lock.names, [
+    ENGINE_CHAT_LOCK_NAME,
+    ENGINE_CHAT_LOCK_NAME,
+    ENGINE_CHAT_LOCK_NAME,
+    ENGINE_CHAT_LOCK_NAME,
+  ]);
 });
 
 test('engine chat journals fail closed on malformed records, unsafe ids, and stray chat keys', async () => {
   const raw = new FakeFileStorage();
   const { chats } = store(raw);
   raw.values.set(
-    PLUGIN_ENGINE_STORAGE_SCOPE + '/' + ENGINE_CHAT_STORAGE_PREFIX + CHAT_A + '.jsonl',
-    JSON.stringify({ kind: 'meta', version: 1, id: CHAT_A, title: 'Broken', createdAt: 1, updatedAt: 1 }) + '\n' + '{not json}\n',
+    `${PLUGIN_ENGINE_STORAGE_SCOPE}/${ENGINE_CHAT_STORAGE_PREFIX}${CHAT_A}.jsonl`,
+    `${JSON.stringify({ kind: 'meta', version: 1, id: CHAT_A, title: 'Broken', createdAt: 1, updatedAt: 1 })}\n` +
+      `{not json}\n`,
   );
   await assert.rejects(() => chats.read(CHAT_A), /invalid engine chat journal: record 2 is not valid JSON/);
   await assert.rejects(() => chats.read('../bridge-chat'), /invalid engine chat id/);
 
-  raw.values.delete(PLUGIN_ENGINE_STORAGE_SCOPE + '/' + ENGINE_CHAT_STORAGE_PREFIX + CHAT_A + '.jsonl');
-  raw.values.set(PLUGIN_ENGINE_STORAGE_SCOPE + '/chats/not-a-uuid.jsonl', '{}');
+  raw.values.delete(`${PLUGIN_ENGINE_STORAGE_SCOPE}/${ENGINE_CHAT_STORAGE_PREFIX}${CHAT_A}.jsonl`);
+  raw.values.set(`${PLUGIN_ENGINE_STORAGE_SCOPE}/chats/not-a-uuid.jsonl`, '{}');
   await assert.rejects(() => chats.list(), /chat storage key has an unsupported shape/);
 });
 
@@ -163,16 +198,20 @@ test('engine chat remove changes only its own journal', async () => {
   await chats.create();
   raw.values.set('unrelated-setting', 'keep');
   await chats.remove(CHAT_A);
-  assert.equal(raw.values.has(PLUGIN_ENGINE_STORAGE_SCOPE + '/' + ENGINE_CHAT_STORAGE_PREFIX + CHAT_A + '.jsonl'), false);
+  assert.equal(raw.values.has(`${PLUGIN_ENGINE_STORAGE_SCOPE}/${ENGINE_CHAT_STORAGE_PREFIX}${CHAT_A}.jsonl`), false);
   assert.equal(raw.values.get('unrelated-setting'), 'keep');
   assert.deepEqual(await chats.list(), []);
 });
 
 test('the production factory scopes state and refuses to run without browser Web Locks', async () => {
   const raw = new FakeFileStorage();
-  await assert.rejects(() => createPluginEngineChatStore(raw, { graph: 'Demo', locks: {} }), /Web Locks are unavailable/);
+  await assert.rejects(
+    () => createPluginEngineChatStore(raw, { graph: 'Demo', locks: {} }),
+    /Web Locks are unavailable/,
+  );
   const locks: WebLockManagerLike = {
-    request: async <T>(_name: string, _options: { mode: 'exclusive' }, operation: () => Promise<T>): Promise<T> => operation(),
+    request: async <T>(_name: string, _options: { mode: 'exclusive' }, operation: () => Promise<T>): Promise<T> =>
+      operation(),
   };
   const chats = await createPluginEngineChatStore(raw, {
     graph: 'Demo',
@@ -181,15 +220,19 @@ test('the production factory scopes state and refuses to run without browser Web
   });
   await chats.create();
   const key = [...raw.values.keys()][0] ?? '';
-  assert.equal(key.startsWith(PLUGIN_ENGINE_STORAGE_SCOPE + '/graphs/g1-' + 'a'.repeat(64) + '/' + ENGINE_CHAT_STORAGE_PREFIX), true);
+  assert.equal(
+    key.startsWith(`${PLUGIN_ENGINE_STORAGE_SCOPE}/graphs/g1-${'a'.repeat(64)}/${ENGINE_CHAT_STORAGE_PREFIX}`),
+    true,
+  );
   assert.equal(key.includes('Demo'), false);
 });
 
-test('production graph scopes keep one graph from enumerating another graph\'s journals', async () => {
+test("production graph scopes keep one graph from enumerating another graph's journals", async () => {
   const raw = new FakeFileStorage();
-  raw.values.set(PLUGIN_ENGINE_STORAGE_SCOPE + '/' + ENGINE_CHAT_STORAGE_PREFIX + CHAT_A + '.jsonl', '{"legacy":true}\n');
+  raw.values.set(`${PLUGIN_ENGINE_STORAGE_SCOPE}/${ENGINE_CHAT_STORAGE_PREFIX}${CHAT_A}.jsonl`, '{"legacy":true}\n');
   const locks: WebLockManagerLike = {
-    request: async <T>(_name: string, _options: { mode: 'exclusive' }, operation: () => Promise<T>): Promise<T> => operation(),
+    request: async <T>(_name: string, _options: { mode: 'exclusive' }, operation: () => Promise<T>): Promise<T> =>
+      operation(),
   };
   const digest = {
     sha256: async (value: string): Promise<string> => (value.endsWith('Demo') ? 'a'.repeat(64) : 'b'.repeat(64)),
@@ -199,14 +242,26 @@ test('production graph scopes keep one graph from enumerating another graph\'s j
 
   const demoChat = await demo.create('Demo only');
   assert.deepEqual(await other.list(), []);
-  assert.deepEqual((await demo.list()).map((chat) => chat.id), [demoChat.id]);
+  assert.deepEqual(
+    (await demo.list()).map((chat) => chat.id),
+    [demoChat.id],
+  );
   await other.create('Other only');
 
   const keys = [...raw.values.keys()].sort();
-  assert.equal(keys.some((key) => key.includes('Demo') || key.includes('Other graph')), false);
-  assert.equal(keys.some((key) => key.startsWith(PLUGIN_ENGINE_STORAGE_SCOPE + '/graphs/g1-' + 'a'.repeat(64) + '/')), true);
-  assert.equal(keys.some((key) => key.startsWith(PLUGIN_ENGINE_STORAGE_SCOPE + '/graphs/g1-' + 'b'.repeat(64) + '/')), true);
-  assert.equal(raw.values.has(PLUGIN_ENGINE_STORAGE_SCOPE + '/' + ENGINE_CHAT_STORAGE_PREFIX + CHAT_A + '.jsonl'), true);
+  assert.equal(
+    keys.some((key) => key.includes('Demo') || key.includes('Other graph')),
+    false,
+  );
+  assert.equal(
+    keys.some((key) => key.startsWith(`${PLUGIN_ENGINE_STORAGE_SCOPE}/graphs/g1-${'a'.repeat(64)}/`)),
+    true,
+  );
+  assert.equal(
+    keys.some((key) => key.startsWith(`${PLUGIN_ENGINE_STORAGE_SCOPE}/graphs/g1-${'b'.repeat(64)}/`)),
+    true,
+  );
+  assert.equal(raw.values.has(`${PLUGIN_ENGINE_STORAGE_SCOPE}/${ENGINE_CHAT_STORAGE_PREFIX}${CHAT_A}.jsonl`), true);
   await assert.rejects(
     () => createPluginEngineChatStore(raw, { graph: 'not\na graph', locks: { locks }, digest }),
     /active Logseq graph name/,

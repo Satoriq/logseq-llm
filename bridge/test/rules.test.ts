@@ -15,7 +15,9 @@ const save = (rules: unknown, token?: string) => w.api('POST', '/v1/instructions
 async function ask(text: string, provider = 'ollama', model = 'gemma4:12b'): Promise<string> {
   const chat = (await w.api('POST', '/v1/chats', { title: 'r' })).json.chat;
   await w.api('POST', `/v1/chats/${chat.id}/messages`, { text, provider, model, effort: 'auto' });
-  for (let i = 0; i < 300 && (await w.api('GET', `/v1/chats/${chat.id}`)).json.busy; i++) await new Promise((r) => setTimeout(r, 10));
+  for (let i = 0; i < 300 && (await w.api('GET', `/v1/chats/${chat.id}`)).json.busy; i++) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
   return (await w.api('GET', `/v1/chats/${chat.id}`)).json.messages.at(-1).parts[0].text;
 }
 
@@ -83,7 +85,9 @@ test('the file is yours alone', async () => {
 
 test('empty, too long or not text is refused, and nothing changes', async () => {
   await save('Keep me.');
-  for (const bad of ['', '   ', 'x'.repeat(20_001), 7, ['a']]) assert.equal((await save(bad)).status, 400, String(bad).slice(0, 10));
+  for (const bad of ['', '   ', 'x'.repeat(20_001), 7, ['a']]) {
+    assert.equal((await save(bad)).status, 400, String(bad).slice(0, 10));
+  }
   assert.equal((await get()).rules, 'Keep me.');
 });
 

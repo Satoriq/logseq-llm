@@ -1,9 +1,12 @@
+import type { ToolApprovalPort } from '../../../../core/src/tools/tool-runner.ts';
+import type { WorkLimits } from '../../../../core/src/contracts/work-limits.ts';
 import type { ContentReview } from '../../approvals/content-review/index.ts';
 import type { AuditLog } from '../../observability/audit-log/index.ts';
 import type { ChatAttachment, ChatOptions, ChatStore, ContextItem } from '../chat-store/index.ts';
 import type { Effort, Provider, TurnMode } from '../../providers/provider-types.ts';
 import type { NoteSources } from '../../rag/note-sources.ts';
-import type { TraceLog } from '../../observability/turn-traces/index.ts';
+import type { EventLog } from '../chat-event-log/index.ts';
+import type { TraceLog, TurnTraceRecorder } from '../../observability/turn-traces/index.ts';
 
 export type StartTurnInput = {
   text: string;
@@ -40,8 +43,31 @@ export type ApiWatchdog = {
   timedOut: boolean;
 };
 
-export type ActiveTurn = { turnId: string; controller: AbortController; startedAt: number; done?: Promise<void>; watchdog?: ApiWatchdog };
-export type PreparedTurn = { provider: Provider; modelId: string; web: boolean; options: ChatOptions };
+export type ActiveTurn = {
+  toolChars?: number;
+  turnId: string;
+  controller: AbortController;
+  startedAt: number;
+  done?: Promise<void>;
+};
+export type PreparedTurn = {
+  limits: WorkLimits;
+  contextWindowTokens?: number;
+  provider: Provider;
+  modelId: string;
+  web: boolean;
+  options: ChatOptions;
+};
+/** Everything one reply needs while it runs. */
+export type RunningTurn = PreparedTurn & {
+  chatId: string;
+  turnId: string;
+  effort: Effort;
+  mode: TurnMode | undefined;
+  active: ActiveTurn;
+  events: EventLog;
+  trace: TurnTraceRecorder;
+};
 export type QueuedDone = { resolve: () => void; done: Promise<void> };
 
 export type StartedTurn = {
@@ -54,6 +80,7 @@ export type StartedTurn = {
 };
 
 export type TurnRunnerOptions = {
+  approvals?: ToolApprovalPort;
   store: ChatStore;
   providers: Provider[];
   audit: AuditLog;
@@ -61,6 +88,7 @@ export type TurnRunnerOptions = {
   onSettled?: (chatId: string) => void;
   runDir?: string;
   /** Reads the configurable safety limit for paid API-key provider turns. */
+  limits?: () => Promise<WorkLimits>;
   apiTimeoutMs?: () => Promise<number>;
   /** Renders the notes the panel found, before a provider receives the latest message. */
   notes?: Pick<NoteSources, 'render'>;

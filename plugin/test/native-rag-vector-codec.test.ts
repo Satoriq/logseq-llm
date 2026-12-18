@@ -1,9 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { decodeFloat16Base64, dotFloat16, encodeFloat16Base64, float16Bits, float16Value, toFloat16 } from '../src/engine/native-rag/vector-codec.ts';
+import {
+  decodeFloat16Base64,
+  dotFloat16,
+  encodeFloat16Base64,
+  float16Bits,
+  float16Value,
+  toFloat16,
+} from '../src/engine/native-rag/vector-codec.ts';
 
 test('float16 round trips exact values and rounds others to the nearest representable number', () => {
-  for (const value of [0, 1, -1, 0.5, -2, 65504, 2 ** -14, 2 ** -24]) assert.equal(float16Value(float16Bits(value)), value);
+  for (const value of [0, 1, -1, 0.5, -2, 65504, 2 ** -14, 2 ** -24]) {
+    assert.equal(float16Value(float16Bits(value)), value);
+  }
   assert.equal(float16Value(float16Bits(1e6)), Infinity, 'overflow saturates');
   assert.equal(float16Value(float16Bits(1e-9)), 0, 'underflow flushes to zero');
   for (const value of [0.0312, -0.0478, 0.1234567, 0.000731]) {

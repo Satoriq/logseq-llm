@@ -1,3 +1,13 @@
+export const LIMIT_ACTION = {
+  rounds: 'continue_api_rounds',
+  retry: 'retry_api_request',
+  read: 'retry_graph_read',
+} as const;
+
+export function isLimitAction(tool: string): boolean {
+  return Object.values(LIMIT_ACTION).some((value) => value === tool);
+}
+
 /** One individually reviewable banned-words text unit. */
 export type ApprovalBannedReviewItem = {
   id: string;
@@ -32,6 +42,8 @@ export type ApprovalRequest = {
   graceMs?: number;
   /** Always requires this card; Apply all cannot cover or start from it. */
   alwaysAsk?: boolean;
+  /** Saved without asking; the card offers Undo instead. */
+  undoable?: boolean;
 };
 
 /** An approval request with runtime-only identity and ownership fields. */
@@ -41,6 +53,9 @@ export type ApprovalView = ApprovalRequest & {
   turnId: string;
   createdAt: number;
 };
+
+/** The `detail` of a change that was applied and then taken back with Undo. */
+export const UNDONE_DETAIL = 'undone';
 
 export type ApprovalUserDecision = 'apply' | 'reject' | 'apply-all' | 'abort';
 export type ApprovalOutcome = 'applied' | 'rejected' | 'failed' | 'aborted';
@@ -59,7 +74,11 @@ export type ApprovalDecision = {
 export type ApprovalResponse = { view: ApprovalView; decision: ApprovalDecision };
 
 /** The narrow card request port a future ToolRunner or content-review layer may receive. */
-export type ApprovalRequestPort = (chatId: string, turnId: string, request: ApprovalRequest) => Promise<ApprovalResponse>;
+export type ApprovalRequestPort = (
+  chatId: string,
+  turnId: string,
+  request: ApprovalRequest,
+) => Promise<ApprovalResponse>;
 
 export type ApprovalResolvedPort = (view: ApprovalView, outcome: ApprovalOutcome, detail: string) => void;
 export type ApprovalProgressPort = (view: ApprovalView, done: number, total: number) => void;

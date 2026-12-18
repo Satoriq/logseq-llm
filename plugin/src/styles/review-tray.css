@@ -1,0 +1,110 @@
+/* Review mirrors navigate to the canonical card; they deliberately contain no Apply buttons. */
+#lsai-panel .lsai-review-tray,
+#lsai-panel .lsai-review-dock {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lsai-space-6);
+}
+#lsai-panel .lsai-review-head,
+#lsai-panel .lsai-review-dock-head {
+  padding: var(--lsai-space-3) var(--lsai-space-4) var(--lsai-space-5);
+  color: var(--lsai-warn);
+  font-size: var(--lsai-font-12);
+  font-weight: 760;
+  letter-spacing: 0.035em;
+  text-transform: uppercase;
+}
+#lsai-panel .lsai-review-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--lsai-space-8);
+  width: 100%;
+  min-height: 48px;
+  padding: var(--lsai-space-7) var(--lsai-space-8);
+  color: var(--lsai-fg);
+  font: inherit;
+  text-align: left;
+  background: var(--lsai-review-bg);
+  border: 1px solid color-mix(in srgb, var(--lsai-warn) 42%, var(--lsai-border));
+  border-radius: var(--lsai-radius-10);
+  cursor: pointer;
+  transition:
+    transform 0.14s var(--lsai-ease),
+    background-color 0.14s var(--lsai-ease),
+    border-color 0.14s var(--lsai-ease);
+}
+#lsai-panel .lsai-review-item:hover {
+  transform: translateY(-1px);
+  background: color-mix(in srgb, var(--lsai-warn-bg) 82%, var(--lsai-bg2));
+}
+#lsai-panel .lsai-review-item > svg {
+  color: var(--lsai-fg2);
+}
+#lsai-panel .lsai-review-state {
+  min-width: 46px;
+  padding: var(--lsai-space-3) var(--lsai-space-5);
+  color: var(--lsai-warn);
+  font-size: var(--lsai-font-10);
+  font-weight: 760;
+  letter-spacing: 0.025em;
+  text-align: center;
+  text-transform: uppercase;
+  background: color-mix(in srgb, var(--lsai-warn) 13%, transparent);
+  border-radius: var(--lsai-radius-5);
+}
+#lsai-panel .lsai-review-risk .lsai-review-state {
+  color: var(--lsai-bad);
+  background: color-mix(in srgb, var(--lsai-bad) 12%, transparent);
+}
+#lsai-panel .lsai-review-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: var(--lsai-space-1);
+}
+#lsai-panel .lsai-review-title {
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#lsai-panel .lsai-review-target {
+  overflow: hidden;
+  color: var(--lsai-fg2);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#lsai-panel .lsai-review-dock {
+  padding: var(--lsai-space-8) var(--lsai-space-9);
+  background: var(--lsai-review-bg);
+  border: 1px solid color-mix(in srgb, var(--lsai-warn) 34%, var(--lsai-border));
+  border-radius: var(--lsai-radius-12);
+}
+#lsai-panel .lsai-queue[hidden],
+#lsai-panel .lsai-review-dock[hidden] {
+  display: none;
+}
+
+#lsai-panel .lsai-jump {
+  position: absolute;
+  z-index: var(--lsai-z-review);
+  right: clamp(16px, 3.1cqi, 34px);
+  bottom: 16px;
+  min-height: 32px;
+  padding: 0 var(--lsai-space-12);
+  color: var(--lsai-on-accent);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 650;
+  background: var(--lsai-mark);
+  border: 0;
+  border-radius: var(--lsai-radius-pill);
+  box-shadow: var(--lsai-shadow-float);
+  cursor: pointer;
+}
+#lsai-panel .lsai-jump[hidden] {
+  display: none;
+}

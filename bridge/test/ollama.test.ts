@@ -7,7 +7,12 @@ import { createRuntime } from '../src/application/bridge-runtime/index.ts';
 import type { Graph, Runtime } from '../src/application/bridge-runtime/index.ts';
 import type { ChatAttachment } from '../src/chats/chat-store/index.ts';
 import { loadOrCreateTokens } from '../src/security/token-authentication/index.ts';
-import { dataPaths, defaultConfig, ensureDataDirs, mergeConfig } from '../src/configuration/bridge-configuration/index.ts';
+import {
+  dataPaths,
+  defaultConfig,
+  ensureDataDirs,
+  mergeConfig,
+} from '../src/configuration/bridge-configuration/index.ts';
 import type { BridgeEvent } from '../src/chats/chat-event-log/index.ts';
 import { GraphReader } from '../src/graph/graph-reader/index.ts';
 import { MemoryPage } from '../src/memory/memory-page/index.ts';
@@ -41,11 +46,14 @@ before(async () => {
     reader,
     policy,
     guard,
-    tools: [...readTools({ reader, policy, ensureGraph: () => guard.ensure() }), cardTool],
+    tools: [...readTools({ reader, policy, ensureGraph: () => guard.ensureGraphOpen() }), cardTool],
   };
   // The sandbox page "AI Test" stands in for the memory page (it has a #private block).
   const getPage = graph.tools.find((t) => t.name === 'get_page') as ToolDef;
-  graph.memory = new MemoryPage({ title: 'AI Test', read: (locality) => getPage.run({ title: 'AI Test', depth: 2, include_ids: true }, { locality }) });
+  graph.memory = new MemoryPage({
+    title: 'AI Test',
+    read: (locality) => getPage.run({ title: 'AI Test', depth: 2, include_ids: true }, { locality }),
+  });
   rt = await createRuntime({ config, paths, tokens, graph });
   privateBlock = sampleEntities().find((e) => e.title.includes('secret'))?.uuid as string;
 });
@@ -62,11 +70,26 @@ beforeEach(() => {
   fake.loaded = [{ name: 'gemma4:12b' }];
 });
 
-async function say(text: string, opts: { chatId?: string; contextUuids?: string[]; effort?: 'auto' | 'off' | 'high'; attachments?: ChatAttachment[] } = {}) {
+async function say(
+  text: string,
+  opts: {
+    chatId?: string;
+    contextUuids?: string[];
+    effort?: 'auto' | 'off' | 'high';
+    attachments?: ChatAttachment[];
+  } = {},
+) {
   const chatId = opts.chatId ?? (await rt.store.create('t')).id;
   const events: BridgeEvent[] = [];
   const off = rt.turns.eventLog(chatId).subscribe((e) => events.push(e));
-  const { done } = await rt.turns.start(chatId, { text, ...(opts.attachments ? { attachments: opts.attachments } : {}), providerId: 'ollama', model: 'gemma4:12b', effort: opts.effort ?? 'auto', contextUuids: opts.contextUuids ?? [] });
+  const { done } = await rt.turns.start(chatId, {
+    text,
+    ...(opts.attachments ? { attachments: opts.attachments } : {}),
+    providerId: 'ollama',
+    model: 'gemma4:12b',
+    effort: opts.effort ?? 'auto',
+    contextUuids: opts.contextUuids ?? [],
+  });
   await done;
   off();
   const stored = await rt.store.messages(chatId);
@@ -77,7 +100,13 @@ test('models: cloud tags, models without tools and embedding models are never of
   const p = (tags: { name: string; remote_host?: string }[], shows: Record<string, unknown>) => {
     fake.tags = tags;
     fake.shows = shows;
-    return new OllamaProvider({ url, contextTokens: 8192, runner: { tools: [] } as never, systemPrompt: async () => '', renderContext: async () => '' }).models();
+    return new OllamaProvider({
+      url,
+      contextTokens: 8192,
+      runner: { tools: [] } as never,
+      systemPrompt: async () => '',
+      renderContext: async () => '',
+    }).models();
   };
   const tools = { capabilities: ['completion', 'tools'] };
   const list = await p(
@@ -101,13 +130,24 @@ test('models: cloud tags, models without tools and embedding models are never of
       'no-completion:latest': { capabilities: ['tools'] },
     },
   );
-  assert.deepEqual(list.map((m) => m.id), ['good:latest']);
+  assert.deepEqual(
+    list.map((m) => m.id),
+    ['good:latest'],
+  );
   fake.tags = [{ name: 'gemma4:12b' }];
-  fake.shows = { 'gemma4:12b': { capabilities: ['completion', 'tools', 'thinking'], thinking: { values: [true, false] } } };
+  fake.shows = {
+    'gemma4:12b': { capabilities: ['completion', 'tools', 'thinking'], thinking: { values: [true, false] } },
+  };
 });
 
 test('with Ollama not running there are no models, so the panel offers nothing', async () => {
-  const p = new OllamaProvider({ url: 'http://127.0.0.1:1', contextTokens: 8192, runner: { tools: [] } as never, systemPrompt: async () => '', renderContext: async () => '' });
+  const p = new OllamaProvider({
+    url: 'http://127.0.0.1:1',
+    contextTokens: 8192,
+    runner: { tools: [] } as never,
+    systemPrompt: async () => '',
+    renderContext: async () => '',
+  });
   assert.deepEqual(await p.models(), []);
 });
 
@@ -118,7 +158,11 @@ test('cloud names are recognized, ordinary ones are not', () => {
 
 test('effort levels come from what the model reports', () => {
   assert.deepEqual(effortsFor({ capabilities: ['tools'] }).efforts, ['auto']);
-  assert.deepEqual(effortsFor({ capabilities: ['thinking'], thinking: { values: [true, false] } }).efforts, ['auto', 'off', 'high']);
+  assert.deepEqual(effortsFor({ capabilities: ['thinking'], thinking: { values: [true, false] } }).efforts, [
+    'auto',
+    'off',
+    'high',
+  ]);
   const named = effortsFor({ capabilities: ['thinking'], thinking: { values: ['low', 'medium', 'high'] } });
   assert.deepEqual(named.efforts, ['auto', 'low', 'medium', 'high']);
   assert.deepEqual(named.levels, ['low', 'medium', 'high']);
@@ -126,7 +170,11 @@ test('effort levels come from what the model reports', () => {
 
 test('a turn: the local model reads a #private block, and the result goes back to it', async () => {
   fake.script = [
-    { thinking: 'I should read the page.', content: 'Let me look. ', toolCalls: [{ name: 'get_page', arguments: { title: 'AI Test' } }] },
+    {
+      thinking: 'I should read the page.',
+      content: 'Let me look. ',
+      toolCalls: [{ name: 'get_page', arguments: { title: 'AI Test' } }],
+    },
     { content: 'It says something secret.' },
   ];
   const { events, reply } = await say('What is on AI Test?');
@@ -152,9 +200,22 @@ test('a turn: the local model reads a #private block, and the result goes back t
   assert.equal(reply?.meta?.provider, 'ollama');
   assert.equal(reply?.meta?.locality, 'local');
   assert.equal(reply?.parts[0]?.type === 'text' && reply.parts[0].text, 'Let me look. \n\nIt says something secret.');
-  assert.ok(events.some((e) => e.type === 'tool.start' && e.data.name === 'get_page'), 'the panel shows the step');
+  assert.ok(
+    events.some((e) => e.type === 'tool.start' && e.data.name === 'get_page'),
+    'the panel shows the step',
+  );
   assert.ok(events.some((e) => e.type === 'thinking.delta'));
-  const trace = events.find((event) => event.type === 'turn.trace')?.data.trace as { steps?: { kind?: string; id?: string; ttftMs?: number; usage?: { inputTokens?: number; outputTokens?: number }; counts?: { contextWindowTokens?: number } }[] } | undefined;
+  const trace = events.find((event) => event.type === 'turn.trace')?.data.trace as
+    | {
+        steps?: {
+          kind?: string;
+          id?: string;
+          ttftMs?: number;
+          usage?: { inputTokens?: number; outputTokens?: number };
+          counts?: { contextWindowTokens?: number };
+        }[];
+      }
+    | undefined;
   const modelSteps = trace?.steps?.filter((step) => step.kind === 'model') ?? [];
   assert.equal(modelSteps.length, 2, 'each local tool round has an inspectable model span');
   assert.equal(typeof modelSteps[0]?.ttftMs, 'number');
@@ -189,7 +250,10 @@ test('think follows the picker', async () => {
   await say('x', { effort: 'off' });
   assert.equal(fake.chats[0].think, false);
   fake.chats.length = 0;
-  await rt.turns.providers().find((p) => p.id === 'ollama')?.models();
+  await rt.turns
+    .providers()
+    .find((p) => p.id === 'ollama')
+    ?.models();
   await say('x', { effort: 'high' });
   assert.equal(fake.chats[0].think, true);
 });
@@ -210,7 +274,11 @@ test('before its first word, a local model says what it is doing', async () => {
   fake.loaded = [];
   assert.deepEqual(await statuses(), ['Loading gemma4:12b into memory'], 'not in memory');
   fake.loaded = [{ name: 'gemma4:12b', context_length: 2048 }];
-  assert.deepEqual(await statuses(), ['Loading gemma4:12b into memory'], 'in memory at another context size, so Ollama reloads it');
+  assert.deepEqual(
+    await statuses(),
+    ['Loading gemma4:12b into memory'],
+    'in memory at another context size, so Ollama reloads it',
+  );
   fake.loaded = [{ name: 'gemma4:12b' }];
   fake.chats.length = 0;
   fake.script = [{ toolCalls: [{ name: 'list_pages', arguments: {} }] }, { content: 'Done.' }];
@@ -226,7 +294,13 @@ test('a write from the local model waits on a card like any other', async () => 
     events.push(e);
     if (e.type === 'approval.request') rt.approvals.decide(String(e.data.id), 'apply');
   });
-  const { done } = await rt.turns.start(chat.id, { text: 'add', providerId: 'ollama', model: 'gemma4:12b', effort: 'auto', contextUuids: [] });
+  const { done } = await rt.turns.start(chat.id, {
+    text: 'add',
+    providerId: 'ollama',
+    model: 'gemma4:12b',
+    effort: 'auto',
+    contextUuids: [],
+  });
   await done;
   off();
   detach();
@@ -237,7 +311,14 @@ test('a write from the local model waits on a card like any other', async () => 
 
 test('a bad tool call goes back to the model as an error, not a crash', async () => {
   fake.script = [
-    { toolCalls: [{ name: 'no_such_tool', arguments: {} }, { name: 'get_page', arguments: 'not json' }, { name: 'get_page', arguments: [] }, { name: 'get_page', arguments: {} }] },
+    {
+      toolCalls: [
+        { name: 'no_such_tool', arguments: {} },
+        { name: 'get_page', arguments: 'not json' },
+        { name: 'get_page', arguments: [] },
+        { name: 'get_page', arguments: {} },
+      ],
+    },
     { content: 'Sorry.' },
   ];
   const { reply } = await say('go');
@@ -250,7 +331,10 @@ test('a bad tool call goes back to the model as an error, not a crash', async ()
 });
 
 test('a model may take as many rounds of tools as it needs', async () => {
-  fake.script = [...Array.from({ length: 30 }, () => ({ toolCalls: [{ name: 'list_pages', arguments: {} }] })), { content: 'All 30 done.' }];
+  fake.script = [
+    ...Array.from({ length: 30 }, () => ({ toolCalls: [{ name: 'list_pages', arguments: {} }] })),
+    { content: 'All 30 done.' },
+  ];
   const { reply } = await say('go through them all');
   assert.equal(fake.chats.length, 31);
   assert.equal(reply?.parts[0]?.type === 'text' && reply.parts[0].text, 'All 30 done.');
@@ -259,14 +343,23 @@ test('a model may take as many rounds of tools as it needs', async () => {
 test('Stop ends a model that never stops calling tools', async () => {
   fake.script = [{ toolCalls: [{ name: 'list_pages', arguments: {} }] }];
   const chatId = (await rt.store.create('t')).id;
-  const { done } = await rt.turns.start(chatId, { text: 'loop', providerId: 'ollama', model: 'gemma4:12b', effort: 'auto', contextUuids: [] });
+  const { done } = await rt.turns.start(chatId, {
+    text: 'loop',
+    providerId: 'ollama',
+    model: 'gemma4:12b',
+    effort: 'auto',
+    contextUuids: [],
+  });
   while (fake.chats.length < 20) await new Promise((r) => setTimeout(r, 5));
   rt.turns.cancel(chatId);
   await done;
   const n = fake.chats.length;
   await new Promise((r) => setTimeout(r, 50));
   assert.equal(fake.chats.length, n, 'no more requests after Stop');
-  const end = rt.turns.eventLog(chatId).since(0).events.find((e) => e.type === 'turn.end');
+  const end = rt.turns
+    .eventLog(chatId)
+    .since(0)
+    .events.find((e) => e.type === 'turn.end');
   assert.equal(end?.data.stopReason, 'cancelled');
 });
 
@@ -282,7 +375,13 @@ test('errors reach the chat: from Ollama, a cut-off reply, and Stop', async () =
 
   fake.hang = true;
   const chat = await rt.store.create('stop');
-  const { done } = await rt.turns.start(chat.id, { text: 'go', providerId: 'ollama', model: 'gemma4:12b', effort: 'auto', contextUuids: [] });
+  const { done } = await rt.turns.start(chat.id, {
+    text: 'go',
+    providerId: 'ollama',
+    model: 'gemma4:12b',
+    effort: 'auto',
+    contextUuids: [],
+  });
   await new Promise((r) => setTimeout(r, 100));
   assert.equal(rt.turns.cancel(chat.id), true);
   await done;
@@ -301,7 +400,10 @@ test('fitContext: old chat goes first, then old tool results; the system prompt 
   ];
   const start = fitContext(m, 3, 210);
   assert.equal(start, 1, 'the old chat is gone');
-  assert.deepEqual(m.map((x) => x.role), ['system', 'user', 'tool', 'tool']);
+  assert.deepEqual(
+    m.map((x) => x.role),
+    ['system', 'user', 'tool', 'tool'],
+  );
   assert.equal(m[1]?.content, 'now');
   assert.equal(m[3]?.content, big, 'the newest result stays');
 

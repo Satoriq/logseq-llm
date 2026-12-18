@@ -10,10 +10,23 @@ test('plugin engine shares guarded property EDN and approval-card display withou
   assert.throws(() => ednKeyword('user.property/not safe'), GraphError);
 
   const entry: PropEntry = {
-    info: { id: 1, ident: 'user.property/example', title: 'example', type: 'node', many: true, builtIn: false, choices: [] },
+    info: {
+      id: 1,
+      ident: 'user.property/example',
+      title: 'example',
+      type: 'node',
+      many: true,
+      builtIn: false,
+      choices: [],
+    },
     values: [
       { text: 'Project', raw: 'Project', target: { id: 2, title: 'Project', uuid: null, isPage: true }, refs: [] },
-      { text: 'Child', raw: 'Child', target: { id: 3, title: 'Child', uuid: '00000000-0000-4000-8000-000000000003', isPage: false }, refs: [] },
+      {
+        text: 'Child',
+        raw: 'Child',
+        target: { id: 3, title: 'Child', uuid: '00000000-0000-4000-8000-000000000003', isPage: false },
+        refs: [],
+      },
       { text: 'plain value', raw: 'plain value', target: null, refs: [] },
     ],
   };

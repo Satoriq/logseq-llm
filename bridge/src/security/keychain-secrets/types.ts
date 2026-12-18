@@ -6,6 +6,8 @@ export type Secrets = {
   set?: (name: string, value: string) => Promise<boolean>;
   /** Deletes a key. False when there was none or it couldn't. */
   remove?: (name: string) => Promise<boolean>;
+  /** The key is in a plain file. Absent where that never happens. */
+  isUnencrypted?: (name: string) => Promise<boolean>;
 };
 
 export type SecurityResult = { ok: boolean; out: string };

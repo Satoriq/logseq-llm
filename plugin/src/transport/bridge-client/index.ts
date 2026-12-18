@@ -1,97 +1,68 @@
-import type { BridgeAgentAction, BridgeAgentStatus, BridgeEvent, ApiKeyStatus, ChatMeta, ChatState, CodexSource, InstructionsState, PrivacyLists, ProviderInfo, SettingsState, ShareState, Job } from '../../contracts/plugin-contracts';
-import { parseJson } from '../../shared/json-utils.ts';
-import type { BridgeClientOptions, ConnState, HttpResult, ProxyRequest, SendInput } from './types';
+import type { CodexStatus, ClaudeStatus, ClaudeSource } from '../../../../core/src/contracts/bridge-api.ts';
+import type { PromptView } from '../../../../core/src/contracts/prompt-view.ts';
+import { PAIRING_PATH } from '../../../../core/src/contracts/bridge-pairing.ts';
+import { isRecord } from '../../../../core/src/shared/guards.ts';
+import type { WorkLimits } from '../../../../core/src/contracts/work-limits.ts';
+import type {
+  BridgeAgentAction,
+  BridgeAgentStatus,
+  BridgeMicrophoneLauncherResult,
+  BridgeMicrophoneLauncherStatus,
+  ApiKeyStatus,
+  ChatMeta,
+  ChatState,
+  CodexSource,
+  InstructionsState,
+  PrivacyLists,
+  ProviderInfo,
+  SettingsState,
+  ShareState,
+  Job,
+} from '../../contracts/plugin-contracts';
 
-export type { ConnState, HttpResult, ProxyRequest, SendInput } from './types';
+import { readApprovalView } from '../../../../core/src/contracts/approval-view-reader.ts';
+import { BridgeTransport } from './bridge-transport.ts';
+import { ChatEventStream } from './chat-event-stream.ts';
+import { checkedJobs, checkedList } from './response-checks.ts';
+import { parseBridgeEvent } from '../../../../core/src/contracts/bridge-event-parser.ts';
+import type { ApprovalUserDecision } from '../../../../core/src/contracts/approval.ts';
+import type { BridgeClientOptions, CardAnswer, ChatSubscriber, ConnState, SendInput } from './types';
+import { COMPACT_TIMEOUT_MS } from './bridge-client-constants.ts';
 
-/**
- * Client for the local bridge.
- * - direct: fetch from the plugin iframe to http://127.0.0.1:<port>, events streamed over SSE.
- * - proxy:  if direct fetch is blocked (e.g. Chromium's Local Network Access rules), requests
- *           go through logseq.Net (the Logseq app makes them), and events are long-polled.
- */
+export type { CardAnswer, ChatSubscriber, ConnState, HttpResult, ProxyRequest, SendInput } from './types';
+export { BridgeError } from './bridge-error.ts';
 
-/** Electron can reject a local fetch as AbortError (not just TypeError) when its local-network
-    policy changes underneath a plugin iframe. That is a transport failure, so use Logseq.Net. */
-function shouldUseProxy(error: unknown): boolean {
-  if (error instanceof TypeError) return true;
-  const value = error as { name?: unknown; message?: unknown } | null;
-  const name = typeof value?.name === 'string' ? value.name : '';
-  const message = typeof value?.message === 'string' ? value.message : '';
-  return name === 'AbortError' || /signal is aborted|failed to fetch|network(?:\s|$)/i.test(message);
-}
-
-export class BridgeError extends Error {
-  readonly status: number;
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
-}
-
+/** The local bridge's routes, as the panel uses them. `BridgeTransport` carries the requests. */
 export class BridgeClient {
-  readonly baseUrl: string;
-  mode: 'direct' | 'proxy' = 'direct';
-  #token: string;
-  #proxy: ProxyRequest | undefined;
-  #fetch: typeof fetch;
-  #prepareSend: ((input: SendInput) => Promise<SendInput>) | undefined;
+  readonly #transport: BridgeTransport;
+  readonly #prepareSend: BridgeClientOptions['prepareSend'];
 
   constructor(options: BridgeClientOptions) {
-    this.baseUrl = options.baseUrl.replace(/\/+$/, '');
-    this.#token = options.token.trim();
-    this.#proxy = options.proxy;
-    this.#fetch = options.fetchImpl ?? fetch.bind(globalThis);
+    this.#transport = new BridgeTransport(options);
     this.#prepareSend = options.prepareSend;
   }
 
-  #headers(extra: Record<string, string> = {}): Record<string, string> {
-    // The browser may safely probe only `/v1/health` before a user has pasted a token. All
-    // protected routes still fail server-side if a token is absent.
-    return { ...(this.#token === '' ? {} : { Authorization: `Bearer ${this.#token}` }), ...extra };
+  get mode(): ConnState['mode'] {
+    return this.#transport.mode;
   }
 
-  async #call<T>(method: string, path: string, body?: unknown, timeoutMs = 20_000): Promise<T> {
-    const url = `${this.baseUrl}${path}`;
-    const headers = this.#headers(body !== undefined ? { 'Content-Type': 'application/json' } : {});
-    const payload = body !== undefined ? JSON.stringify(body) : undefined;
-    let response: HttpResult;
-    if (this.mode === 'direct') {
-      const abortController = new AbortController();
-      const timeout = setTimeout(() => abortController.abort(), timeoutMs);
-      try {
-        const fetchResponse = await this.#fetch(url, { method, headers, ...(payload !== undefined ? { body: payload } : {}), signal: abortController.signal });
-        const responseText = await fetchResponse.text();
-        response = { status: fetchResponse.status, json: responseText ? parseJson(responseText) : null };
-      } catch (error) {
-        // A direct network policy failure never produced an HTTP answer. Use Logseq.Net, which
-        // originates from the host app instead of the plugin iframe.
-        if (shouldUseProxy(error) && this.#proxy) {
-          this.mode = 'proxy';
-          return this.#call(method, path, body, timeoutMs);
-        }
-        throw new BridgeError(0, `cannot reach the bridge at ${this.baseUrl} (${(error as Error).message})`);
-      } finally {
-        clearTimeout(timeout);
-      }
-    } else {
-      const proxy = this.#proxy;
-      if (!proxy) throw new BridgeError(0, 'no proxy transport');
-      try {
-        response = await proxy({ url, method, headers, ...(payload !== undefined ? { body: payload } : {}), timeoutMs });
-      } catch (error) {
-        throw new BridgeError(0, `cannot reach the bridge at ${this.baseUrl} (${(error as Error).message})`);
-      }
-    }
-    if (response.status < 200 || response.status >= 300) {
-      const errorMessage = (response.json as { error?: unknown } | null)?.error;
-      throw new BridgeError(response.status, typeof errorMessage === 'string' ? errorMessage : `HTTP ${response.status}`);
-    }
-    return response.json as T;
+  set mode(mode: ConnState['mode']) {
+    this.#transport.mode = mode;
   }
 
-  health(timeoutMs = 20_000): Promise<{ ok: boolean; version?: string; scope?: string }> {
-    return this.#call('GET', '/v1/health', undefined, timeoutMs);
+  #call<T>(method: string, path: string, body?: unknown): Promise<T> {
+    return this.#transport.request<T>({ method, path, body });
+  }
+
+  health(timeoutMs?: number): Promise<{ ok: boolean; version?: string; scope?: string }> {
+    return this.#transport.request({ method: 'GET', path: '/v1/health', timeoutMs });
+  }
+
+  /** The panel's token for the one-time secret whose hash it left beside the Bridge. Needs no token itself. */
+  async pair(secret: string, timeoutMs: number): Promise<string | null> {
+    const body = { secret };
+    const reply = await this.#transport.request<unknown>({ method: 'POST', path: PAIRING_PATH, body, timeoutMs });
+    return isRecord(reply) && typeof reply.token === 'string' && reply.token !== '' ? reply.token : null;
   }
 
   async providers(): Promise<ProviderInfo[]> {
@@ -107,12 +78,30 @@ export class BridgeClient {
   }
 
   /** A browser-local chat continued here. The Bridge keeps its messages local until you share them. */
-  async importChat(title: string, imported: readonly { role: 'user' | 'assistant'; text: string }[]): Promise<ChatMeta> {
+  async importChat(
+    title: string,
+    imported: readonly { role: 'user' | 'assistant'; text: string }[],
+  ): Promise<ChatMeta> {
     return (await this.#call<{ chat: ChatMeta }>('POST', '/v1/chats', { title, imported })).chat;
   }
 
-  chat(id: string): Promise<ChatState> {
-    return this.#call('GET', `/v1/chats/${encodeURIComponent(id)}`);
+  /** A chat with its stored activity and open cards checked like live events; a malformed one is left out. */
+  async chat(id: string): Promise<ChatState> {
+    const state = await this.#call<ChatState>('GET', `/v1/chats/${encodeURIComponent(id)}`);
+    return {
+      ...state,
+      ...(state.activity ? { activity: checkedList(state.activity, parseBridgeEvent) } : {}),
+      ...(state.approvals ? { approvals: checkedList(state.approvals, readApprovalView) } : {}),
+    };
+  }
+
+  async preview(id: string | null, input: SendInput): Promise<PromptView> {
+    const prepared = this.#prepareSend ? await this.#prepareSend(input) : input;
+    return this.#call('POST', id ? `/v1/chats/${encodeURIComponent(id)}/preview` : '/v1/preview', prepared);
+  }
+
+  prompt(id: string, turnId: string): Promise<PromptView> {
+    return this.#call('GET', `/v1/chats/${encodeURIComponent(id)}/prompt?turn=${encodeURIComponent(turnId)}`);
   }
 
   async send(id: string, input: SendInput): Promise<{ turnId: string; queued: boolean; queuePosition: number }> {
@@ -120,9 +109,17 @@ export class BridgeClient {
     return this.#call('POST', `/v1/chats/${encodeURIComponent(id)}/messages`, prepared);
   }
 
-  /** `accepted` answers a banned-words card: the blocks to send; every other one is denied. */
-  decide(approvalId: string, decision: 'apply' | 'reject' | 'apply-all' | 'abort', note?: string, accepted?: readonly string[]): Promise<{ ok: boolean }> {
-    return this.#call('POST', `/v1/approvals/${encodeURIComponent(approvalId)}`, { decision, ...(note ? { note } : {}), ...(accepted ? { accepted } : {}) });
+  decide(approvalId: string, decision: ApprovalUserDecision, answer: CardAnswer = {}): Promise<{ ok: boolean }> {
+    return this.#call('POST', `/v1/approvals/${encodeURIComponent(approvalId)}`, {
+      decision,
+      ...(answer.note ? { note: answer.note } : {}),
+      ...(answer.accepted ? { accepted: answer.accepted } : {}),
+    });
+  }
+
+  /** Takes back a change the Bridge made without asking (a memory, on its "Remembered" line). */
+  undoChange(approvalId: string): Promise<{ ok: boolean }> {
+    return this.#call('POST', `/v1/approvals/${encodeURIComponent(approvalId)}/undo`, {});
   }
 
   instructions(): Promise<InstructionsState> {
@@ -151,8 +148,14 @@ export class BridgeClient {
    * Blocks that mention @ai, by id only: the Bridge reads them itself through its privacy filter.
    * `found` is what the panel's note index found for each, also block refs only.
    */
-  graphEvents(uuids: readonly string[], found?: Record<string, { uuid: string; ordinal: number }[]>): Promise<{ ok: boolean }> {
-    return this.#call('POST', '/v1/graph-events', { uuids: [...uuids], ...(found && Object.keys(found).length > 0 ? { found } : {}) });
+  graphEvents(
+    uuids: readonly string[],
+    found?: Record<string, { uuid: string; ordinal: number }[]>,
+  ): Promise<{ ok: boolean }> {
+    return this.#call('POST', '/v1/graph-events', {
+      uuids: [...uuids],
+      ...(found && Object.keys(found).length > 0 ? { found } : {}),
+    });
   }
 
   /** Web search for @ai answers from Bridge models that can search (Claude, Codex). */
@@ -162,15 +165,21 @@ export class BridgeClient {
 
   /** Claude summarizes the chat's earlier part in its own session. Can take a minute on a long chat. */
   async compact(chatId: string, provider: string, model: string): Promise<{ preTokens?: number; postTokens?: number }> {
-    return (await this.#call<{ compacted: { preTokens?: number; postTokens?: number } }>('POST', `/v1/chats/${encodeURIComponent(chatId)}/compact`, { provider, model }, 10 * 60_000)).compacted;
+    const { compacted } = await this.#transport.request<{ compacted: { preTokens?: number; postTokens?: number } }>({
+      method: 'POST',
+      path: `/v1/chats/${encodeURIComponent(chatId)}/compact`,
+      body: { provider, model },
+      timeoutMs: COMPACT_TIMEOUT_MS,
+    });
+    return compacted;
   }
 
-  /** The API providers and whether each has a key in the Keychain. Never a key itself. */
+  /** The API providers and whether each has a key saved. Never a key itself. */
   async apiKeys(): Promise<ApiKeyStatus[]> {
     return (await this.#call<{ keys: ApiKeyStatus[] }>('GET', '/v1/keys')).keys;
   }
 
-  /** The Bridge puts the key in the macOS Keychain; the panel keeps no copy. */
+  /** The Bridge puts the key in the system's password store; the panel keeps no copy. */
   async saveApiKey(provider: string, key: string): Promise<ApiKeyStatus[]> {
     return (await this.#call<{ keys: ApiKeyStatus[] }>('POST', '/v1/keys', { provider, key })).keys;
   }
@@ -179,9 +188,33 @@ export class BridgeClient {
     return (await this.#call<{ keys: ApiKeyStatus[] }>('POST', '/v1/keys', { provider, remove: true })).keys;
   }
 
+  saveAiTagEnabled(on: boolean): Promise<SettingsState> {
+    return this.#call('POST', '/v1/settings', { aiTagEnabled: on });
+  }
+
+  saveMemoryAuto(on: boolean): Promise<SettingsState> {
+    return this.#call('POST', '/v1/settings', { memoryAuto: on });
+  }
+
+  saveWorkLimits(workLimits: WorkLimits): Promise<unknown> {
+    return this.#call('POST', '/v1/settings', { workLimits });
+  }
+
   /** Words of the AI Memory page the Bridge sends with each message; 0 sends none. */
   saveMemoryWords(words: number): Promise<SettingsState> {
     return this.#call('POST', '/v1/settings', { memoryWords: words });
+  }
+
+  codexStatus(): Promise<CodexStatus> {
+    return this.#call('GET', '/v1/codex-status');
+  }
+
+  claudeStatus(): Promise<ClaudeStatus> {
+    return this.#call('GET', '/v1/claude-status');
+  }
+
+  saveClaudeSource(source: ClaudeSource): Promise<SettingsState> {
+    return this.#call('POST', '/v1/settings', { claudeSource: source });
   }
 
   /** Which Codex the Bridge runs: the ChatGPT extension's copy or the standalone CLI. */
@@ -190,8 +223,15 @@ export class BridgeClient {
   }
 
   /** The answer to a search_knowledge request: block refs from the note index, or why not. */
-  completeNoteSearch(id: string, result: { refs: readonly { uuid: string; ordinal: number }[] } | { error: string }): Promise<{ ok: boolean }> {
-    return this.#call('POST', `/v1/note-search/${encodeURIComponent(id)}`, 'refs' in result ? { ok: true, refs: [...result.refs] } : { ok: false, message: result.error });
+  completeNoteSearch(
+    id: string,
+    result: { refs: readonly { uuid: string; ordinal: number }[] } | { error: string },
+  ): Promise<{ ok: boolean }> {
+    return this.#call(
+      'POST',
+      `/v1/note-search/${encodeURIComponent(id)}`,
+      'refs' in result ? { ok: true, refs: [...result.refs] } : { ok: false, message: result.error },
+    );
   }
 
   /** One graph's privacy lists and banned words, which the Bridge then enforces for that graph. */
@@ -199,14 +239,31 @@ export class BridgeClient {
     return this.#call('POST', '/v1/settings', { privacySync });
   }
 
-  /** Reads the fixed macOS login-agent state; no commands or paths are exposed to the panel. */
+  /** Reads what starts the Bridge at login; no commands or paths are exposed to the panel. */
   agentStatus(): Promise<BridgeAgentStatus> {
     return this.#call<{ agent: BridgeAgentStatus }>('GET', '/v1/agent').then((result) => result.agent);
   }
 
-  /** The bridge accepts only its fixed install/restart actions, both from the visible panel. */
-  agentAction(action: 'install' | 'restart', confirm = false): Promise<BridgeAgentAction> {
-    return this.#call<{ agent: BridgeAgentAction }>('POST', '/v1/agent', { action, ...(action === 'install' ? { confirm } : {}) }).then((result) => result.agent);
+  /** The Bridge accepts only these fixed actions, and the ones that change its start at login only confirmed. */
+  agentAction(action: 'install' | 'restart' | 'uninstall', confirm = false): Promise<BridgeAgentAction> {
+    return this.#call<{ agent: BridgeAgentAction }>('POST', '/v1/agent', {
+      action,
+      ...(action === 'restart' ? {} : { confirm }),
+    }).then((result) => result.agent);
+  }
+
+  /** Whether this Bridge can build the macOS "Logseq + Mic" launcher (an older Bridge answers 404). */
+  microphoneLauncherStatus(): Promise<BridgeMicrophoneLauncherStatus> {
+    return this.#call<{ launcher: BridgeMicrophoneLauncherStatus }>('GET', '/v1/microphone-launcher').then(
+      (result) => result.launcher,
+    );
+  }
+
+  /** Builds "Logseq + Mic" and puts it in the Dock in Logseq's place: only from the visible dialog button. */
+  setUpMicrophoneLauncher(): Promise<BridgeMicrophoneLauncherResult> {
+    return this.#call<{ launcher: BridgeMicrophoneLauncherResult }>('POST', '/v1/microphone-launcher', {
+      confirm: true,
+    }).then((result) => result.launcher);
   }
 
   /** Confirms a reviewed SDK-only editor action back to the bridge. */
@@ -238,11 +295,15 @@ export class BridgeClient {
   }
 
   async inbox(): Promise<Job[]> {
-    return (await this.#call<{ jobs: Job[] }>('GET', '/v1/inbox')).jobs;
+    return checkedJobs((await this.#call<{ jobs: Job[] }>('GET', '/v1/inbox')).jobs);
   }
 
   async decideInbox(id: string, decision: 'apply' | 'reject' | 'run'): Promise<Job[]> {
-    return (await this.#call<{ jobs: Job[] }>('POST', `/v1/inbox/${id}`, { decision })).jobs;
+    return checkedJobs((await this.#call<{ jobs: Job[] }>('POST', `/v1/inbox/${id}`, { decision })).jobs);
+  }
+
+  steer(id: string, turnId: string, text: string): Promise<{ ok: boolean }> {
+    return this.#call('POST', `/v1/chats/${encodeURIComponent(id)}/steer`, { turnId, text });
   }
 
   cancel(id: string): Promise<{ cancelled: boolean }> {
@@ -254,89 +315,10 @@ export class BridgeClient {
     return this.#call('POST', `/v1/chats/${encodeURIComponent(id)}/continue`, { turnId });
   }
 
-  /**
-   * Follows a chat's events from `after`. Reconnects with backoff and resumes from the last
-   * seq it saw, so nothing is lost. Returns a function that stops it.
-   */
-  subscribe(chatId: string, after: number, onEvent: (event: BridgeEvent) => void, onState: (connectionState: ConnState) => void): () => void {
-    let lastSequence = after;
-    let stopped = false;
-    let retryDelayMs = 1000;
-    let abortController: AbortController | null = null;
-    // caps=approvals tells the bridge this panel can show approval cards (otherwise writes fail fast).
-    const eventPath = (waitSeconds: number): string => `/v1/chats/${encodeURIComponent(chatId)}/events?after=${lastSequence}&caps=approvals${waitSeconds ? `&wait=${waitSeconds}` : ''}`;
-    const deliver = (event: BridgeEvent): void => {
-      if (typeof event.seq === 'number' && event.seq > lastSequence) lastSequence = event.seq;
-      onEvent(event);
-    };
-
-    const runDirect = async (): Promise<void> => {
-      abortController = new AbortController();
-      const streamResponse = await this.#fetch(`${this.baseUrl}${eventPath(0)}`, { headers: this.#headers({ Accept: 'text/event-stream' }), signal: abortController.signal });
-      if (!streamResponse.ok || !streamResponse.body) throw new BridgeError(streamResponse.status, `event stream failed (HTTP ${streamResponse.status})`);
-      onState({ state: 'live', mode: 'direct' });
-      retryDelayMs = 1000;
-      const reader = streamResponse.body.getReader();
-      const decoder = new TextDecoder();
-      let bufferedText = '';
-      for (;;) {
-        const { value, done: streamDone } = await reader.read();
-        if (streamDone) break;
-        bufferedText += decoder.decode(value, { stream: true });
-        let frameBoundary: number;
-        while ((frameBoundary = bufferedText.indexOf('\n\n')) !== -1) {
-          const frame = bufferedText.slice(0, frameBoundary);
-          bufferedText = bufferedText.slice(frameBoundary + 2);
-          for (const line of frame.split('\n')) {
-            if (!line.startsWith('data: ')) continue;
-            const event = parseJson(line.slice(6)) as BridgeEvent | null;
-            if (event && typeof event.type === 'string') deliver(event);
-          }
-        }
-      }
-      throw new Error('event stream closed');
-    };
-
-    const runProxy = async (): Promise<void> => {
-      onState({ state: 'live', mode: 'proxy' });
-      let epoch: string | null = null;
-      while (!stopped) {
-        const eventBatch = await this.#call<{ events: BridgeEvent[]; gap: boolean; epoch: string }>('GET', eventPath(25), undefined, 35_000);
-        retryDelayMs = 1000;
-        // A restarted bridge counts from 1 again; otherwise everything until the old seq would be skipped.
-        if (epoch !== null && eventBatch.epoch !== epoch) {
-          lastSequence = 0;
-          deliver({ seq: 0, epoch: eventBatch.epoch, type: 'log.gap', ts: Date.now(), data: {} });
-        }
-        epoch = eventBatch.epoch;
-        if (eventBatch.gap) deliver({ seq: 0, epoch: eventBatch.epoch, type: 'log.gap', ts: Date.now(), data: {} });
-        for (const event of eventBatch.events) deliver(event);
-      }
-    };
-
-    const loop = async (): Promise<void> => {
-      onState({ state: 'connecting', mode: this.mode });
-      while (!stopped) {
-        try {
-          if (this.mode === 'direct') await runDirect();
-          else await runProxy();
-        } catch (error) {
-          if (stopped) return;
-          if (this.mode === 'direct' && shouldUseProxy(error) && this.#proxy) {
-            this.mode = 'proxy';
-            continue;
-          }
-          onState({ state: 'retrying', mode: this.mode, error: (error as Error).message });
-          await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
-          retryDelayMs = Math.min(retryDelayMs * 2, 10_000);
-        }
-      }
-    };
-    void loop();
-    return () => {
-      stopped = true;
-      abortController?.abort();
-    };
+  /** Follows a chat's events from `after`. Returns a function that stops it. */
+  subscribe(chatId: string, after: number, subscriber: ChatSubscriber): () => void {
+    const stream = new ChatEventStream(this.#transport, { chatId, after, subscriber });
+    void stream.run();
+    return () => stream.stop();
   }
 }
-

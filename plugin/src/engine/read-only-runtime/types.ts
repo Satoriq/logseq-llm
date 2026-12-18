@@ -61,7 +61,7 @@ export type PluginEngineReadOnlyRuntimeOptions = {
  */
 export type PluginEngineReadOnlyRuntime = {
   readTools: PluginEngineReadOnlyTools;
-  toolDefinitions: readonly ToolDef[];
+  toolDefinitions: ToolDef[];
   toolRunner: ToolRunner;
   toolLoop: PluginEngineToolLoop;
   turnRunner: PluginEngineTurnRunner;

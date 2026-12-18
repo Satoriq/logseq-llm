@@ -11,20 +11,22 @@ export const RIGHT_SIDEBAR_TITLE_SELECTOR = '.page-title > span:last-child';
 export type RightSidebarPageCandidate = { title: string; collapsed: boolean };
 
 /**
- * Reads the title and expansion state of each page panel in Logseq's own right sidebar.
  * `aria-expanded` is preferable to the current `collapsed` class; both are checked so a
  * transition does not accidentally expose a collapsed page.
  */
+function isCollapsed(item: HTMLElement, header: HTMLElement | null): boolean {
+  const toggle = header?.querySelector<HTMLButtonElement>('button[aria-expanded]');
+  return item.classList.contains('collapsed') || toggle?.getAttribute('aria-expanded') === 'false';
+}
+
+/** Reads the title and expansion state of each page panel in Logseq's own right sidebar. */
 export function rightSidebarPageCandidates(document: Document): RightSidebarPageCandidate[] {
   if (!document.querySelector<HTMLElement>(RIGHT_SIDEBAR_SELECTOR)) return [];
-  const pages: RightSidebarPageCandidate[] = [];
-  for (const item of document.querySelectorAll<HTMLElement>(RIGHT_SIDEBAR_PAGE_SELECTOR)) {
+
+  const items = document.querySelectorAll<HTMLElement>(RIGHT_SIDEBAR_PAGE_SELECTOR);
+  return [...items].flatMap((item) => {
     const header = item.querySelector<HTMLElement>(RIGHT_SIDEBAR_HEADER_SELECTOR);
     const title = header?.querySelector<HTMLElement>(RIGHT_SIDEBAR_TITLE_SELECTOR)?.textContent?.trim() ?? '';
-    if (title === '') continue;
-    const toggle = header?.querySelector<HTMLButtonElement>('button[aria-expanded]');
-    const collapsed = item.classList.contains('collapsed') || toggle?.getAttribute('aria-expanded') === 'false';
-    pages.push({ title, collapsed });
-  }
-  return pages;
+    return title === '' ? [] : [{ title, collapsed: isCollapsed(item, header) }];
+  });
 }

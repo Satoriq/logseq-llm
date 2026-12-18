@@ -1,5 +1,6 @@
 /** Compatibility exports while browser-safe proposed-write text grammar moves into core. */
 export {
+  formatTag,
   linkedPageTitles,
   MAX_OUTLINE_CHARACTERS,
   mentionsTag,

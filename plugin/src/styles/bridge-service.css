@@ -1,0 +1,59 @@
+/* The Bridge's one-click buttons: on Logseq's settings page, and in the panel's Bridge and Engine dialogs. */
+.lsai-service {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lsai-space-6);
+}
+.lsai-service-state {
+  font-size: var(--lsai-font-13);
+  font-weight: 600;
+  line-height: 1.4;
+}
+.lsai-service-hint {
+  font-size: var(--lsai-font-12);
+  line-height: 1.4;
+  opacity: 0.8;
+}
+/* One click selects all of it, for a clipboard that refuses. */
+.lsai-service-command {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  border-radius: var(--lsai-radius-9);
+  font-size: var(--lsai-font-12);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  padding: var(--lsai-space-6) var(--lsai-space-9);
+  user-select: all;
+}
+.lsai-service-hint:empty,
+.lsai-service-actions:empty {
+  display: none;
+}
+.lsai-service-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--lsai-space-6);
+  margin-top: var(--lsai-space-3);
+}
+.lsai-service .lsai-bad {
+  color: var(--ls-error-text-color, var(--lsai-settings-error));
+  font-size: var(--lsai-font-12);
+  line-height: 1.4;
+}
+#lsai-panel .lsai-service-panel {
+  background: var(--lsai-bg2);
+  border: 1px solid var(--lsai-border);
+  border-radius: var(--lsai-radius-9);
+  padding: var(--lsai-space-9) var(--lsai-space-10);
+}
+#lsai-panel .lsai-service-panel .lsai-bad {
+  color: var(--lsai-bad);
+}
+#lsai-panel .lsai-service-panel button {
+  white-space: nowrap;
+}
+#lsai-panel .lsai-service-panel .lsai-service-reinstall {
+  background: var(--lsai-box);
+}
+#lsai-panel .lsai-service-panel .lsai-service-reinstall:hover:not(:disabled) {
+  background: var(--lsai-bg3);
+}

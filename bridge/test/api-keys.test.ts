@@ -7,7 +7,12 @@ import { createRuntime } from '../src/application/bridge-runtime/index.ts';
 import type { Graph, Runtime } from '../src/application/bridge-runtime/index.ts';
 import { loadOrCreateTokens } from '../src/security/token-authentication/index.ts';
 import type { Tokens } from '../src/security/token-authentication/index.ts';
-import { dataPaths, defaultConfig, ensureDataDirs, mergeConfig } from '../src/configuration/bridge-configuration/index.ts';
+import {
+  dataPaths,
+  defaultConfig,
+  ensureDataDirs,
+  mergeConfig,
+} from '../src/configuration/bridge-configuration/index.ts';
 import type { DataPaths } from '../src/configuration/bridge-configuration/index.ts';
 import { GraphReader } from '../src/graph/graph-reader/index.ts';
 import { shutdown } from '../src/http/bridge-http-server/index.ts';
@@ -22,7 +27,8 @@ const stored = new Map<string, string>();
 let failSaves = false;
 const secrets = {
   has: async (name: string) => stored.has(name),
-  get: async (name: string) => stored.get(name) ?? null,
+  // This fixture exercises presence and storage only. Never use fake credentials for discovery.
+  get: async () => null,
   set: async (name: string, value: string) => {
     if (failSaves) return false;
     stored.set(name, value);
@@ -45,7 +51,13 @@ before(async () => {
   const reader = new GraphReader({ run: logseq.run, graph: 'AI Sandbox' });
   const policy = new Policy({ deny: [], allow: [] });
   const guard = new GraphGuard({ graph: 'AI Sandbox', serverList: logseq.serverList });
-  const graph: Graph = { cli: new LogseqCli({ bin: '/bin/false', writeGraphs: [], timeoutMs: 1000, concurrency: 1 }), reader, policy, guard, tools: readTools({ reader, policy, ensureGraph: () => guard.ensure() }) };
+  const graph: Graph = {
+    cli: new LogseqCli({ bin: '/bin/false', writeGraphs: [], timeoutMs: 1000, concurrency: 1 }),
+    reader,
+    policy,
+    guard,
+    tools: readTools({ reader, policy, ensureGraph: () => guard.ensureGraphOpen() }),
+  };
   rt = await createRuntime({ config, paths, tokens, graph, secrets });
   base = `http://127.0.0.1:${await rt.listen(0)}`;
 });
@@ -54,8 +66,16 @@ after(async () => {
   await shutdown(rt.server);
 });
 
-const keys = async (method: 'GET' | 'POST', body?: unknown, token = tokens.plugin): Promise<{ status: number; text: string; json: any }> => {
-  const response = await fetch(`${base}/v1/keys`, { method, headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
+const keys = async (
+  method: 'GET' | 'POST',
+  body?: unknown,
+  token = tokens.plugin,
+): Promise<{ status: number; text: string; json: any }> => {
+  const response = await fetch(`${base}/v1/keys`, {
+    method,
+    headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
   const text = await response.text();
   return { status: response.status, text, json: text ? JSON.parse(text) : null };
 };
@@ -69,7 +89,10 @@ test('the panel lists the API providers and whether each has a key, never a key 
   stored.set('openai', 'sk-test-already-there-123');
   const listed = await keys('GET');
   assert.equal(listed.status, 200);
-  assert.deepEqual(listed.json.keys.map((key: any) => key.id), ['anthropic', 'openai', 'gemini', 'xai', 'deepseek', 'mistral', 'openrouter']);
+  assert.deepEqual(
+    listed.json.keys.map((key: any) => key.id),
+    ['anthropic', 'openai', 'gemini', 'xai', 'deepseek', 'mistral', 'openrouter'],
+  );
   assert.equal(listed.json.keys.find((key: any) => key.id === 'openai').set, true);
   assert.equal(listed.json.keys.find((key: any) => key.id === 'anthropic').set, false);
   assert.match(listed.json.keys[0].keysPage, /^https:\/\//);
@@ -111,7 +134,7 @@ test('bad input is refused without echoing it; only the panel token gets in', as
   const failed = await keys('POST', { provider: 'openai', key: 'sk-abcdefghijk' });
   failSaves = false;
   assert.equal(failed.status, 502);
-  assert.match(failed.json.error ?? failed.text, /Keychain didn't save/);
+  assert.match(failed.json.error ?? failed.text, /didn't save that key/);
 });
 
 test('a plausible key is one line of visible characters, 8 to 512 long', () => {

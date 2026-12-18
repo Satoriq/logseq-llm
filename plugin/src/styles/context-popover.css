@@ -1,0 +1,42 @@
+/* Context popover: the chat's own context and Compress (Claude). Full width under the two sources. */
+#lsai-panel .lsai-context-conversation {
+  margin-top: var(--lsai-space-8);
+  padding: var(--lsai-space-10) var(--lsai-space-2) var(--lsai-space-4);
+  border-top: 1px solid var(--lsai-border);
+}
+#lsai-panel .lsai-context-usage {
+  color: var(--lsai-fg);
+  font-size: var(--lsai-font-12);
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+#lsai-panel .lsai-context-compress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--lsai-space-6) var(--lsai-space-10);
+}
+#lsai-panel .lsai-context-compress-button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+#lsai-panel .lsai-context-compress-button:disabled {
+  cursor: wait;
+  opacity: 0.7;
+}
+#lsai-panel .lsai-context-compress .lsai-context-toggle-hint {
+  flex: 1 1 200px;
+  white-space: normal;
+  line-height: 1.35;
+}
+#lsai-panel .lsai-context-compress .lsai-context-toggle-hint.lsai-bad {
+  color: var(--lsai-bad);
+}
+
+/* The panel lives inside Logseq's page, so a theme or custom.css that colours every h2 (gold and
+   serif in one real dark setup) reached the empty-state title. In dark mode it stays the panel's
+   own near-white text colour. */
+html[data-theme='dark'] #lsai-panel .lsai-empty-title {
+  color: var(--lsai-fg) !important;
+  -webkit-text-fill-color: currentColor !important;
+}

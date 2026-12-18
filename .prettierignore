@@ -1,0 +1,11 @@
+node_modules/
+.claude/
+plugin/build/
+plugin/bridge/
+plugin/core/
+plugin/release/
+plugin/test-results/
+plugin/playwright-report/
+voice/.build/
+voice/build/
+*.log

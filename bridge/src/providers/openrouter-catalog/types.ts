@@ -1,7 +1,7 @@
 import type { ModelInfo } from '../provider-types.ts';
 
 export type ModelCatalog = {
-  listModels: (apiKey: string, signal: AbortSignal) => Promise<ModelInfo[]>;
+  listModels: (apiKey: string, signal: AbortSignal, timeoutMs?: number) => Promise<ModelInfo[]>;
 };
 
 export type CatalogArchitecture = { input_modalities?: unknown; output_modalities?: unknown };

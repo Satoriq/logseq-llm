@@ -8,7 +8,12 @@ import { createRuntime } from '../src/application/bridge-runtime/index.ts';
 import type { Graph, Runtime } from '../src/application/bridge-runtime/index.ts';
 import { loadOrCreateTokens } from '../src/security/token-authentication/index.ts';
 import type { Tokens } from '../src/security/token-authentication/index.ts';
-import { dataPaths, defaultConfig, ensureDataDirs, mergeConfig } from '../src/configuration/bridge-configuration/index.ts';
+import {
+  dataPaths,
+  defaultConfig,
+  ensureDataDirs,
+  mergeConfig,
+} from '../src/configuration/bridge-configuration/index.ts';
 import type { DataPaths } from '../src/configuration/bridge-configuration/index.ts';
 import type { BridgeEvent } from '../src/chats/chat-event-log/index.ts';
 import { GraphReader } from '../src/graph/graph-reader/index.ts';
@@ -37,7 +42,12 @@ before(async () => {
   paths = dataPaths(await mkdtemp(join(tmpdir(), 'lsai-consult-')));
   await ensureDataDirs(paths);
   tokens = await loadOrCreateTokens(paths.tokens);
-  const config = mergeConfig(defaultConfig(), { graph: 'AI Sandbox', ollamaUrl: url, ollamaContext: 8192, claudeBin: FAKE_CLAUDE });
+  const config = mergeConfig(defaultConfig(), {
+    graph: 'AI Sandbox',
+    ollamaUrl: url,
+    ollamaContext: 8192,
+    claudeBin: FAKE_CLAUDE,
+  });
   const logseq = new FakeLogseq();
   const reader = new GraphReader({ run: logseq.run, graph: 'AI Sandbox' });
   const policy = new Policy({ deny: [], allow: [] });
@@ -47,9 +57,15 @@ before(async () => {
     reader,
     policy,
     guard,
-    tools: [...readTools({ reader, policy, ensureGraph: () => guard.ensure() }), cardTool],
+    tools: [...readTools({ reader, policy, ensureGraph: () => guard.ensureGraphOpen() }), cardTool],
   };
-  rt = await createRuntime({ config, paths, tokens, graph, secrets: { has: async () => false, get: async () => null } });
+  rt = await createRuntime({
+    config,
+    paths,
+    tokens,
+    graph,
+    secrets: { has: async () => false, get: async () => null },
+  });
   base = `http://127.0.0.1:${await rt.listen(0)}`;
 });
 
@@ -76,7 +92,9 @@ async function settings(body?: unknown): Promise<{ status: number; json: any }> 
 type Answer = 'apply' | 'reject' | 'apply-all';
 
 /** One turn from the local model, answering each card in order. */
-async function turn(answers: Answer[]): Promise<{ cards: Record<string, any>[]; toolResults: string[]; events: BridgeEvent[] }> {
+async function turn(
+  answers: Answer[],
+): Promise<{ cards: Record<string, any>[]; toolResults: string[]; events: BridgeEvent[] }> {
   const chat = await rt.store.create('t');
   const detach = rt.approvals.uiAttach(chat.id);
   const cards: Record<string, any>[] = [];
@@ -87,11 +105,19 @@ async function turn(answers: Answer[]): Promise<{ cards: Record<string, any>[]; 
     cards.push(e.data);
     if (e.data.auto !== true) rt.approvals.decide(String(e.data.id), answers.shift() ?? 'reject');
   });
-  const { done } = await rt.turns.start(chat.id, { text: 'go', providerId: 'ollama', model: 'gemma4:12b', effort: 'auto', contextUuids: [] });
+  const { done } = await rt.turns.start(chat.id, {
+    text: 'go',
+    providerId: 'ollama',
+    model: 'gemma4:12b',
+    effort: 'auto',
+    contextUuids: [],
+  });
   await done;
   off();
   detach();
-  const toolResults = (ollama.chats.at(-1).messages as { role: string; content: string }[]).filter((m) => m.role === 'tool').map((m) => m.content);
+  const toolResults = (ollama.chats.at(-1).messages as { role: string; content: string }[])
+    .filter((m) => m.role === 'tool')
+    .map((m) => m.content);
   return { cards, toolResults, events };
 }
 
@@ -106,8 +132,19 @@ test('only a local model is offered the tool', async () => {
 });
 
 test('a cloud model that names the tool anyway gets nowhere', async () => {
-  const tool = { name: 'consult_cloud', kind: 'write', available: async () => true, run: async () => assert.fail('it ran') } as never;
-  const runner = new ToolRunner({ tools: [], localOnly: [tool], audit: { record: async () => undefined } as never, events: () => ({ append: () => undefined }) as never, approvals: rt.approvals });
+  const tool = {
+    name: 'consult_cloud',
+    kind: 'write',
+    available: async () => true,
+    run: async () => assert.fail('it ran'),
+  } as never;
+  const runner = new ToolRunner({
+    tools: [],
+    localOnly: [tool],
+    audit: { record: async () => undefined } as never,
+    events: () => ({ append: () => undefined }) as never,
+    approvals: rt.approvals,
+  });
   assert.deepEqual(await runner.toolsFor('cloud'), []);
   const r = await runner.call('consult_cloud', { question: 'x' }, { locality: 'cloud', chatId: 'c', turnId: 't' });
   assert.match(r.text, /no tool called/);
@@ -164,7 +201,12 @@ test('the audit log records who was asked, never the question', async () => {
   await turn(['apply']);
   const log = await readFile(paths.audit, 'utf8');
   assert.ok(!log.includes('very private'));
-  const last = log.trim().split('\n').map((l) => JSON.parse(l)).filter((l) => l.tool === 'consult_cloud' && l.kind === 'consent').at(-1);
+  const last = log
+    .trim()
+    .split('\n')
+    .map((l) => JSON.parse(l))
+    .filter((l) => l.tool === 'consult_cloud' && l.kind === 'consent')
+    .at(-1);
   assert.deepEqual([last.provider, last.model, last.outcome], ['claude', 'sonnet', 'sent']);
 });
 
@@ -177,10 +219,14 @@ test('Off in Settings takes the tool away, and a model naming it anyway gets now
   assert.match(toolResults[0] as string, /turned off in Settings/);
 });
 
-test('settings: a model that can\'t be consulted is refused, and a local one never can', async () => {
+test("settings: a model that can't be consulted is refused, and a local one never can", async () => {
   assert.equal((await settings({ consult: { provider: 'claude', model: 'nope' } })).status, 400);
   assert.equal((await settings({ consult: { provider: 'ollama', model: 'gemma4:12b' } })).status, 400);
-  assert.equal((await settings({ consult: { provider: 'openai', model: 'gpt-6.1-sol' } })).status, 400, 'no key, so nothing to ask');
+  assert.equal(
+    (await settings({ consult: { provider: 'openai', model: 'gpt-6.1-sol' } })).status,
+    400,
+    'no key, so nothing to ask',
+  );
   assert.equal((await settings({ consult: 'claude' })).status, 400);
   assert.deepEqual((await settings()).json.consult, { provider: 'claude', model: 'sonnet' });
 });
@@ -188,15 +234,27 @@ test('settings: a model that can\'t be consulted is refused, and a local one nev
 test('an API model gets the question with no tools and no notes', async () => {
   const api = new FakeApi();
   const url = await api.start();
-  const preset = { ...(API_PRESETS.find((p) => p.id === 'anthropic') as ApiPreset), url };
-  const runner = new ToolRunner({ tools: [], audit: { record: async () => undefined } as never, events: () => ({}) as never });
-  const provider = new ApiProvider({ preset, secrets: { has: async () => true, get: async () => 'k' }, runner, systemPrompt: async () => 'SYSTEM', renderContext: async () => 'NOTES' });
-  api.script = [[
-    { type: 'message_start', message: { usage: {} } },
-    { type: 'content_block_start', content_block: { type: 'text', text: '' } },
-    { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Forty-two.' } },
-    { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: {} },
-  ]];
+  const preset = { ...(API_PRESETS.find((p) => p.id === 'anthropic') as ApiPreset), url, modelCatalog: undefined };
+  const runner = new ToolRunner({
+    tools: [],
+    audit: { record: async () => undefined } as never,
+    events: () => ({}) as never,
+  });
+  const provider = new ApiProvider({
+    preset,
+    secrets: { has: async () => true, get: async () => 'k' },
+    runner,
+    systemPrompt: async () => 'SYSTEM',
+    renderContext: async () => 'NOTES',
+  });
+  api.script = [
+    [
+      { type: 'message_start', message: { usage: {} } },
+      { type: 'content_block_start', content_block: { type: 'text', text: '' } },
+      { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Forty-two.' } },
+      { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: {} },
+    ],
+  ];
   try {
     assert.equal(await provider.consult({ model: 'claude-sonnet-5-5', question: 'Why?' }), 'Forty-two.');
     const { body } = api.requests[0] as { body: any };

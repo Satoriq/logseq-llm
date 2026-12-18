@@ -14,7 +14,7 @@ function setup(opts: { deny?: string[]; allow?: string[]; owner?: string } = {})
   const reader = new GraphReader({ run: fake.run, graph: 'AI Sandbox' });
   const policy = new Policy({ deny: parseRules(opts.deny ?? []), allow: parseRules(opts.allow ?? []) });
   const guard = new GraphGuard({ graph: 'AI Sandbox', serverList: fake.serverList });
-  const tools = readTools({ reader, policy, ensureGraph: () => guard.ensure() });
+  const tools = readTools({ reader, policy, ensureGraph: () => guard.ensureGraphOpen() });
   const tool = (name: string): ToolDef => {
     const t = tools.find((x) => x.name === name);
     if (!t) throw new Error(name);
@@ -25,22 +25,45 @@ function setup(opts: { deny?: string[]; allow?: string[]; owner?: string } = {})
 
 test('rules: parsing and errors', () => {
   assert.deepEqual(parseRule('tag:#Private'), { kind: 'tag', tag: 'private', source: 'tag:#Private' });
-  assert.deepEqual(parseRule('journal:..2025-12-31'), { kind: 'journal', from: null, to: 20251231, source: 'journal:..2025-12-31' });
-  assert.deepEqual(parseRule('property:Client=ACME'), { kind: 'property', name: 'client', value: 'acme', source: 'property:Client=ACME' });
+  assert.deepEqual(parseRule('journal:..2025-12-31'), {
+    kind: 'journal',
+    from: null,
+    to: 20251231,
+    source: 'journal:..2025-12-31',
+  });
+  assert.deepEqual(parseRule('property:Client=ACME'), {
+    kind: 'property',
+    name: 'client',
+    value: 'acme',
+    source: 'property:Client=ACME',
+  });
   assert.equal(parseRule('namespace:Work/').kind, 'namespace');
-  for (const bad of ['tag', 'tag:', 'colour:red', 'journal:2026-02-30..', 'journal:..', 'journal:2026-05-01..2026-01-01', 'property:x=']) {
+  for (const bad of [
+    'tag',
+    'tag:',
+    'colour:red',
+    'journal:2026-02-30..',
+    'journal:..',
+    'journal:2026-05-01..2026-01-01',
+    'property:x=',
+  ]) {
     assert.throws(() => parseRule(bad), RuleError, bad);
   }
 });
 
 test('config refuses to load with a broken rule (never silently skip a deny)', () => {
-  assert.throws(() => mergeConfig(defaultConfig(), { policy: { deny: ['tag:private', 'pagee:Diary'] } }), /unknown rule type/);
+  assert.throws(
+    () => mergeConfig(defaultConfig(), { policy: { deny: ['tag:private', 'pagee:Diary'] } }),
+    /unknown rule type/,
+  );
   assert.equal(mergeConfig(defaultConfig(), { policy: { deny: ['page:Diary'] } }).policy.deny.length, 1);
 });
 
 test('redaction of refs to hidden entities', () => {
   const ref = { id: 1, title: 'Secret Project', uuid: '11111111-1111-4111-8111-111111111111', isPage: true };
-  const r = redactRefs('See [[Secret Project]], #[[secret project]] and ((11111111-1111-4111-8111-111111111111))', [ref]);
+  const r = redactRefs('See [[Secret Project]], #[[secret project]] and ((11111111-1111-4111-8111-111111111111))', [
+    ref,
+  ]);
   assert.equal(r.text, 'See [hidden], [hidden] and [hidden]');
   assert.equal(r.count, 3);
   const tag = redactRefs('tagged #diary and #diary-2', [{ id: 2, title: 'diary', uuid: null, isPage: true }]);
@@ -57,8 +80,14 @@ test('block links show a readable target and retain an exact id; hidden targets 
   source.title = `See ((${visibleTarget.uuid})) and [[${visibleTarget.uuid}]]`;
   source.refs = [visibleTarget.id];
   const visible = await tool('get_page').run({ title: 'AI Test' }, { locality: 'cloud' });
-  assert.match(visible.text, /See \[\[Apples are red\]\] \(id:a558ac4e-ae05-43f3-af22-f167c5f56975\) and \[\[Apples are red\]\] \(id:a558ac4e-ae05-43f3-af22-f167c5f56975\)/);
-  assert.doesNotMatch(visible.text, /\(\(a558ac4e-ae05-43f3-af22-f167c5f56975\)\)|\[\[a558ac4e-ae05-43f3-af22-f167c5f56975\]\]/);
+  assert.match(
+    visible.text,
+    /See \[\[Apples are red\]\] \(id:a558ac4e-ae05-43f3-af22-f167c5f56975\) and \[\[Apples are red\]\] \(id:a558ac4e-ae05-43f3-af22-f167c5f56975\)/,
+  );
+  assert.doesNotMatch(
+    visible.text,
+    /\(\(a558ac4e-ae05-43f3-af22-f167c5f56975\)\)|\[\[a558ac4e-ae05-43f3-af22-f167c5f56975\]\]/,
+  );
 
   source.title = `Do not reveal ((${hiddenTarget.uuid}))`;
   source.refs = [hiddenTarget.id];
@@ -68,7 +97,12 @@ test('block links show a readable target and retain an exact id; hidden targets 
 
   assert.equal(
     valueText(
-      { text: visibleTarget.title, raw: visibleTarget.title, target: { id: visibleTarget.id, title: visibleTarget.title, uuid: visibleTarget.uuid, isPage: false }, refs: [] },
+      {
+        text: visibleTarget.title,
+        raw: visibleTarget.title,
+        target: { id: visibleTarget.id, title: visibleTarget.title, uuid: visibleTarget.uuid, isPage: false },
+        refs: [],
+      },
       new Map(),
     ),
     '[[Apples are red]] (id:a558ac4e-ae05-43f3-af22-f167c5f56975)',
@@ -182,14 +216,20 @@ test('get_block: hidden block looks missing; visible block shows page and childr
   const ok = await tool('get_block').run({ uuid: 'a558ac4e-ae05-43f3-af22-f167c5f56975' }, { locality: 'cloud' });
   assert.match(ok.text, /On page "AI Test"/);
   assert.match(ok.text, /A child block about apples/);
-  const valueBlock = await tool('get_block').run({ uuid: '6aea4fc6-78b0-4d91-920b-1a99580f503f' }, { locality: 'local' });
+  const valueBlock = await tool('get_block').run(
+    { uuid: '6aea4fc6-78b0-4d91-920b-1a99580f503f' },
+    { locality: 'local' },
+  );
   assert.match(valueBlock.text, /^No block with id/, 'property value blocks are not content');
   await assert.rejects(tool('get_block').run({ uuid: 'not-a-uuid' }, { locality: 'local' }), /must be a block uuid/);
 });
 
 test('tasks, pages and backlinks are filtered too', async () => {
   const { tool } = setup();
-  assert.match((await tool('list_tasks').run({ status: 'todo' }, { locality: 'cloud' })).text, /Buy apples.*status: Todo/);
+  assert.match(
+    (await tool('list_tasks').run({ status: 'todo' }, { locality: 'cloud' })).text,
+    /Buy apples.*status: Todo/,
+  );
   await assert.rejects(tool('list_tasks').run({ status: 'todo; drop' }, { locality: 'cloud' }), /must be a word/);
   const pages = await tool('list_pages').run({}, { locality: 'cloud' });
   assert.match(pages.text, /page "AI Test 2"/);
@@ -207,12 +247,12 @@ test('model/user text never goes into the query text, only into --inputs', async
   assert.equal(JSON.parse(String(q.options?.inputs))[0], evil.toLowerCase());
 });
 
-test('guard: refuses unless the app serves the graph', async () => {
-  const notOpen = setup({ owner: 'cli' });
-  await assert.rejects(notOpen.tool('get_page').run({ title: 'AI Test' }, { locality: 'local' }), /Open the graph "AI Sandbox" in Logseq first/);
-  assert.equal(notOpen.fake.calls.length, 0, 'no graph query ran');
+test('guard accepts CLI workers and still requires a selected graph', async () => {
+  const { fake, tool } = setup({ owner: 'cli' });
+  await tool('get_page').run({ title: 'AI Test' }, { locality: 'local' });
+  assert.ok(fake.calls.length > 0);
   const guard = new GraphGuard({ graph: null, serverList: new FakeLogseq().serverList });
-  await assert.rejects(guard.ensure(), /Set "graph"/);
+  await assert.rejects(guard.ensureGraphOpen(), /Set "graph"/);
 });
 
 test('fail closed: a block whose page is missing is hidden', async () => {

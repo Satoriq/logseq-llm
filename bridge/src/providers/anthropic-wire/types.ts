@@ -1,1 +1,1 @@
-export type AnthropicContentBlock = Record<string, any> & { type: string };
+export type AnthropicContentBlock = Record<string, unknown> & { type: string };

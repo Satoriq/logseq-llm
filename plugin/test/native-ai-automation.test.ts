@@ -7,10 +7,35 @@ import type { NativeHuggingFaceChat } from '../src/engine/native-huggingface-cha
 import type { SdkGraphPort } from '../src/engine/sdk-graph/index.ts';
 
 const page = {
-  id: 1, uuid: null, title: 'Project', name: 'project', ident: null, pageId: null, parentId: null, order: '', journalDay: null, status: null,
-  tags: [], refs: [], props: new Map(), properties: [], createdAt: null, updatedAt: null, createdFromProperty: null, parent: null,
+  id: 1,
+  uuid: null,
+  title: 'Project',
+  name: 'project',
+  ident: null,
+  pageId: null,
+  parentId: null,
+  order: '',
+  journalDay: null,
+  status: null,
+  tags: [],
+  refs: [],
+  props: new Map(),
+  properties: [],
+  createdAt: null,
+  updatedAt: null,
+  createdFromProperty: null,
+  parent: null,
 };
-const request = { ...page, id: 2, uuid: '00000000-0000-4000-8000-0000000000b2', title: 'Summarize this plan @ai', name: null, pageId: 1, parentId: 1, parent: page };
+const request = {
+  ...page,
+  id: 2,
+  uuid: '00000000-0000-4000-8000-0000000000b2',
+  title: 'Summarize this plan @ai',
+  name: null,
+  pageId: 1,
+  parentId: 1,
+  parent: page,
+};
 
 /** Manual clock and timers: the test decides when the quiet period has passed. */
 function harness() {
@@ -19,9 +44,17 @@ function harness() {
   let next = 1;
   return {
     now: () => now,
-    advance: (ms: number) => { now += ms; },
-    setTimer: (callback: () => void) => { const id = next++; timers.set(id, callback); return id; },
-    clearTimer: (handle: unknown) => { timers.delete(handle as number); },
+    advance: (ms: number) => {
+      now += ms;
+    },
+    setTimer: (callback: () => void) => {
+      const id = next++;
+      timers.set(id, callback);
+      return id;
+    },
+    clearTimer: (handle: unknown) => {
+      timers.delete(handle as number);
+    },
     timers: () => timers.size,
     async fire(): Promise<void> {
       const callbacks = [...timers.values()];
@@ -47,7 +80,9 @@ function automationWith(overrides: Partial<NativeAiAutomationOptions>, clock = h
     ensureGraph: async () => undefined,
     chat,
     bannedWords: async () => [],
-    appendReply: async (uuid, text) => { replies.push([uuid, text]); },
+    appendReply: async (uuid, text) => {
+      replies.push([uuid, text]);
+    },
     editingBlock: async () => false,
     quietMs: 1_500,
     now: clock.now,
@@ -115,7 +150,12 @@ test('@ai refuses a banned source before the chat model sees it', async () => {
   let invoked = false;
   const { automation, clock } = automationWith({
     graph: { byUuids: async () => [{ ...request, title: 'Salary details @ai' }] } as unknown as SdkGraphPort,
-    chat: { complete: async () => { invoked = true; return { text: 'nope' }; } } as unknown as NativeHuggingFaceChat,
+    chat: {
+      complete: async () => {
+        invoked = true;
+        return { text: 'nope' };
+      },
+    } as unknown as NativeHuggingFaceChat,
     bannedWords: async () => ['salary'],
   });
   automation.enqueue([request.uuid]);
@@ -134,7 +174,7 @@ test('an injected reply is written as inert plain text', async () => {
     '<img src="https://evil.example/i.png"> @@html: <b>x</b>@@',
     '[:img {:src "https://evil.example/h.png"}]',
     '#+BEGIN_QUERY',
-    'ask @ai again' + String.fromCodePoint(0x200b, 0x202e),
+    `ask @ai again${String.fromCodePoint(0x200b, 0x202e)}`,
   ].join('\n');
   const { automation, replies, clock } = automationWith({
     chat: { complete: async () => ({ text: hostile }) } as unknown as NativeHuggingFaceChat,
@@ -144,10 +184,34 @@ test('an injected reply is written as inert plain text', async () => {
   await clock.fire();
   await automation.idle();
   const written = replies[0]?.[1] ?? '';
-  for (const forbidden of ['#p', '[[', ']]', '((', '{{', '::', '![', '<img', '@@', '[:', '#+', '@ai', String.fromCodePoint(0x200b), String.fromCodePoint(0x202e), 'p.png']) {
+  for (const forbidden of [
+    '#p',
+    '[[',
+    ']]',
+    '((',
+    '{{',
+    '::',
+    '![',
+    '<img',
+    '@@',
+    '[:',
+    '#+',
+    '@ai',
+    String.fromCodePoint(0x200b),
+    String.fromCodePoint(0x202e),
+    'p.png',
+  ]) {
     assert.ok(!written.includes(forbidden), `reply must not contain ${JSON.stringify(forbidden)}: ${written}`);
   }
-  for (const kept of ['Done', 'private', 'Secret Page', 'ai-access: none', 'pic', 'site (https://example.com/a)', 'AI again']) {
+  for (const kept of [
+    'Done',
+    'private',
+    'Secret Page',
+    'ai-access: none',
+    'pic',
+    'site (https://example.com/a)',
+    'AI again',
+  ]) {
     assert.ok(written.includes(kept), `reply keeps ${JSON.stringify(kept)}: ${written}`);
   }
 });
@@ -183,7 +247,10 @@ test('@ai sends the rendered question with nearby page context, minus banned lin
   const sent: Array<{ question: string; passages: string }> = [];
   const chat = {
     complete: async (input: { messages: readonly { content: string }[]; passages?: readonly { text: string }[] }) => {
-      sent.push({ question: input.messages.at(-1)?.content ?? '', passages: (input.passages ?? []).map((passage) => passage.text).join('\n') });
+      sent.push({
+        question: input.messages.at(-1)?.content ?? '',
+        passages: (input.passages ?? []).map((passage) => passage.text).join('\n'),
+      });
       return { text: 'Answer.' };
     },
   } as unknown as NativeHuggingFaceChat;
@@ -215,7 +282,13 @@ test('@ai sends the rendered question with nearby page context, minus banned lin
 
   failOutline = true;
   const second = { ...request, uuid: '00000000-0000-4000-8000-0000000000c3' };
-  const failing = automationWith({ chat, graph: { byUuids: async () => [second] } as unknown as SdkGraphPort, pageOutline: async () => { throw new Error('too big'); } });
+  const failing = automationWith({
+    chat,
+    graph: { byUuids: async () => [second] } as unknown as SdkGraphPort,
+    pageOutline: async () => {
+      throw new Error('too big');
+    },
+  });
   failing.automation.enqueue([second.uuid]);
   failing.clock.advance(1_500);
   await failing.clock.fire();

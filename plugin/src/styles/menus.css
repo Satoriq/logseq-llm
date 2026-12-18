@@ -1,0 +1,94 @@
+/* A list or a menu, on the panel itself so a split pane can't cover it. */
+#lsai-panel .lsai-pop {
+  animation: lsai-pop 0.14s var(--lsai-ease);
+  transform-origin: bottom left;
+  position: absolute;
+  z-index: var(--lsai-z-popover);
+  min-width: 200px;
+  max-width: min(300px, calc(100% - 12px));
+  overflow-y: auto;
+  padding: var(--lsai-space-5);
+  background: var(--lsai-box);
+  border: 1px solid var(--lsai-border);
+  border-radius: var(--lsai-radius-12);
+  box-shadow: var(--lsai-shadow-float);
+}
+#lsai-panel .lsai-pop-group {
+  padding: var(--lsai-space-7) var(--lsai-space-10) var(--lsai-space-3);
+  font-size: 11.5px;
+  color: var(--lsai-fg2);
+}
+#lsai-panel .lsai-pop-item {
+  display: flex;
+  align-items: center;
+  gap: var(--lsai-space-10);
+  width: 100%;
+  min-height: 32px;
+  padding: var(--lsai-space-5) var(--lsai-space-10);
+  font: inherit;
+  font-size: 13.5px;
+  text-align: left;
+  color: var(--lsai-fg);
+  background: transparent;
+  border: none;
+  border-radius: var(--lsai-radius-8);
+  cursor: pointer;
+}
+#lsai-panel .lsai-pop-item svg {
+  flex: 0 0 auto;
+  color: var(--lsai-fg2);
+}
+#lsai-panel .lsai-pop-item:hover:not(:disabled),
+#lsai-panel .lsai-pop-item:focus:not(:disabled) {
+  background: var(--lsai-bg3);
+}
+#lsai-panel .lsai-pop-item:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+#lsai-panel .lsai-pop-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#lsai-panel .lsai-pop-check {
+  flex: 0 0 auto;
+  color: var(--lsai-link);
+}
+#lsai-panel .lsai-switch {
+  flex: 0 0 auto;
+  position: relative;
+  display: inline-block;
+  width: 30px;
+  height: 18px;
+  border-radius: var(--lsai-radius-9);
+  background: var(--lsai-press);
+  transition: background 0.12s;
+}
+#lsai-panel .lsai-switch::after {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--lsai-on-accent);
+  transition: left 0.12s;
+}
+#lsai-panel .lsai-switch.lsai-on {
+  background: var(--lsai-mark);
+}
+#lsai-panel .lsai-switch.lsai-on::after {
+  left: 14px;
+}
+#lsai-panel .lsai-switch-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  padding: 0;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}

@@ -1,6 +1,6 @@
 {
   "name": "logseq-ai-panel",
-  "version": "0.1.96",
+  "version": "0.1.149",
   "private": true,
   "description": "Local-first AI chat, private graph search, and reviewed AI actions for Logseq DB graphs.",
   "author": "Satoriq",
@@ -46,7 +46,9 @@
   },
   "dependencies": {
     "@huggingface/transformers": "4.3.2",
-    "@logseq/libs": "0.3.4"
+    "@hyzyla/pdfium": "3.0.1",
+    "@logseq/libs": "0.3.4",
+    "pdfjs-dist": "6.5.438"
   },
   "devDependencies": {
     "@playwright/test": "1.65.0",

@@ -7,6 +7,7 @@ import {
 } from '../../../core/src/prompts/user-instructions.ts';
 import { cleanSystemRules, MAX_SYSTEM_RULES_CHARS } from '../../../core/src/prompts/rule-overrides.ts';
 import { writeFileAtomic } from '../configuration/bridge-configuration/index.ts';
+import { NO_INSTRUCTIONS } from './custom-instructions-constants.ts';
 
 /**
  * Your own instructions for the AI ("custom instructions"), edited in the panel.
@@ -43,10 +44,10 @@ export class Instructions {
   readonly builtIn: string;
   #rulesFile: string;
 
-  constructor(opts: { file: string; rulesFile: string; builtIn: string }) {
-    this.file = opts.file;
-    this.#rulesFile = opts.rulesFile;
-    this.builtIn = opts.builtIn;
+  constructor(options: { file: string; rulesFile: string; builtIn: string }) {
+    this.file = options.file;
+    this.#rulesFile = options.rulesFile;
+    this.builtIn = options.builtIn;
   }
 
   /** The rules in force. A file that's empty or broken is ignored, so there are always rules. */
@@ -54,9 +55,10 @@ export class Instructions {
     try {
       const text = cleanSystemRules(await readFile(this.#rulesFile, 'utf8'));
       if (text !== '') return { text, edited: true };
-    } catch (err) {
-      if (!(err instanceof UserInstructionsError) && (err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    } catch (error) {
+      if (!(error instanceof UserInstructionsError) && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
+
     return { text: this.builtIn.trim(), edited: false };
   }
 
@@ -64,13 +66,15 @@ export class Instructions {
   async setRules(raw: unknown): Promise<{ text: string; edited: boolean }> {
     const text = raw === null ? null : cleanSystemRules(raw);
     if (text === '') throw new UserInstructionsError('the rules can\'t be empty; use "Back to the default" instead');
+
     if (text === null || text === this.builtIn.trim()) {
-      await unlink(this.#rulesFile).catch((err: NodeJS.ErrnoException) => {
-        if (err.code !== 'ENOENT') throw err;
+      await unlink(this.#rulesFile).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error;
       });
     } else {
       await writeFileAtomic(this.#rulesFile, `${text}\n`);
     }
+
     return this.rules();
   }
 
@@ -78,23 +82,26 @@ export class Instructions {
     try {
       const [text, st] = await Promise.all([readFile(this.file, 'utf8'), stat(this.file)]);
       return { text: cleanInstructions(text), updatedAt: st.mtimeMs };
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { text: '', updatedAt: null };
-      if (err instanceof UserInstructionsError) return { text: '', updatedAt: null }; // a broken file is ignored, not half-used
-      throw err;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return NO_INSTRUCTIONS;
+      if (error instanceof UserInstructionsError) return NO_INSTRUCTIONS; // a broken file is ignored, not half-used
+
+      throw error;
     }
   }
 
   /** Saves (empty = delete). Returns what was stored. */
   async set(raw: unknown): Promise<{ text: string; updatedAt: number | null }> {
     const text = cleanInstructions(raw);
+
     if (text === '') {
-      await unlink(this.file).catch((err: NodeJS.ErrnoException) => {
-        if (err.code !== 'ENOENT') throw err;
+      await unlink(this.file).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error;
       });
-      return { text: '', updatedAt: null };
+      return NO_INSTRUCTIONS;
     }
-    await writeFileAtomic(this.file, text + '\n');
+
+    await writeFileAtomic(this.file, `${text}\n`);
     return this.get();
   }
 

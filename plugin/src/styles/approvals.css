@@ -1,0 +1,301 @@
+/* A change. While it needs you it's a card; once it's settled, one more quiet line. */
+#lsai-panel .lsai-changes {
+  display: flex;
+  flex-direction: column;
+}
+#lsai-panel .lsai-changes.lsai-collapsed .lsai-changes-body {
+  display: none;
+}
+#lsai-panel .lsai-changes:not(.lsai-open) .lsai-card.lsai-older {
+  display: none;
+}
+#lsai-panel .lsai-changes-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lsai-space-6);
+}
+#lsai-panel .lsai-card {
+  display: flex;
+  flex-direction: column;
+  outline: none;
+}
+#lsai-panel .lsai-card-top {
+  display: flex;
+  align-items: center;
+  gap: var(--lsai-space-6);
+  min-width: 0;
+}
+#lsai-panel .lsai-card-head {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--lsai-space-7);
+  min-width: 0;
+  min-height: 24px;
+  padding: 0;
+  font: inherit;
+  font-size: var(--lsai-font-13);
+  text-align: left;
+  color: var(--lsai-fg2);
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+#lsai-panel .lsai-card-head svg {
+  flex: 0 0 auto;
+  color: var(--lsai-fg2);
+  opacity: 0;
+  transition: transform 0.12s;
+}
+#lsai-panel .lsai-card-head:hover svg {
+  opacity: 1;
+}
+#lsai-panel .lsai-card.lsai-collapsed .lsai-card-head svg {
+  transform: rotate(-90deg);
+}
+#lsai-panel .lsai-card-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#lsai-panel .lsai-card-state {
+  flex: 0 0 auto;
+  font-size: var(--lsai-font-12);
+  color: var(--lsai-fg2);
+}
+#lsai-panel .lsai-card-dismiss {
+  flex: 0 0 auto;
+  opacity: 0.72;
+}
+#lsai-panel .lsai-card-dismiss:hover,
+#lsai-panel .lsai-card-dismiss:focus-visible {
+  opacity: 1;
+  background: var(--lsai-bg3);
+}
+/* What it would do, in a box of its own. */
+#lsai-panel .lsai-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lsai-space-6);
+  margin: var(--lsai-space-4) 0 var(--lsai-space-2);
+  padding: var(--lsai-space-8) var(--lsai-space-10);
+  background: var(--lsai-bg2);
+  border: 1px solid var(--lsai-border);
+  border-radius: var(--lsai-radius-8);
+}
+#lsai-panel .lsai-card.lsai-collapsed .lsai-card-body {
+  display: none;
+}
+#lsai-panel .lsai-card-target {
+  font-size: var(--lsai-font-12);
+  color: var(--lsai-fg2);
+}
+#lsai-panel .lsai-card-pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  font-size: var(--lsai-font-13);
+  line-height: 1.5;
+  background: var(--lsai-code);
+  border: 1px solid var(--lsai-border);
+  border-radius: var(--lsai-radius-7);
+  padding: var(--lsai-space-7) var(--lsai-space-10);
+  max-height: 220px;
+  overflow-y: auto;
+}
+#lsai-panel .lsai-outline {
+  font-size: var(--lsai-font-13);
+  line-height: 1.55;
+  background: var(--lsai-code);
+  border: 1px solid var(--lsai-border);
+  border-radius: var(--lsai-radius-7);
+  padding: var(--lsai-space-7) var(--lsai-space-10);
+  max-height: 220px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+#lsai-panel .lsai-outline.lsai-remove {
+  color: var(--lsai-fg2);
+  text-decoration: line-through;
+}
+#lsai-panel .lsai-before {
+  color: var(--lsai-fg2);
+  text-decoration: line-through;
+}
+#lsai-panel .lsai-diffs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lsai-space-6);
+  max-height: 320px;
+  overflow-y: auto;
+}
+#lsai-panel .lsai-diffpair {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lsai-space-2);
+}
+#lsai-panel .lsai-warnings {
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+  font-size: var(--lsai-font-12);
+  color: var(--lsai-warn);
+}
+#lsai-panel .lsai-card-actions {
+  display: flex;
+  gap: var(--lsai-space-6);
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+#lsai-panel .lsai-card-actions:empty {
+  display: none;
+}
+#lsai-panel .lsai-card-top > .lsai-card-actions {
+  flex: 0 0 auto;
+  padding-right: var(--lsai-space-8);
+}
+#lsai-panel .lsai-note {
+  flex: 1 1 110px;
+  min-width: 0;
+  height: 28px;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--lsai-fg);
+  background: none;
+  border: none;
+  outline: none;
+  box-shadow: none;
+  padding: 0 var(--lsai-space-2);
+}
+#lsai-panel .lsai-note::placeholder {
+  color: var(--lsai-fg2);
+}
+#lsai-panel .lsai-apply,
+#lsai-panel .lsai-primary,
+#lsai-panel .lsai-reject,
+#lsai-panel .lsai-apply-all {
+  font: inherit;
+  font-size: 12.5px;
+  height: 28px;
+  border-radius: var(--lsai-radius-8);
+  padding: 0 var(--lsai-space-11);
+  cursor: pointer;
+  border: 1px solid var(--lsai-border);
+  white-space: nowrap;
+}
+#lsai-panel .lsai-apply,
+#lsai-panel .lsai-primary {
+  background: var(--lsai-fg);
+  color: var(--lsai-bg);
+  border-color: var(--lsai-fg);
+}
+#lsai-panel .lsai-reject,
+#lsai-panel .lsai-apply-all {
+  background: transparent;
+  color: var(--lsai-fg);
+}
+#lsai-panel .lsai-reject:hover,
+#lsai-panel .lsai-apply-all:hover {
+  background: var(--lsai-bg3);
+}
+#lsai-panel .lsai-apply:disabled,
+#lsai-panel .lsai-primary:disabled,
+#lsai-panel .lsai-reject:disabled,
+#lsai-panel .lsai-apply-all:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+#lsai-panel .lsai-card-status {
+  font-size: var(--lsai-font-12);
+  color: var(--lsai-fg2);
+}
+#lsai-panel .lsai-card-status:empty {
+  display: none;
+}
+#lsai-panel .lsai-card-more {
+  font-size: 12.5px;
+  color: var(--lsai-fg2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--lsai-space-4);
+}
+#lsai-panel .lsai-card-more > summary {
+  cursor: pointer;
+}
+#lsai-panel .lsai-card-failed .lsai-card-title,
+#lsai-panel .lsai-card-failed .lsai-card-state,
+#lsai-panel .lsai-card-failed .lsai-card-status,
+#lsai-panel .lsai-card-aborted .lsai-card-state {
+  color: var(--lsai-bad);
+}
+#lsai-panel .lsai-card-rejected .lsai-card-title {
+  text-decoration: line-through;
+}
+
+#lsai-panel .lsai-modal-wrap {
+  position: absolute;
+  inset: 0;
+  z-index: var(--lsai-z-dialog);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: var(--lsai-space-56) var(--lsai-space-16) var(--lsai-space-16);
+  background: var(--lsai-overlay);
+}
+#lsai-panel .lsai-modal {
+  animation: lsai-pop 0.18s var(--lsai-ease);
+  width: 100%;
+  max-width: 380px;
+  max-height: 100%;
+  overflow-y: auto;
+  background: var(--lsai-bg);
+  border: 1px solid var(--lsai-border);
+  border-radius: var(--lsai-radius-14);
+  padding: var(--lsai-space-12) var(--lsai-space-16) var(--lsai-space-16);
+  box-shadow: var(--lsai-shadow-float);
+  outline: none;
+}
+#lsai-panel .lsai-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--lsai-space-6);
+}
+#lsai-panel .lsai-mic-help-command {
+  display: block;
+  padding: var(--lsai-space-7) var(--lsai-space-8);
+  overflow-wrap: anywhere;
+  border: 1px solid var(--lsai-border);
+  border-radius: var(--lsai-radius-7);
+  background: var(--lsai-bg2);
+  color: var(--lsai-fg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  line-height: 1.35;
+  user-select: all;
+}
+#lsai-panel .lsai-setting-title {
+  font-weight: 600;
+  font-size: var(--lsai-font-13);
+}
+#lsai-panel .lsai-apps {
+  flex: 0 1 auto;
+  max-height: 50%;
+  overflow-y: auto;
+  padding: 0 var(--lsai-space-12);
+  border-top: 1px solid var(--lsai-border);
+}
+#lsai-panel .lsai-apps:empty {
+  display: none;
+}
+#lsai-panel .lsai-apps::before {
+  content: 'From connected apps';
+  display: block;
+  padding-top: var(--lsai-space-6);
+  font-size: 11.5px;
+  color: var(--lsai-fg2);
+}

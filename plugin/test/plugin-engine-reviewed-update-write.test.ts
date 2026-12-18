@@ -14,8 +14,24 @@ const uuidOf = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, 
 
 function base(overrides: Partial<GNode> = {}): GNode {
   return {
-    id: 0, uuid: null, title: '', name: null, ident: null, pageId: null, parentId: null, order: '0', journalDay: null, status: null,
-    tags: [], refs: [], props: new Map(), properties: [], createdAt: null, updatedAt: null, createdFromProperty: null, parent: null,
+    id: 0,
+    uuid: null,
+    title: '',
+    name: null,
+    ident: null,
+    pageId: null,
+    parentId: null,
+    order: '0',
+    journalDay: null,
+    status: null,
+    tags: [],
+    refs: [],
+    props: new Map(),
+    properties: [],
+    createdAt: null,
+    updatedAt: null,
+    createdFromProperty: null,
+    parent: null,
     ...overrides,
   };
 }
@@ -49,7 +65,12 @@ function approval(request: ApprovalRequest): ApprovalResponse {
   return { view, decision: { decision: 'apply', reason: 'user' } };
 }
 
-function setup(target: GNode, pages: GNode[] = [], policy = new Policy({ deny: [], allow: [] }), locality: 'local' | 'cloud' = 'local') {
+function setup(
+  target: GNode,
+  pages: GNode[] = [],
+  policy = new Policy({ deny: [], allow: [] }),
+  locality: 'local' | 'cloud' = 'local',
+) {
   const updates: Array<[string, string]> = [];
   const audit: AuditEntry[] = [];
   const resolutions: Array<[string, string]> = [];
@@ -86,30 +107,46 @@ test('the selected native update tool previews a diff, rechecks the block, and e
   assert.equal(reads(), 2);
   assert.deepEqual(updates, [[UUID, 'After']]);
   assert.deepEqual(resolutions, [['applied', '1 block']]);
-  assert.deepEqual(audit, [{
-    kind: 'write',
-    chatId: 'chat-1',
-    turnId: 'turn-1',
-    tool: 'update_block',
-    outcome: 'applied',
-    targetUuids: [UUID],
-    locality: 'local',
-  }]);
+  assert.deepEqual(audit, [
+    {
+      kind: 'write',
+      chatId: 'chat-1',
+      turnId: 'turn-1',
+      tool: 'update_block',
+      outcome: 'applied',
+      targetUuids: [UUID],
+      locality: 'local',
+    },
+  ]);
   await assert.rejects(() => tool.run({ block_uuid: UUID, text: 'No' }, context), /block_uuid.*not supported/);
 });
 
 test('links, tags and several lines are written, and the card names every new page and tag', async () => {
   const alpha = base({ id: 20, uuid: uuidOf(20), title: 'Alpha', name: 'alpha' });
-  const project = base({ id: 21, uuid: uuidOf(21), title: 'project', name: 'project', ident: 'user.class/project-abc' });
+  const project = base({
+    id: 21,
+    uuid: uuidOf(21),
+    title: 'project',
+    name: 'project',
+    ident: 'user.class/project-abc',
+  });
   const projectRef: Ref = { id: 21, title: 'project', uuid: uuidOf(21), isPage: true };
-  const target = block({ title: `Old plan #[[${uuidOf(21)}]]`, refs: [projectRef], tags: [{ id: 21, title: 'project', ident: 'user.class/project-abc' }] as GNode['tags'] });
+  const target = block({
+    title: `Old plan #[[${uuidOf(21)}]]`,
+    refs: [projectRef],
+    tags: [{ id: 21, title: 'project', ident: 'user.class/project-abc' }] as GNode['tags'],
+  });
   const { tool, context, updates, cards } = setup(target, [alpha, project]);
   const text = 'Plan for [[Alpha]] and [[Launch Notes]] #project #fresh\nsecond line with https://example.com';
   assert.equal((await tool.run({ block_ref: 'b1', text }, context)).text, 'Applied: updated 1 block.');
   assert.deepEqual(updates, [[UUID, text]]);
   const card = cards[0]!;
   assert.equal(card.title, 'Edit a block?');
-  assert.deepEqual(card.body, { kind: 'diff', before: 'Old plan #[[project]]', after: text }, 'the card shows titles, not stored UUID links');
+  assert.deepEqual(
+    card.body,
+    { kind: 'diff', before: 'Old plan #[[project]]', after: text },
+    'the card shows titles, not stored UUID links',
+  );
   assert.deepEqual(card.warnings, [
     'Contains 1 web link(s): https://example.com',
     'Creates a new tag #fresh.',
@@ -122,7 +159,8 @@ test('privacy and graph-shape rules refuse unsafe text before any card', async (
   policy.setLevels(policyLevelsFromPills({ local: ['#private'], cloud: ['#public'], none: [] }));
   const plainPage = base({ id: 30, uuid: uuidOf(30), title: 'Reading', name: 'reading' });
   const { tool, context, updates, cards } = setup(block(), [plainPage], policy);
-  const refuse = async (text: string, pattern: RegExp) => assert.rejects(() => tool.run({ block_ref: 'b1', text }, context), pattern, text);
+  const refuse = async (text: string, pattern: RegExp) =>
+    assert.rejects(() => tool.run({ block_ref: 'b1', text }, context), pattern, text);
   await refuse('Share this #public', /more visible/);
   await refuse('Notes on #reading', /exists but is not a tag/);
   await refuse('Keep [hidden] here', /privacy settings hide/);
@@ -136,26 +174,57 @@ test('privacy and graph-shape rules refuse unsafe text before any card', async (
 });
 
 test('adding a privacy tag is allowed and explained; dropping one is refused', async () => {
-  const privateTag = base({ id: 40, uuid: uuidOf(40), title: 'private', name: 'private', ident: 'user.class/private-x' });
+  const privateTag = base({
+    id: 40,
+    uuid: uuidOf(40),
+    title: 'private',
+    name: 'private',
+    ident: 'user.class/private-x',
+  });
   const adding = setup(block(), [privateTag]);
   await adding.tool.run({ block_ref: 'b1', text: 'Salary notes #private' }, adding.context);
-  assert.deepEqual(adding.cards[0]?.warnings, ['Adds #private, one of your privacy tags: only local models can read this block afterwards.']);
+  assert.deepEqual(adding.cards[0]?.warnings, [
+    'Adds #private, one of your privacy tags: only local models can read this block afterwards.',
+  ]);
 
   const privateRef: Ref = { id: 40, title: 'private', uuid: uuidOf(40), isPage: true };
-  const tagged = block({ title: `Salary #[[${uuidOf(40)}]]`, refs: [privateRef], tags: [{ id: 40, title: 'private', ident: 'user.class/private-x' }] as GNode['tags'] });
+  const tagged = block({
+    title: `Salary #[[${uuidOf(40)}]]`,
+    refs: [privateRef],
+    tags: [{ id: 40, title: 'private', ident: 'user.class/private-x' }] as GNode['tags'],
+  });
   const dropping = setup(tagged, [privateTag]);
-  await assert.rejects(() => dropping.tool.run({ block_ref: 'b1', text: 'Salary' }, dropping.context), /drops #private/);
-  assert.equal((await dropping.tool.run({ block_ref: 'b1', text: 'Salary, updated #private' }, dropping.context)).text, 'Applied: updated 1 block.', 'keeping the tag is fine');
+  await assert.rejects(
+    () => dropping.tool.run({ block_ref: 'b1', text: 'Salary' }, dropping.context),
+    /drops #private/,
+  );
+  assert.equal(
+    (await dropping.tool.run({ block_ref: 'b1', text: 'Salary, updated #private' }, dropping.context)).text,
+    'Applied: updated 1 block.',
+    'keeping the tag is fine',
+  );
 });
 
 test('a block that links to something hidden, or to another block, is left to the user', async () => {
   const policy = new Policy({ deny: [], allow: [] });
   policy.setLevels(policyLevelsFromPills({ local: ['#private'], cloud: [], none: ['Diary'] }));
   const diary = base({ id: 50, uuid: uuidOf(50), title: 'Diary', name: 'diary' });
-  const hiddenLink = setup(block({ title: `See [[${uuidOf(50)}]]`, refs: [{ id: 50, title: 'Diary', uuid: uuidOf(50), isPage: true }] }), [diary], policy);
-  await assert.rejects(() => hiddenLink.tool.run({ block_ref: 'b1', text: 'See later' }, hiddenLink.context), /links to 1 note you can't see/);
-  const blockRef = setup(block({ title: `See ((${uuidOf(51)}))`, refs: [{ id: 51, title: 'other', uuid: uuidOf(51), isPage: false }] }));
-  await assert.rejects(() => blockRef.tool.run({ block_ref: 'b1', text: 'See later' }, blockRef.context), /block references/);
+  const hiddenLink = setup(
+    block({ title: `See [[${uuidOf(50)}]]`, refs: [{ id: 50, title: 'Diary', uuid: uuidOf(50), isPage: true }] }),
+    [diary],
+    policy,
+  );
+  await assert.rejects(
+    () => hiddenLink.tool.run({ block_ref: 'b1', text: 'See later' }, hiddenLink.context),
+    /links to 1 note you can't see/,
+  );
+  const blockRef = setup(
+    block({ title: `See ((${uuidOf(51)}))`, refs: [{ id: 51, title: 'other', uuid: uuidOf(51), isPage: false }] }),
+  );
+  await assert.rejects(
+    () => blockRef.tool.run({ block_ref: 'b1', text: 'See later' }, blockRef.context),
+    /block references/,
+  );
   assert.deepEqual([...hiddenLink.updates, ...blockRef.updates], []);
 });
 

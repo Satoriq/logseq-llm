@@ -1,0 +1,5 @@
+#!/bin/bash
+# Opened by the panel's Uninstall button.
+
+source "$(dirname -- "${BASH_SOURCE[0]}")/../../../run-in-background.sh" || exit 1
+run_in_background uninstall-macos.sh 'Logseq AI could not uninstall the Bridge'

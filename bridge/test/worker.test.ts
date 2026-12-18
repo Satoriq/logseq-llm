@@ -23,7 +23,8 @@ function block(title: string, patch: Record<string, unknown> = {}): string {
 
 const report = (...uuids: string[]) => w.api('POST', '/v1/graph-events', { uuids });
 const inbox = async (): Promise<any[]> => (await w.api('GET', '/v1/inbox')).json.jobs;
-const writes = (): any[] => w.logseq.calls.filter((call) => call.command[0] === 'upsert' && call.command[1] === 'block');
+const writes = (): any[] =>
+  w.logseq.calls.filter((call) => call.command[0] === 'upsert' && call.command[1] === 'block');
 const pause = (ms = 10): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function waitForReply(blockUuid: string): Promise<any> {
@@ -43,6 +44,7 @@ before(async () => {
 });
 
 after(async () => {
+  w.rt.turns.cancelAll();
   await ollama.stop();
   await shutdown(w.rt.server);
 });
@@ -55,12 +57,18 @@ beforeEach(async () => {
   await w.api('POST', '/v1/settings', { worker: LOCAL });
   await w.api('POST', '/v1/settings', { workerWeb: false });
   // Only migration-era requests can be in the Inbox. Clear any such fixture leftovers.
-  for (const job of await inbox()) if (job.state !== 'working') await w.api('POST', `/v1/inbox/${job.id}`, { decision: 'reject' });
+  for (const job of await inbox()) {
+    if (job.state !== 'working') await w.api('POST', `/v1/inbox/${job.id}`, { decision: 'reject' });
+  }
 });
 
 test('@ai counts as a word, not as part of an address', () => {
-  for (const yes of ['@ai do this', 'please @ai.', 'hey (@ai)', 'line one\n@ai two', '@AI shout', 'ok @ai, thanks']) assert.ok(mentionsAi(yes), yes);
-  for (const no of ['me@ai.dev', '@aim high', '@ai-bot', '@ai.dev', 'email@ai', 'nothing here']) assert.ok(!mentionsAi(no), no);
+  for (const yes of ['@ai do this', 'please @ai.', 'hey (@ai)', 'line one\n@ai two', '@AI shout', 'ok @ai, thanks']) {
+    assert.ok(mentionsAi(yes), yes);
+  }
+  for (const no of ['me@ai.dev', '@aim high', '@ai-bot', '@ai.dev', 'email@ai', 'nothing here']) {
+    assert.ok(!mentionsAi(no), no);
+  }
 });
 
 test('@ai posts the answer below its source immediately, without an Inbox item', async () => {
@@ -77,7 +85,10 @@ test('@ai posts the answer below its source immediately, without an Inbox item',
 test('@ai gets the notes the panel found for it, read again by the Bridge', async () => {
   // On the page "AI Test 2", so the page around it does not already hold the found note.
   const source = block('@ai what colour are apples?', { page: 197, parent: 197 });
-  await w.api('POST', '/v1/graph-events', { uuids: [source], found: { [source]: [{ uuid: 'a558ac4e-ae05-43f3-af22-f167c5f56975', ordinal: 0 }] } });
+  await w.api('POST', '/v1/graph-events', {
+    uuids: [source],
+    found: { [source]: [{ uuid: 'a558ac4e-ae05-43f3-af22-f167c5f56975', ordinal: 0 }] },
+  });
   await waitForReply(source);
   assert.match(JSON.stringify(ollama.chats.at(-1)), /Apples are red/);
 });
@@ -112,10 +123,29 @@ test('@ai gets the tools that change notes, but not memory, schemas or renames',
   await waitForReply(source);
 
   const names = ollama.chats[0].tools.map((tool: any) => tool.function.name);
-  for (const name of ['get_page', 'insert_blocks', 'update_blocks', 'update_page', 'move_blocks', 'remove_blocks', 'remove_pages', 'create_task', 'create_page', 'create_tag']) {
+  for (const name of [
+    'get_page',
+    'insert_blocks',
+    'update_blocks',
+    'update_page',
+    'move_blocks',
+    'remove_blocks',
+    'remove_pages',
+    'create_task',
+    'create_page',
+    'create_tag',
+  ]) {
     assert.ok(names.includes(name), `${name} is offered`);
   }
-  for (const name of ['remember', 'forget', 'update_tag', 'create_property', 'update_property_schema', 'rename_page', 'search_knowledge']) {
+  for (const name of [
+    'remember',
+    'forget',
+    'update_tag',
+    'create_property',
+    'update_property_schema',
+    'rename_page',
+    'search_knowledge',
+  ]) {
     assert.ok(!names.includes(name), `${name} stays in chats`);
   }
 });
@@ -132,19 +162,32 @@ test('an @ai change waits on a card in the Inbox; Apply writes it, then the repl
   const source = block('@ai add a block saying hi');
   await report(source);
   let waiting: any;
-  for (let i = 0; i < 300 && !waiting; i++) {
+  // The in-memory card can be visible before the asynchronous save announces it.
+  for (let i = 0; i < 300; i++) {
     waiting = (await inbox()).find((job) => job.card);
-    if (!waiting) await pause();
+    if (waiting && events.includes('waiting')) break;
+    await pause();
   }
   assert.ok(waiting, 'the card shows in the Inbox');
-  assert.equal(writes().filter((call) => call.options['dry-run'] !== true).length, 0, 'nothing is written before Apply (the card preview is a dry run)');
+  assert.equal(
+    writes().filter((call) => call.options['dry-run'] !== true).length,
+    0,
+    'nothing is written before Apply (the card preview is a dry run)',
+  );
   assert.ok(events.includes('waiting'), 'the panel is told, so it can open on the card');
   assert.equal((await w.api('POST', `/v1/approvals/${waiting.card.id}`, { decision: 'apply' })).status, 200);
   const reply = await waitForReply(source);
   unsubscribe();
   assert.equal(reply.options.content, 'Added the block.');
-  assert.ok(writes().some((call) => call.options['target-page'] === 'AI Test' && call.options['dry-run'] !== true), 'the approved change was written');
-  assert.equal((await inbox()).some((job) => job.card), false, 'the answered card leaves the Inbox');
+  assert.ok(
+    writes().some((call) => call.options['target-page'] === 'AI Test' && call.options['dry-run'] !== true),
+    'the approved change was written',
+  );
+  assert.equal(
+    (await inbox()).some((job) => job.card),
+    false,
+    'the answered card leaves the Inbox',
+  );
 });
 
 test('a rejected @ai change writes nothing but the reply', async () => {
@@ -180,7 +223,10 @@ test('a plain @ai answer has a regular chat history and never opens the panel', 
 
   const addedChat = (await w.api('GET', '/v1/chats')).json.chats.find((chat: any) => !beforeChats.includes(chat.id));
   assert.ok(addedChat, 'the answer can be inspected later as a chat');
-  assert.ok(!inboxEvents.includes('waiting') && !inboxEvents.includes('draft'), 'only a card or a draft opens the panel');
+  assert.ok(
+    !inboxEvents.includes('waiting') && !inboxEvents.includes('draft'),
+    'only a card or a draft opens the panel',
+  );
   assert.deepEqual(await inbox(), [], 'nothing waits in the Inbox');
 });
 
@@ -205,7 +251,9 @@ test('the same note is answered once; editing it asks a new question', async () 
   const entity = [...w.logseq.byId.values()].find((item) => item.uuid === source) as { title: string };
   entity.title = '@ai second';
   await report(source);
-  for (let i = 0; i < 300 && writes().filter((call) => call.options['target-uuid'] === source).length < 2; i++) await pause();
+  for (let i = 0; i < 300 && writes().filter((call) => call.options['target-uuid'] === source).length < 2; i++) {
+    await pause();
+  }
   assert.equal(writes().filter((call) => call.options['target-uuid'] === source).length, 2);
 });
 
@@ -230,4 +278,49 @@ test('with @ai off, changed notes are ignored', async () => {
   await settled();
   assert.equal(ollama.chats.length, 0);
   assert.equal(writes().length, 0);
+});
+
+test('nested @ai requests receive the surrounding page as well as the immediate parent', async () => {
+  block('Surrounding information beyond the parent');
+  const source = block('@ai summarize this page', { parent: 198 });
+  await report(source);
+  await waitForReply(source);
+  const prompt = ollama.chats[0].messages.at(-1).content;
+  assert.match(prompt, /Surrounding information beyond the parent/);
+  assert.match(prompt, /Apples are red/);
+});
+
+test('turning off AI tags preserves the comment thread tag', async () => {
+  await w.api('POST', '/v1/settings', { aiTagEnabled: false });
+  try {
+    const target = block('Comment target');
+    const targetId = [...w.logseq.byId.values()].find((entity) => entity.uuid === target)?.id;
+    const area = nextId;
+    block('Comments', { parent: targetId, tags: [251] });
+    const source = block('@ai explain this', { parent: area, tags: [250] });
+    await report(source);
+    const reply = await waitForReply(source);
+    assert.equal(reply.options['update-tags'], '["Comment"]');
+  } finally {
+    await w.api('POST', '/v1/settings', { aiTagEnabled: true });
+  }
+});
+
+test('an untagged reply mentioning @ai does not trigger another request', async () => {
+  await w.api('POST', '/v1/settings', { aiTagEnabled: false });
+  try {
+    const text = 'Example with @ai in a reply';
+    ollama.script = [{ content: text }];
+    const source = block('@ai show a mention');
+    await report(source);
+    const reply = await waitForReply(source);
+    assert.equal(reply.options['update-tags'], undefined);
+    const written = [...w.logseq.byId.values()].find((entity) => entity.title === text);
+    assert.ok(written?.uuid);
+    await report(written.uuid);
+    await settled();
+    assert.equal(ollama.chats.length, 1);
+  } finally {
+    await w.api('POST', '/v1/settings', { aiTagEnabled: true });
+  }
 });

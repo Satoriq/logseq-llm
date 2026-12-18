@@ -39,9 +39,16 @@ export class NativeRagRefreshScheduler {
   #stopped = false;
 
   constructor(options: NativeRagRefreshSchedulerOptions) {
-    if (!options || typeof options.hasIndex !== 'function') throw new Error('Native RAG refresh scheduling requires an index check.');
+    if (!options || typeof options.hasIndex !== 'function') {
+      throw new Error('Native RAG refresh scheduling requires an index check.');
+    }
+
     const quietMs = options.quietMs ?? DEFAULT_QUIET_MS;
-    if (!Number.isSafeInteger(quietMs) || quietMs < 0) throw new Error('Native RAG refresh quiet time must be a non-negative integer.');
+
+    if (!Number.isSafeInteger(quietMs) || quietMs < 0) {
+      throw new Error('Native RAG refresh quiet time must be a non-negative integer.');
+    }
+
     this.#options = options;
     this.#quietMs = quietMs;
     this.#setTimer = options.setTimer ?? ((callback, ms) => setTimeout(callback, ms));
@@ -55,14 +62,20 @@ export class NativeRagRefreshScheduler {
   /** Records changed blocks. Never embeds, reads the graph or rebuilds by itself. */
   noteChanged(uuids: readonly unknown[]): Promise<void> {
     if (this.#stopped) return Promise.resolve();
+
     const changed = [...new Set(uuids.filter(validUuid))];
     if (changed.length === 0) return Promise.resolve();
-    return this.#options.hasIndex().then((indexed) => {
-      if (!indexed || this.#stopped) return;
-      for (const uuid of changed) this.#pending.add(uuid);
-      this.#options.onPending?.(this.#pending.size);
-      this.#schedule();
-    }).catch((error) => this.#options.onError?.(error));
+
+    return this.#options
+      .hasIndex()
+      .then((indexed) => {
+        if (!indexed || this.#stopped) return;
+
+        for (const uuid of changed) this.#pending.add(uuid);
+        this.#options.onPending?.(this.#pending.size);
+        this.#scheduleRefresh();
+      })
+      .catch((error) => this.#options.onError?.(error));
   }
 
   /** After an explicit full build, earlier changes are already included. */
@@ -78,53 +91,66 @@ export class NativeRagRefreshScheduler {
 
   #cancelTimer(): void {
     if (this.#timer !== null) this.#clearTimer(this.#timer);
+
     this.#timer = null;
   }
 
-  #schedule(): void {
+  #scheduleRefresh(): void {
     if (!this.#options.refresh || this.#stopped) return;
+
     this.#cancelTimer();
     this.#timer = this.#setTimer(() => {
       this.#timer = null;
-      void this.#flush();
+      void this.#refreshPending();
     }, this.#quietMs);
   }
 
-  async #flush(): Promise<void> {
+  async #refreshPending(): Promise<void> {
     const refresh = this.#options.refresh;
     if (!refresh || this.#stopped || this.#pending.size === 0) return;
-    if (this.#running) {
-      this.#schedule();
+
+    if (this.#running || (await this.#mustWaitForEditing())) {
+      this.#scheduleRefresh();
       return;
     }
+
+    if (this.#stopped) return;
+
+    const refreshed = await this.#refreshBatch(refresh);
+    // Changes that arrived during a successful refresh get their own pass.
+    if (refreshed && this.#pending.size > 0 && this.#timer === null) this.#scheduleRefresh();
+  }
+
+  /** True while the user is typing, or when that could not be checked. */
+  async #mustWaitForEditing(): Promise<boolean> {
     try {
-      if (await this.#options.isEditing?.()) {
-        this.#schedule();
-        return;
-      }
+      return (await this.#options.isEditing?.()) ?? false;
     } catch (error) {
       this.#options.onError?.(error);
-      this.#schedule();
-      return;
+      return true;
     }
-    if (this.#stopped) return;
+  }
+
+  /** Hands over the collected blocks; false when the refresh failed. */
+  async #refreshBatch(refresh: (blockUuids: readonly string[]) => Promise<void>): Promise<boolean> {
     const batch = [...this.#pending];
     this.#pending.clear();
     this.#running = true;
-    let failed = false;
+
     try {
       await refresh(batch);
       if (!this.#stopped) this.#options.onPending?.(this.#pending.size);
+
+      return true;
     } catch (error) {
       // Keep the blocks for the next attempt, but do not retry in a loop:
       // the next DB change (or an explicit rebuild) schedules again.
-      failed = true;
       if (!this.#stopped) for (const uuid of batch) this.#pending.add(uuid);
+
       this.#options.onError?.(error);
+      return false;
     } finally {
       this.#running = false;
     }
-    // Changes that arrived during a successful refresh get their own pass.
-    if (!failed && !this.#stopped && this.#pending.size > 0 && this.#timer === null) this.#schedule();
   }
 }

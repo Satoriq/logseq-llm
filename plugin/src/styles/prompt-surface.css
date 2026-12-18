@@ -1,0 +1,169 @@
+/* One unified prompt surface: text, actions, and context live together. */
+#lsai-panel .lsai-foot {
+  padding: var(--lsai-space-9) var(--lsai-space-16) var(--lsai-space-13);
+  gap: var(--lsai-space-7);
+  background: var(--lsai-bg);
+}
+#lsai-panel .lsai-composer {
+  gap: var(--lsai-space-4);
+  padding: var(--lsai-space-11) var(--lsai-space-12) var(--lsai-space-8);
+  background: var(--lsai-box);
+  border: 1px solid var(--lsai-border);
+  border-radius: var(--lsai-radius-16);
+  box-shadow: var(--lsai-lift);
+  transition: none;
+}
+#lsai-panel .lsai-composer:focus-within {
+  background: var(--lsai-box);
+  border-color: var(--lsai-fg2);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--lsai-fg2) 11%, transparent);
+}
+#lsai-panel .lsai-composer .lsai-input {
+  min-height: 3.25em;
+  padding: var(--lsai-space-5) var(--lsai-space-2) var(--lsai-space-7);
+  color: var(--lsai-fg);
+  font-size: var(--lsai-font-15);
+  line-height: 1.45;
+}
+#lsai-panel .lsai-composer .lsai-input::placeholder {
+  color: var(--lsai-fg2);
+  opacity: 0.92;
+}
+#lsai-panel .lsai-composer .lsai-actions {
+  min-height: 34px;
+  gap: var(--lsai-space-4);
+  margin-left: 0;
+}
+#lsai-panel .lsai-composer .lsai-under {
+  min-height: 29px;
+  margin: var(--lsai-space-4) -2px 0;
+  /* Keep the status text, pills, and gear centered between the divider and edge. */
+  padding: var(--lsai-space-4) var(--lsai-space-2);
+  border-top: 1px solid color-mix(in srgb, var(--lsai-border) 86%, transparent);
+}
+#lsai-panel .lsai-chips {
+  gap: var(--lsai-space-5);
+  padding-bottom: var(--lsai-space-3);
+}
+#lsai-panel .lsai-pinned {
+  background: var(--lsai-bg3);
+  border: 1px solid var(--lsai-border);
+  border-radius: var(--lsai-radius-7);
+}
+#lsai-panel .lsai-round {
+  color: var(--lsai-fg2);
+}
+#lsai-panel .lsai-round:hover {
+  color: var(--lsai-fg);
+  background: var(--lsai-bg3);
+}
+#lsai-panel .lsai-send,
+#lsai-panel .lsai-stop {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  box-shadow: none;
+}
+#lsai-panel .lsai-send {
+  background: var(--lsai-mark);
+  color: var(--lsai-on-accent);
+}
+#lsai-panel .lsai-send:disabled {
+  background: transparent;
+  color: var(--lsai-fg2);
+  opacity: 0.42;
+}
+#lsai-panel .lsai-stop {
+  background: var(--lsai-bad);
+  color: var(--lsai-on-stop);
+}
+#lsai-panel .lsai-web,
+#lsai-panel .lsai-fast {
+  color: var(--lsai-fg2);
+}
+#lsai-panel .lsai-web.lsai-on,
+#lsai-panel .lsai-fast.lsai-on {
+  color: var(--lsai-fg);
+  background: var(--lsai-bg3);
+}
+#lsai-panel .lsai-pill {
+  height: 25px;
+  border-radius: var(--lsai-radius-6);
+  color: var(--lsai-fg2);
+}
+#lsai-panel .lsai-pill:hover,
+#lsai-panel .lsai-pill.lsai-open {
+  color: var(--lsai-fg);
+  background: var(--lsai-bg3);
+}
+/* Reviewing every change is the normal state, so it looks like any other pill.
+   Auto-approval is the one worth noticing: it gets the accent. */
+#lsai-panel .lsai-permission:not([data-value='review']) {
+  color: var(--lsai-link);
+  background: color-mix(in srgb, var(--lsai-mark) 12%, var(--lsai-bg3));
+}
+
+#lsai-panel .lsai-run-completed .lsai-run-state {
+  color: var(--lsai-good);
+}
+#lsai-panel .lsai-run-failed .lsai-run-state {
+  color: var(--lsai-bad);
+}
+
+@container lsai-panel (max-width: 639px) {
+  #lsai-panel .lsai-log {
+    padding: var(--lsai-space-18) var(--lsai-space-12) var(--lsai-space-22);
+    gap: var(--lsai-space-19);
+  }
+  #lsai-panel .lsai-user {
+    max-width: 94%;
+  }
+  #lsai-panel .lsai-foot {
+    padding: var(--lsai-space-8) var(--lsai-space-10) var(--lsai-space-10);
+  }
+  #lsai-panel .lsai-composer {
+    border-radius: var(--lsai-radius-14);
+  }
+  #lsai-panel .lsai-empty {
+    padding: var(--lsai-space-20) var(--lsai-space-8);
+  }
+  #lsai-panel .lsai-empty-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  #lsai-panel .lsai-empty-action {
+    text-align: left;
+  }
+  #lsai-panel .lsai-run-head {
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    gap: var(--lsai-space-6);
+    padding: var(--lsai-space-8) var(--lsai-space-10);
+  }
+  #lsai-panel .lsai-run-head > svg,
+  #lsai-panel .lsai-run-count {
+    display: none;
+  }
+  #lsai-panel .lsai-run-trace {
+    padding-left: var(--lsai-space-22);
+    padding-right: var(--lsai-space-10);
+  }
+  #lsai-panel .lsai-run-trace .lsai-steps-head {
+    margin-left: -14px;
+  }
+}
+
+@container lsai-panel (min-width: 960px) {
+  /* A review rail is contextual. Give the transcript its full width when it has nothing to say. */
+  #lsai-panel .lsai-run-rail:has(.lsai-review-tray[hidden]) {
+    display: none !important;
+  }
+  #lsai-panel .lsai-workspace:has(.lsai-review-tray[hidden]) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #lsai-panel .lsai-view:has(.lsai-review-tray[hidden]) .lsai-foot {
+    margin-right: 0;
+  }
+  #lsai-panel .lsai-workspace:has(.lsai-review-tray[hidden]) .lsai-jump {
+    right: clamp(16px, 3.1cqi, 34px);
+  }
+}

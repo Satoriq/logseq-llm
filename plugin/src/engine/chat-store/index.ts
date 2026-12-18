@@ -1,28 +1,33 @@
 import type { ExclusiveLock, KeyValueStore } from '../../../../core/src/contracts/storage-port.ts';
 import type { DigestPort } from '../../../../core/src/contracts/runtime.ts';
-import {
-  createWebExclusiveLock,
-  pluginEngineGraphStorageScope,
-  ScopedFileStorage,
-} from '../storage/index.ts';
+import { isRecord, isLowercaseUuid, UUID_PATTERN } from '../../../../core/src/shared/guards.ts';
+import { createWebExclusiveLock, pluginEngineGraphStorageScope, ScopedFileStorage } from '../storage/index.ts';
 import type { FileStorageLike, WebLocksNavigatorLike } from '../storage/index.ts';
 import { ENGINE_CHAT_JOURNAL_VERSION } from './types.ts';
-import type { EngineChat, EngineChatMessage, EngineChatMetadata, EngineChatRole, EngineChatStoreOptions } from './types.ts';
+import type {
+  EngineChat,
+  EngineChatMessage,
+  EngineChatMetadata,
+  EngineChatRole,
+  EngineChatStoreOptions,
+} from './types.ts';
 
 export { ENGINE_CHAT_JOURNAL_VERSION } from './types.ts';
-export type { EngineChat, EngineChatMessage, EngineChatMetadata, EngineChatRole, EngineChatStoreOptions } from './types.ts';
+export type {
+  EngineChat,
+  EngineChatMessage,
+  EngineChatMetadata,
+  EngineChatRole,
+  EngineChatStoreOptions,
+} from './types.ts';
 
 /** FileStorage keys below engine-v1/. There is exactly one JSONL value for each chat. */
 export const ENGINE_CHAT_STORAGE_PREFIX = 'chats/';
 export const ENGINE_CHAT_LOCK_NAME = 'chats';
 export const MAX_ENGINE_CHAT_TITLE_LENGTH = 200;
-export const MAX_ENGINE_CHAT_MESSAGE_BYTES = 1024 * 1024;
-export const MAX_ENGINE_CHAT_JOURNAL_BYTES = 8 * 1024 * 1024;
-export const MAX_ENGINE_CHAT_MESSAGES = 10_000;
 
 const CHAT_FILE_SUFFIX = '.jsonl';
 const DEFAULT_CHAT_TITLE = 'New chat';
-const encoder = new TextEncoder();
 
 export type PluginEngineChatStorageOptions = {
   /** Exact active Logseq graph name; the name itself is never put in a storage key. */
@@ -53,10 +58,6 @@ function assertJournal(condition: unknown, detail: string): asserts condition {
   if (!condition) throw invalidJournal(detail);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
 function hasExactKeys(value: Record<string, unknown>, expected: readonly string[]): boolean {
   const keys = Object.keys(value);
   return keys.length === expected.length && keys.every((key) => expected.includes(key));
@@ -64,10 +65,6 @@ function hasExactKeys(value: Record<string, unknown>, expected: readonly string[
 
 function isTimestamp(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-}
-
-function byteLength(value: string): number {
-  return encoder.encode(value).byteLength;
 }
 
 /**
@@ -81,7 +78,7 @@ export function pluginEngineChatGraphStorageScope(graph: string, digest?: Digest
 
 /** IDs are lower-case UUIDs so they are stable FileStorage path segments. */
 export function isEngineChatId(value: string): boolean {
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
+  return isLowercaseUuid(value);
 }
 
 function assertChatId(value: unknown): asserts value is string {
@@ -98,12 +95,13 @@ function chatKey(id: string): string {
 }
 
 function idFromChatKey(key: string): string | null {
-  const match = new RegExp(`^${ENGINE_CHAT_STORAGE_PREFIX}([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\\${CHAT_FILE_SUFFIX}$`).exec(key);
+  const match = new RegExp(`^${ENGINE_CHAT_STORAGE_PREFIX}(${UUID_PATTERN})\\${CHAT_FILE_SUFFIX}$`).exec(key);
   return match?.[1] ?? null;
 }
 
 function cleanTitle(value: string | undefined): string {
   if (value !== undefined && typeof value !== 'string') throw new TypeError('engine chat title must be text');
+
   return (value ?? '').trim().slice(0, MAX_ENGINE_CHAT_TITLE_LENGTH) || DEFAULT_CHAT_TITLE;
 }
 
@@ -114,23 +112,23 @@ function assertStoredTitle(value: unknown): asserts value is string {
 
 function assertStoredMessageText(value: unknown, detail: string): asserts value is string {
   assertJournal(typeof value === 'string', detail);
-  assertJournal(byteLength(value) <= MAX_ENGINE_CHAT_MESSAGE_BYTES, detail + ' is too large');
 }
 
 function assertMessageText(value: unknown): asserts value is string {
   if (typeof value !== 'string') throw new TypeError('engine chat message text must be text');
-  if (byteLength(value) > MAX_ENGINE_CHAT_MESSAGE_BYTES) throw new Error('engine chat message text is too large');
 }
 
 function timestampFrom(clock: () => number): number {
   const value = clock();
   if (!isTimestamp(value)) throw new Error('engine chat clock returned an invalid timestamp');
+
   return value;
 }
 
 function defaultCreateId(): string {
   const id = globalThis.crypto?.randomUUID?.();
   if (!id || !isEngineChatId(id)) throw new Error('secure UUID generation is unavailable for plugin-engine chats');
+
   return id;
 }
 
@@ -138,15 +136,32 @@ function parseLine(line: string, number: number): Record<string, unknown> {
   try {
     const parsed: unknown = JSON.parse(line);
     if (!isRecord(parsed)) throw invalidJournal(`record ${number} is not an object`);
+
     return parsed;
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('invalid engine chat journal:')) throw error;
+
     throw invalidJournal(`record ${number} is not valid JSON`);
   }
 }
 
+const MAX_CHAT_INSTRUCTIONS = 4_000;
+
 function parseHeader(value: Record<string, unknown>, expectedId: string): Journal['meta'] {
-  assertJournal(hasExactKeys(value, ['kind', 'version', 'id', 'title', 'createdAt', 'updatedAt']), 'metadata has an unsupported shape');
+  assertJournal(
+    hasExactKeys(value, [
+      'kind',
+      'version',
+      'id',
+      'title',
+      'createdAt',
+      'updatedAt',
+      ...(typeof value.instructions === 'string' && value.instructions.length <= MAX_CHAT_INSTRUCTIONS
+        ? ['instructions']
+        : []),
+    ]),
+    'metadata has an unsupported shape',
+  );
   assertJournal(value.kind === 'meta', 'first record is not metadata');
   assertJournal(value.version === ENGINE_CHAT_JOURNAL_VERSION, 'metadata version is unsupported');
   assertStoredChatId(value.id, 'metadata id is invalid');
@@ -159,27 +174,40 @@ function parseHeader(value: Record<string, unknown>, expectedId: string): Journa
     version: ENGINE_CHAT_JOURNAL_VERSION,
     id: value.id,
     title: value.title,
+    ...(typeof value.instructions === 'string' ? { instructions: value.instructions } : {}),
     createdAt: value.createdAt,
     updatedAt: value.updatedAt,
   };
 }
 
-function parseMessage(value: Record<string, unknown>, line: number, expectedSequence: number, createdAt: number, updatedAt: number, ids: Set<string>): EngineChatMessage {
-  assertJournal(hasExactKeys(value, ['kind', 'version', 'id', 'sequence', 'role', 'text', 'createdAt']), `record ${line} has an unsupported shape`);
+/** Where a message sits in its journal. The header is line 1, so message 1 is on line 2. */
+type MessagePosition = { sequence: number; meta: Journal['meta']; earlierIds: ReadonlySet<string> };
+
+function parseMessage(
+  value: Record<string, unknown>,
+  { sequence, meta, earlierIds }: MessagePosition,
+): EngineChatMessage {
+  const line = sequence + 1;
+  assertJournal(
+    hasExactKeys(value, ['kind', 'version', 'id', 'sequence', 'role', 'text', 'createdAt']),
+    `record ${line} has an unsupported shape`,
+  );
   assertJournal(value.kind === 'message', `record ${line} is not a message`);
   assertJournal(value.version === ENGINE_CHAT_JOURNAL_VERSION, `record ${line} has an unsupported version`);
   assertStoredChatId(value.id, `record ${line} id is invalid`);
-  assertJournal(!ids.has(value.id), `record ${line} duplicates a message id`);
-  assertJournal(value.sequence === expectedSequence, `record ${line} has a non-contiguous sequence`);
+  assertJournal(!earlierIds.has(value.id), `record ${line} duplicates a message id`);
+  assertJournal(value.sequence === sequence, `record ${line} has a non-contiguous sequence`);
   assertJournal(value.role === 'user' || value.role === 'assistant', `record ${line} has an invalid role`);
   assertStoredMessageText(value.text, `record ${line} text`);
   assertJournal(isTimestamp(value.createdAt), `record ${line} createdAt is invalid`);
-  assertJournal(value.createdAt >= createdAt && value.createdAt <= updatedAt, `record ${line} timestamp is outside the journal range`);
-  ids.add(value.id);
+  assertJournal(
+    value.createdAt >= meta.createdAt && value.createdAt <= meta.updatedAt,
+    `record ${line} timestamp is outside the journal range`,
+  );
   return {
     version: ENGINE_CHAT_JOURNAL_VERSION,
     id: value.id,
-    sequence: value.sequence,
+    sequence,
     role: value.role,
     text: value.text,
     createdAt: value.createdAt,
@@ -187,21 +215,24 @@ function parseMessage(value: Record<string, unknown>, line: number, expectedSequ
 }
 
 function parseJournal(serialized: string, expectedId: string): Journal {
-  if (byteLength(serialized) > MAX_ENGINE_CHAT_JOURNAL_BYTES) throw invalidJournal('journal is too large');
   const lines = serialized.split('\n');
   if (lines.at(-1) === '') lines.pop();
+
   assertJournal(lines.length > 0, 'journal is empty');
-  assertJournal(lines.length <= MAX_ENGINE_CHAT_MESSAGES + 1, 'journal has too many messages');
   const first = lines[0];
   assertJournal(first !== undefined && first !== '', 'metadata is missing');
   const meta = parseHeader(parseLine(first, 1), expectedId);
   const ids = new Set<string>();
   const messages: EngineChatMessage[] = [];
+
   for (let index = 1; index < lines.length; index += 1) {
     const line = lines[index];
     assertJournal(line !== undefined && line !== '', `record ${index + 1} is blank`);
-    messages.push(parseMessage(parseLine(line, index + 1), index + 1, index, meta.createdAt, meta.updatedAt, ids));
+    const message = parseMessage(parseLine(line, index + 1), { sequence: index, meta, earlierIds: ids });
+    ids.add(message.id);
+    messages.push(message);
   }
+
   return { meta, messages };
 }
 
@@ -209,10 +240,12 @@ function serializeJournal(journal: Journal): string {
   const header: JournalHeader = { kind: 'meta', ...journal.meta };
   const records = [
     JSON.stringify(header),
-    ...journal.messages.map((message): string => JSON.stringify({ kind: 'message', ...message } satisfies JournalMessage)),
+    ...journal.messages.map((message): string =>
+      JSON.stringify({ kind: 'message', ...message } satisfies JournalMessage),
+    ),
   ];
-  const serialized = records.join('\n') + '\n';
-  if (byteLength(serialized) > MAX_ENGINE_CHAT_JOURNAL_BYTES) throw new Error('engine chat journal is too large');
+  const serialized = `${records.join('\n')}\n`;
+
   return serialized;
 }
 
@@ -251,6 +284,7 @@ export class EngineChatStore {
       assertChatId(id);
       const key = chatKey(id);
       if (await this.#storage.hasItem(key)) throw new Error('engine chat id already exists');
+
       const createdAt = timestampFrom(this.#now);
       const journal: Journal = {
         meta: { version: ENGINE_CHAT_JOURNAL_VERSION, id, title: normalizedTitle, createdAt, updatedAt: createdAt },
@@ -265,11 +299,14 @@ export class EngineChatStore {
     return this.#lock.runExclusive(ENGINE_CHAT_LOCK_NAME, async () => {
       const ids = await this.#chatIds();
       const chats: EngineChatMetadata[] = [];
+
       for (const id of ids) {
         const journal = await this.#read(id);
         if (!journal) throw invalidJournal('listed chat is missing its journal');
+
         chats.push(metadataFor(journal));
       }
+
       return chats.sort((first, second) => second.updatedAt - first.updatedAt || first.id.localeCompare(second.id));
     });
   }
@@ -282,16 +319,28 @@ export class EngineChatStore {
     });
   }
 
-  async append(id: string, role: EngineChatRole, text: string): Promise<EngineChatMessage> {
+  async append(id: string, role: EngineChatRole, text: string, instructions?: string): Promise<EngineChatMessage> {
     assertChatId(id);
     if (role !== 'user' && role !== 'assistant') throw new TypeError('engine chat role must be user or assistant');
+
+    if (
+      instructions !== undefined &&
+      (typeof instructions !== 'string' || instructions.length > MAX_CHAT_INSTRUCTIONS)
+    ) {
+      throw new TypeError('Invalid chat instructions');
+    }
+
     assertMessageText(text);
     return this.#lock.runExclusive(ENGINE_CHAT_LOCK_NAME, async () => {
-      const journal = await this.#required(id);
-      if (journal.messages.length >= MAX_ENGINE_CHAT_MESSAGES) throw new Error('engine chat has reached its message limit');
+      const journal = await this.#requireJournal(id);
+
       const messageId = this.#createId();
       assertChatId(messageId);
-      if (journal.messages.some((message) => message.id === messageId)) throw new Error('engine chat message id already exists');
+
+      if (journal.messages.some((message) => message.id === messageId)) {
+        throw new Error('engine chat message id already exists');
+      }
+
       const createdAt = timestampFrom(this.#now);
       const message: EngineChatMessage = {
         version: ENGINE_CHAT_JOURNAL_VERSION,
@@ -301,6 +350,12 @@ export class EngineChatStore {
         text,
         createdAt,
       };
+
+      if (role === 'user' && instructions !== undefined) {
+        if (instructions) journal.meta.instructions = instructions;
+        else delete journal.meta.instructions;
+      }
+
       journal.messages.push(message);
       journal.meta.updatedAt = Math.max(journal.meta.updatedAt, createdAt);
       await this.#write(journal);
@@ -317,13 +372,17 @@ export class EngineChatStore {
 
   async #chatIds(): Promise<string[]> {
     const ids = new Set<string>();
+
     for (const key of await this.#storage.allKeys()) {
       if (!key.startsWith(ENGINE_CHAT_STORAGE_PREFIX)) continue;
+
       const id = idFromChatKey(key);
       if (!id) throw invalidJournal('chat storage key has an unsupported shape');
       if (ids.has(id)) throw invalidJournal('chat storage has duplicate keys');
+
       ids.add(id);
     }
+
     return [...ids];
   }
 
@@ -331,12 +390,14 @@ export class EngineChatStore {
     const serialized = await this.#storage.getItem(chatKey(id));
     if (serialized === undefined) return null;
     if (typeof serialized !== 'string') throw invalidJournal('journal is not text');
+
     return parseJournal(serialized, id);
   }
 
-  async #required(id: string): Promise<Journal> {
+  async #requireJournal(id: string): Promise<Journal> {
     const journal = await this.#read(id);
     if (!journal) throw new Error('engine chat not found');
+
     return journal;
   }
 
@@ -350,8 +411,14 @@ export class EngineChatStore {
  * namespace below engine-v1, and a missing browser Web Locks implementation
  * disables engine chats rather than falling back to a tab-local mutex.
  */
-export async function createPluginEngineChatStore(storage: FileStorageLike, options: PluginEngineChatStorageOptions): Promise<EngineChatStore> {
-  if (!options || typeof options !== 'object') throw new Error('plugin-engine chat storage requires graph-scoping options');
+export async function createPluginEngineChatStore(
+  storage: FileStorageLike,
+  options: PluginEngineChatStorageOptions,
+): Promise<EngineChatStore> {
+  if (!options || typeof options !== 'object') {
+    throw new Error('plugin-engine chat storage requires graph-scoping options');
+  }
+
   const lock = createWebExclusiveLock(options.locks);
   const scope = await pluginEngineChatGraphStorageScope(options.graph, options.digest);
   return new EngineChatStore({ storage: new ScopedFileStorage(storage, scope), lock });

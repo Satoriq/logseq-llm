@@ -9,33 +9,7 @@ import type { ToolOutput } from '../../tools/tool-contracts/index.ts';
 import type { GraphActions } from '../../tools/graph-write-tools/index.ts';
 import type { Approvals } from '../../approvals/approval-queue/index.ts';
 
-export type JobState = 'backlog' | 'queued' | 'working' | 'draft' | 'applying' | 'applied' | 'rejected' | 'failed';
-
-export type Job = {
-  id: string;
-  /** The block and its text: an unchanged request isn't answered twice. */
-  key: string;
-  block: string;
-  page: string;
-  text: string;
-  comment: boolean;
-  /** The block or page around it, for the model. Ids only. */
-  context: string[];
-  /** What the panel's note index found for the question. Ids only; re-read when answering. */
-  found?: { uuid: string; ordinal: number }[];
-  /** New requests answer directly in the note. Missing means a pre-direct-reply Inbox item. */
-  flow?: 'reply';
-  state: JobState;
-  createdAt: number;
-  updatedAt: number;
-  chatId?: string;
-  reply?: string;
-  warnings?: string[];
-  /** Kept only to display Inbox items made by older bridge versions. */
-  card?: Record<string, unknown>;
-  /** Why it stopped, or why it's waiting. */
-  note?: string;
-};
+export type { Job, JobState } from '../../../../core/src/contracts/inbox-jobs.ts';
 
 export type WorkerDeps = {
   file: string;

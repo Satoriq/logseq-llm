@@ -24,8 +24,9 @@ export function safeStoragePath(value: string, label: string): string {
     value.includes('//') ||
     value.split('/').some((segment) => !SAFE_SEGMENT.test(segment) || segment === '.' || segment === '..')
   ) {
-    throw new Error(label + ' must be a safe relative storage path');
+    throw new Error(`${label} must be a safe relative storage path`);
   }
+
   return value;
 }
 
@@ -40,7 +41,7 @@ export class ScopedFileStorage implements KeyValueStore {
 
   constructor(storage: FileStorageLike, scope = PLUGIN_ENGINE_STORAGE_SCOPE) {
     this.#storage = storage;
-    this.#prefix = safeStoragePath(scope, 'storage scope') + '/';
+    this.#prefix = `${safeStoragePath(scope, 'storage scope')}/`;
   }
 
   async getItem(key: string): Promise<string | undefined> {
@@ -52,14 +53,17 @@ export class ScopedFileStorage implements KeyValueStore {
     const exists = await this.#storage.hasItem(storageKey);
     if (exists === false) return undefined;
     if (exists !== true) throw new Error('Logseq FileStorage returned a non-boolean engine existence result');
+
     const value = await this.#storage.getItem(storageKey);
     if (value === undefined || value === null) return undefined;
     if (typeof value !== 'string') throw new Error('Logseq FileStorage returned a non-text engine value');
+
     return value;
   }
 
   async setItem(key: string, value: string): Promise<void> {
     if (typeof value !== 'string') throw new TypeError('engine storage values must be text');
+
     await this.#storage.setItem(this.#key(key), value);
   }
 

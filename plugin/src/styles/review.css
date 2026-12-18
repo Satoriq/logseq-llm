@@ -1,0 +1,75 @@
+/* Review is deliberately warm but quiet; it is the one place that deserves a card. */
+#lsai-panel .lsai-card {
+  background: var(--lsai-bg2);
+  border-color: var(--lsai-border);
+  border-radius: var(--lsai-radius-10);
+  box-shadow: none;
+}
+#lsai-panel .lsai-card:not(.lsai-done):not(.lsai-card-auto) {
+  background: var(--lsai-review-bg);
+  border-color: color-mix(in srgb, var(--lsai-warn) 42%, var(--lsai-border));
+}
+#lsai-panel .lsai-card-body {
+  background: color-mix(in srgb, var(--lsai-bg2) 82%, transparent);
+}
+#lsai-panel .lsai-card-pre,
+#lsai-panel .lsai-outline,
+#lsai-panel .lsai-pre {
+  background: var(--lsai-code);
+  border-color: var(--lsai-border);
+}
+#lsai-panel .lsai-apply,
+#lsai-panel .lsai-primary {
+  background: var(--lsai-mark);
+  border-color: var(--lsai-mark);
+  color: var(--lsai-on-accent);
+  box-shadow: none;
+}
+#lsai-panel .lsai-reject,
+#lsai-panel .lsai-apply-all {
+  background: var(--lsai-bg3);
+  border-color: var(--lsai-border);
+}
+#lsai-panel .lsai-review-item,
+#lsai-panel .lsai-review-dock {
+  background: var(--lsai-review-bg);
+  box-shadow: none;
+}
+
+/* The empty state is a prompt, not a decorative dashboard card. Keep it at the
+   start of the transcript: auto vertical margins made it drift into the middle
+   of a tall, otherwise empty panel. */
+#lsai-panel .lsai-empty {
+  width: min(100%, 620px);
+  margin: 0 auto;
+  padding: clamp(var(--lsai-space-18), 4cqi, var(--lsai-space-30));
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+#lsai-panel .lsai-empty-title {
+  margin-bottom: var(--lsai-space-8);
+  color: var(--lsai-fg);
+  font-size: clamp(var(--lsai-font-20), 3.2cqi, var(--lsai-font-25));
+  font-weight: 680;
+  letter-spacing: -0.028em;
+}
+#lsai-panel .lsai-empty-copy {
+  color: var(--lsai-fg2);
+}
+#lsai-panel .lsai-empty-actions {
+  gap: var(--lsai-space-7);
+  margin-top: var(--lsai-space-20);
+}
+#lsai-panel .lsai-empty-action {
+  min-height: 34px;
+  background: var(--lsai-bg2);
+  border-color: var(--lsai-border);
+  border-radius: var(--lsai-radius-8);
+  box-shadow: none;
+}
+#lsai-panel .lsai-empty-action:hover {
+  background: var(--lsai-bg3);
+  border-color: var(--lsai-fg2);
+}

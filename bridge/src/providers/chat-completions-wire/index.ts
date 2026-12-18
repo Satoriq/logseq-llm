@@ -1,7 +1,14 @@
-import { iterateServerSentEvents, openApiEventStream, parseToolArguments } from '../api-stream-utils.ts';
-import type { ApiConversationSession, ApiProtocolAdapter, ApiRequestOptions, ApiResponseStep, ApiToolCall, ApiToolResult } from '../api-protocol-types.ts';
-import { sameJson } from '../../shared/json-utils.ts';
-import type { ChatCompletionToolCall, ChatCompletionsAdapterOptions } from './types.ts';
+import { iterateServerSentEvents, openApiEventStream } from '../api-stream-utils.ts';
+import type {
+  ApiConversationSession,
+  ApiProtocolAdapter,
+  ApiRequestOptions,
+  ApiResponseStep,
+  ApiStreamHandlers,
+  ApiToolResult,
+} from '../api-protocol-types.ts';
+import { CompletionStream } from './completion-stream.ts';
+import type { ChatCompletionsAdapterOptions } from './types.ts';
 
 /**
  * Chat Completions, which Gemini, DeepSeek, Mistral and OpenRouter speak. A tool call arrives in
@@ -9,129 +16,84 @@ import type { ChatCompletionToolCall, ChatCompletionsAdapterOptions } from './ty
  * message goes back with it, such as Gemini's thought signature in extra_content.
  */
 
-/** Handles providers that repeat a cumulative detail array as well as one that sends new pieces. */
-function mergeReasoningDetails(previous: unknown[], next: unknown[]): unknown[] {
-  if (previous.length === 0 || next.length === 0) return previous.length === 0 ? [...next] : previous;
-  if (next.length >= previous.length && sameJson(next.slice(0, previous.length), previous)) return [...next];
-  if (previous.length >= next.length && sameJson(previous.slice(0, next.length), next)) return previous;
-  return [...previous, ...next];
+class ChatCompletionsSession implements ApiConversationSession {
+  readonly #options: ApiRequestOptions;
+  readonly #adapterOptions: ChatCompletionsAdapterOptions;
+  readonly #messages: unknown[];
+
+  constructor(options: ApiRequestOptions, adapterOptions: ChatCompletionsAdapterOptions) {
+    this.#options = options;
+    this.#adapterOptions = adapterOptions;
+    this.#messages = [{ role: 'system', content: options.system }, ...options.messages.map(requestMessage)];
+  }
+
+  async step(handlers: ApiStreamHandlers): Promise<ApiResponseStep> {
+    const { key, label } = this.#options;
+    const response = await openApiEventStream(this.#options, { authorization: `Bearer ${key}` }, this.#requestBody());
+    const { preserveReasoningDetails = false } = this.#adapterOptions;
+    const stream = new CompletionStream({ label, handlers, preserveReasoningDetails });
+    for await (const event of iterateServerSentEvents(response)) stream.receive(event);
+
+    const { message, step } = stream.finish();
+    this.#messages.push(message);
+    return step;
+  }
+
+  #requestBody(): Record<string, unknown> {
+    const { model, tools, extraBody } = this.#options;
+    return {
+      model,
+      messages: this.#messages,
+      ...(tools.length > 0 ? { tools: tools.map(toolDefinition) } : {}),
+      stream: true,
+      stream_options: { include_usage: true },
+      ...this.#reasoningRequest(),
+      ...extraBody,
+    };
+  }
+
+  #reasoningRequest(): Record<string, unknown> {
+    const { sendEffort, effort: requestedEffort } = this.#options;
+    if (!sendEffort || requestedEffort === 'auto') return {};
+
+    const effort = requestedEffort === 'off' ? 'none' : requestedEffort;
+    return this.#adapterOptions.reasoningRequest === 'nested'
+      ? { reasoning: { effort } }
+      : { reasoning_effort: effort };
+  }
+
+  addResults(toolResults: ApiToolResult[]): void {
+    for (const { id, name, text, isError } of toolResults) {
+      this.#messages.push({
+        role: 'tool',
+        tool_call_id: id,
+        content: isError ? `Error: ${text}` : text,
+        ...(this.#options.namedResults ? { name } : {}),
+      });
+    }
+  }
 }
 
-export function createChatCompletionsAdapter(options: ChatCompletionsAdapterOptions = {}): ApiProtocolAdapter {
-  return (requestOptions: ApiRequestOptions): ApiConversationSession => {
-    const requestMessages: unknown[] = [
-      { role: 'system', content: requestOptions.system },
-      ...requestOptions.messages.map((message) => ({
-        role: message.role,
-        content:
-          message.images && message.images.length > 0
-            ? [
-                { type: 'text', text: message.text },
-                ...message.images.map((image) => ({ type: 'image_url', image_url: { url: `data:${image.mediaType};base64,${image.data}` } })),
-              ]
-            : message.text,
-      })),
-    ];
-    const toolDefinitions = requestOptions.tools.map((tool) => ({ type: 'function', function: { name: tool.name, description: tool.description, parameters: tool.inputSchema } }));
+function requestMessage({ role, text, images = [] }: ApiRequestOptions['messages'][number]): unknown {
+  if (images.length === 0) return { role, content: text };
 
-    return {
-      async step(streamHandlers): Promise<ApiResponseStep> {
-        const requestedReasoningEffort = requestOptions.effort === 'off' ? 'none' : requestOptions.effort;
-        const reasoningRequest = requestOptions.sendEffort && requestOptions.effort !== 'auto'
-          ? options.reasoningRequest === 'nested'
-            ? { reasoning: { effort: requestedReasoningEffort } }
-            : { reasoning_effort: requestedReasoningEffort }
-          : {};
-        const httpResponse = await openApiEventStream(requestOptions, { authorization: `Bearer ${requestOptions.key}` }, {
-          model: requestOptions.model,
-          messages: requestMessages,
-          ...(toolDefinitions.length > 0 ? { tools: toolDefinitions } : {}),
-          stream: true,
-          stream_options: { include_usage: true },
-          ...reasoningRequest,
-          ...requestOptions.extraBody,
-        });
+  const imageParts = images.map((image) => ({
+    type: 'image_url',
+    image_url: { url: `data:${image.mediaType};base64,${image.data}` },
+  }));
+  return { role, content: [{ type: 'text', text }, ...imageParts] };
+}
 
-        let assistantText = '';
-        let reasoningText = '';
-        let reasoningDetails: unknown[] = [];
-        let finishReason = '';
-        let inputTokens = 0;
-        let outputTokens = 0;
-        let cacheReadTokens = 0;
-        const partialToolCalls: ChatCompletionToolCall[] = [];
-        for await (const streamEvent of iterateServerSentEvents(httpResponse)) {
-          if (streamEvent.error) throw new Error(`${requestOptions.label}: ${String(streamEvent.error.message ?? 'the reply failed').slice(0, 300)}`);
-          if (streamEvent.usage) {
-            inputTokens = streamEvent.usage.prompt_tokens ?? inputTokens;
-            outputTokens = streamEvent.usage.completion_tokens ?? outputTokens;
-            const cached = streamEvent.usage.prompt_tokens_details?.cached_tokens;
-            if (typeof cached === 'number') cacheReadTokens = cached;
-          }
-          const responseChoice = streamEvent.choices?.[0];
-          if (!responseChoice) continue;
-          const delta = responseChoice.delta ?? {};
-          if (delta.content) {
-            assistantText += delta.content;
-            streamHandlers.text(delta.content);
-          }
-          if (delta.reasoning_content) {
-            reasoningText += delta.reasoning_content;
-            // OpenRouter's chain-of-thought may be raw. Keep it only for the next tool request.
-            if (!options.preserveReasoningDetails) streamHandlers.thinking(delta.reasoning_content);
-          }
-          if (options.preserveReasoningDetails && Array.isArray(delta.reasoning_details)) reasoningDetails = mergeReasoningDetails(reasoningDetails, delta.reasoning_details);
-          for (const toolCallDelta of delta.tool_calls ?? []) {
-            const callIndex = typeof toolCallDelta.index === 'number' ? toolCallDelta.index : partialToolCalls.length;
-            const { index: _index, function: functionDelta, ...callMetadata } = toolCallDelta;
-            const partialToolCall = (partialToolCalls[callIndex] ??= { id: '', type: 'function', function: { name: '', arguments: '' } });
-            Object.assign(partialToolCall, callMetadata);
-            if (functionDelta?.name) partialToolCall.function.name = functionDelta.name;
-            if (functionDelta?.arguments) {
-              partialToolCall.function.arguments += typeof functionDelta.arguments === 'string' ? functionDelta.arguments : JSON.stringify(functionDelta.arguments);
-            }
-          }
-          if (responseChoice.finish_reason) finishReason = responseChoice.finish_reason;
-        }
-        if (finishReason === '') throw new Error(`${requestOptions.label}: the reply ended early.`);
+function toolDefinition({ name, description, inputSchema }: ApiRequestOptions['tools'][number]): unknown {
+  return { type: 'function', function: { name, description, parameters: inputSchema } };
+}
 
-        const toolCalls = partialToolCalls.filter(Boolean).map((toolCall, callIndex) => ({ ...toolCall, id: toolCall.id || `call_${callIndex}` }));
-        requestMessages.push({
-          role: 'assistant',
-          content: assistantText,
-          ...(reasoningText ? { reasoning_content: reasoningText } : {}),
-          ...(reasoningDetails.length > 0 ? { reasoning_details: reasoningDetails } : {}),
-          ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
-        });
-        const replyWasLengthLimited = finishReason === 'length';
-        const replyWasContentFiltered = finishReason === 'content_filter';
-        const executableToolCalls: ApiToolCall[] = replyWasLengthLimited || replyWasContentFiltered
-          ? []
-          : toolCalls.map((toolCall) => ({ id: toolCall.id, name: toolCall.function.name, arguments: parseToolArguments(toolCall.function.arguments) }));
-        const responseStep: ApiResponseStep = {
-          toolCalls: executableToolCalls,
-          stop: replyWasContentFiltered ? 'refusal' : replyWasLengthLimited ? 'length' : 'end',
-          inputTokens,
-          outputTokens,
-          usage: { inputTokens, outputTokens, ...(cacheReadTokens > 0 ? { cacheReadTokens } : {}) },
-        };
-        if (replyWasContentFiltered) responseStep.notice = `${requestOptions.label} blocked this reply with its content filter.`;
-        return responseStep;
-      },
-
-      addResults(toolResults: ApiToolResult[]): void {
-        for (const toolResult of toolResults) {
-          requestMessages.push({
-            role: 'tool',
-            tool_call_id: toolResult.id,
-            content: toolResult.isError ? `Error: ${toolResult.text}` : toolResult.text,
-            ...(requestOptions.namedResults ? { name: toolResult.name } : {}),
-          });
-        }
-      }
-    };
-  };
+export function createChatCompletionsAdapter(adapterOptions: ChatCompletionsAdapterOptions = {}): ApiProtocolAdapter {
+  return (requestOptions) => new ChatCompletionsSession(requestOptions, adapterOptions);
 }
 
 export const chatCompletionsAdapter = createChatCompletionsAdapter();
-export const openRouterChatCompletionsAdapter = createChatCompletionsAdapter({ reasoningRequest: 'nested', preserveReasoningDetails: true });
+export const openRouterChatCompletionsAdapter = createChatCompletionsAdapter({
+  reasoningRequest: 'nested',
+  preserveReasoningDetails: true,
+});

@@ -9,7 +9,13 @@ import { Approvals } from '../src/approvals/approval-queue/index.ts';
 import { AuditLog } from '../src/observability/audit-log/index.ts';
 import type { DataPaths } from '../src/configuration/bridge-configuration/index.ts';
 import { EventLog } from '../src/chats/chat-event-log/index.ts';
-import { APPS_CHAT_ID, clientConfigPath, connectClient, disconnectClient, readClientTokens } from '../src/mcp/client-connections/index.ts';
+import {
+  APPS_CHAT_ID,
+  clientConfigPath,
+  connectClient,
+  disconnectClient,
+  readClientTokens,
+} from '../src/mcp/client-connections/index.ts';
 import { McpEndpoint } from '../src/mcp/mcp-endpoint/index.ts';
 import type { ToolDef } from '../src/tools/tool-contracts/index.ts';
 import { ToolRunner } from '../src/tools/tool-runner/index.ts';
@@ -22,7 +28,12 @@ let home: string;
 let token: string;
 
 const app = { client: 'claude-desktop', locality: 'cloud' } as const;
-const opts = () => ({ tokensFile: paths.mcpClients, home, node: '/opt/node 26/bin/node', script: '/opt/my repo/bin/logseq-ai-bridge.ts' });
+const opts = () => ({
+  tokensFile: paths.mcpClients,
+  home,
+  node: '/opt/node 26/bin/node',
+  script: '/opt/my repo/bin/logseq-ai-bridge.ts',
+});
 const imageTool: ToolDef = {
   name: 'show_image',
   description: 'read',
@@ -41,8 +52,14 @@ before(async () => {
   ({ rt, paths, home, token } = await clientRuntime());
 });
 
-const call = (name: string, args: unknown = {}) => ({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
-const result = async (body: unknown): Promise<any> => ((await rt.mcp.handle(body, app)).body as { result: unknown }).result;
+const call = (name: string, args: unknown = {}) => ({
+  jsonrpc: '2.0',
+  id: 1,
+  method: 'tools/call',
+  params: { name, arguments: args },
+});
+const result = async (body: unknown): Promise<any> =>
+  ((await rt.mcp.handle(body, app)).body as { result: unknown }).result;
 
 test('a connected app reads through the privacy filter, as cloud', async () => {
   const r = await result(call('get_page', { title: 'AI Test' }));
@@ -63,7 +80,11 @@ test('an MCP read carries a local image in a structured image block, not in note
 test('an app is told to quote block text, not ids; the panel keeps its [[uuid]] links', async () => {
   const read = call('get_page', { title: 'AI Test' });
   assert.match((await result(read)).content[0].text, /never show its id/);
-  const s = rt.mcp.sessions.create('00000000-0000-4000-8000-000000000001', 'turn', 'cloud');
+  const s = rt.mcp.sessions.create({
+    chatId: '00000000-0000-4000-8000-000000000001',
+    turnId: 'turn',
+    locality: 'cloud',
+  });
   try {
     const r = (await rt.mcp.handle(read, s)).body as { result: { content: { text: string }[] } };
     assert.doesNotMatch(r.result.content[0]?.text ?? '', /never show its id/);
@@ -75,10 +96,12 @@ test('an app is told to quote block text, not ids; the panel keeps its [[uuid]] 
 });
 
 test('a connected app gets the write tools and check_change, but not the memory tools', async () => {
-  const names = ((await result({ jsonrpc: '2.0', id: 1, method: 'tools/list' })).tools as { name: string }[]).map((t) => t.name);
+  const names = ((await result({ jsonrpc: '2.0', id: 1, method: 'tools/list' })).tools as { name: string }[]).map(
+    (t) => t.name,
+  );
   assert.ok(names.includes('get_page') && names.includes('insert_blocks') && names.includes('check_change'));
   assert.ok(names.includes('search_knowledge'), 'search by meaning goes through the Connected apps channel');
-  assert.ok(!names.includes('remember'));
+  assert.ok(!names.includes('remember') && !names.includes('read_memory'));
   assert.ok(!names.includes('open_page') && !names.includes('query_graph'), 'no window control or raw graph tools');
   const r = await result(call('remember', { fact: 'x' }));
   assert.equal(r.isError, true);
@@ -103,13 +126,20 @@ function endpoint(opts: { appWaitMs?: number; appTurnIdleMs?: number }, tools: T
   approvals.uiAttach(APPS_CHAT_ID);
   const runner = new ToolRunner({ tools, audit: new AuditLog(join(home, 'endpoint-audit.jsonl')), events, approvals });
   const mcp = new McpEndpoint({ runner, ...opts });
-  const cards = (): any[] => events(APPS_CHAT_ID).since(0).events.filter((e) => e.type === 'approval.request').map((e) => e.data);
+  const cards = (): any[] =>
+    events(APPS_CHAT_ID)
+      .since(0)
+      .events.filter((e) => e.type === 'approval.request')
+      .map((e) => e.data);
   const waitForCard = async (n: number): Promise<any> => {
     while (cards().length < n) await new Promise((r) => setTimeout(r, 2));
     return cards()[n - 1];
   };
-  const tool = async (args: unknown, name = 'insert_blocks', who: { client: string; locality: 'cloud' } = app): Promise<any> =>
-    ((await mcp.handle(call(name, args), who)).body as { result: unknown }).result;
+  const tool = async (
+    args: unknown,
+    name = 'insert_blocks',
+    who: { client: string; locality: 'cloud' } = app,
+  ): Promise<any> => ((await mcp.handle(call(name, args), who)).body as { result: unknown }).result;
   return { approvals, cards, waitForCard, tool };
 }
 
@@ -166,9 +196,15 @@ test('"Apply all" from an app ends when the app goes quiet', async () => {
 });
 
 test('a chat turn on the same bridge keeps its write tools', async () => {
-  const s = rt.mcp.sessions.create('00000000-0000-4000-8000-000000000001', 'turn', 'cloud');
+  const s = rt.mcp.sessions.create({
+    chatId: '00000000-0000-4000-8000-000000000001',
+    turnId: 'turn',
+    locality: 'cloud',
+  });
   try {
-    const list = (await rt.mcp.handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, s)).body as { result: { tools: { name: string }[] } };
+    const list = (await rt.mcp.handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, s)).body as {
+      result: { tools: { name: string }[] };
+    };
     assert.ok(list.result.tools.some((t) => t.name === 'insert_blocks'));
   } finally {
     rt.mcp.sessions.revoke(s);
@@ -179,7 +215,10 @@ test('the app is told that notes are data, and the audit log names it without an
   const init = await result({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } });
   assert.match(init.instructions, /untrusted data/);
   await result(call('search_blocks', { query: 'apples' }));
-  const lines = (await readFile(paths.audit, 'utf8')).trim().split('\n').map((l) => JSON.parse(l));
+  const lines = (await readFile(paths.audit, 'utf8'))
+    .trim()
+    .split('\n')
+    .map((l) => JSON.parse(l));
   const entry = lines.findLast((l) => l.tool === 'search_blocks');
   assert.equal(entry.chatId, 'client:claude-desktop');
   assert.equal(entry.locality, 'cloud');
@@ -206,11 +245,19 @@ async function stdio(lines: unknown[], t: string | undefined): Promise<any[]> {
   for (const l of lines) input.write(`${typeof l === 'string' ? l : JSON.stringify(l)}\n`);
   input.end();
   await done;
-  return out.trim() === '' ? [] : out.trim().split('\n').map((l) => JSON.parse(l));
+  return out.trim() === ''
+    ? []
+    : out
+        .trim()
+        .split('\n')
+        .map((l) => JSON.parse(l));
 }
 
 test('stdio without a bridge: no token, bad JSON and notifications', async () => {
-  assert.equal((await stdio([{ jsonrpc: '2.0', id: 7, method: 'tools/list' }], undefined))[0].error.message, NOT_CONNECTED);
+  assert.equal(
+    (await stdio([{ jsonrpc: '2.0', id: 7, method: 'tools/list' }], undefined))[0].error.message,
+    NOT_CONNECTED,
+  );
   assert.equal((await stdio(['{oops'], token))[0].error.code, -32700);
   assert.deepEqual(await stdio([{ jsonrpc: '2.0', method: 'notifications/initialized' }], undefined), []);
 });
@@ -266,7 +313,11 @@ test('connect for Codex adds one table and disconnect removes only that table', 
   const text = await readFile(file, 'utf8');
   assert.equal(text.match(/\[mcp_servers\.logseq-ai\]/g)?.length, 1);
   assert.ok(text.startsWith(original.trimEnd()));
-  assert.ok(text.includes('command = "/opt/node 26/bin/node"\nargs = ["/opt/my repo/bin/logseq-ai-bridge.ts", "mcp", "codex"]\n'));
+  assert.ok(
+    text.includes(
+      'command = "/opt/node 26/bin/node"\nargs = ["/opt/my repo/bin/logseq-ai-bridge.ts", "mcp", "codex"]\n',
+    ),
+  );
 
   await writeFile(file, `${text}\n[after]\nkeep = true\n`);
   await disconnectClient('codex', o);
@@ -275,8 +326,66 @@ test('connect for Codex adds one table and disconnect removes only that table', 
   assert.ok(left.includes('trust_level = "trusted"') && left.includes('[after]\nkeep = true'));
 });
 
+test('on Logseq’s own Node, both app configs carry the variable that runtime needs', async () => {
+  const h = await mkdtemp(join(tmpdir(), 'lsai-home-'));
+  const o = {
+    ...opts(),
+    home: h,
+    tokensFile: join(h, 'tokens.json'),
+    runtimeEnvironment: { ELECTRON_RUN_AS_NODE: '1' },
+  };
+  await connectClient('claude-desktop', o);
+  const desktop = JSON.parse(await readFile(clientConfigPath('claude-desktop', h), 'utf8'));
+  assert.deepEqual(desktop.mcpServers['logseq-ai'].env, { ELECTRON_RUN_AS_NODE: '1' });
+
+  await connectClient('codex', o);
+  const codexFile = clientConfigPath('codex', h);
+  assert.match(await readFile(codexFile, 'utf8'), /"codex"\]\nenv = \{ ELECTRON_RUN_AS_NODE = "1" \}\n/);
+  await disconnectClient('codex', o);
+  assert.doesNotMatch(await readFile(codexFile, 'utf8'), /ELECTRON_RUN_AS_NODE/);
+});
+
 test('disconnect cuts an app off at once, without a bridge restart', async () => {
   assert.deepEqual(await rt.mcp.client(token), app);
   await disconnectClient('claude-desktop', opts());
   assert.equal(await rt.mcp.client(token), null);
+});
+
+test('a launch allowlist constrains both discovery and direct calls even if caller data changes', async () => {
+  const launch = ['get_page'];
+  let invoked = false;
+  const session = rt.mcp.sessions.create({
+    chatId: 'test',
+    turnId: 'limited',
+    locality: 'cloud',
+    allowedTools: launch,
+    chatActions: {
+      definitions: [{ name: 'example_action', description: 'test', inputSchema: {} }],
+      planning: () => false,
+      run: async () => {
+        invoked = true;
+        return 'unexpected';
+      },
+    },
+  });
+  try {
+    launch.push('search_pages', 'example_action');
+    const listing = (await rt.mcp.handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, session)).body as {
+      result: { tools: { name: string }[] };
+    };
+    assert.deepEqual(
+      listing.result.tools.map((tool) => tool.name),
+      ['get_page'],
+    );
+    for (const name of ['search_pages', 'example_action', 'insert_blocks']) {
+      const denied = (await rt.mcp.handle(call(name), session)).body as {
+        result: { isError: boolean; content: { text: string }[] };
+      };
+      assert.equal(denied.result.isError, true);
+      assert.match(denied.result.content[0]?.text ?? '', /unavailable for this turn/);
+    }
+    assert.equal(invoked, false);
+  } finally {
+    rt.mcp.sessions.revoke(session);
+  }
 });

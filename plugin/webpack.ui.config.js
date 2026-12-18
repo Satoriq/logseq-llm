@@ -10,13 +10,17 @@ module.exports = () => ({
   devtool: 'source-map',
   output: {
     filename: 'ui-harness.js',
-    path: path.resolve(__dirname, 'build/ui'),
+    path: path.resolve(__dirname, 'node_modules/.cache/lsai-ui'),
     clean: true,
   },
   resolve: { extensions: ['.ts', '.js'] },
   module: {
     rules: [
-      { test: /\.ts$/, use: { loader: 'ts-loader', options: { configFile: 'tsconfig.ui.json', transpileOnly: true } }, exclude: /node_modules/ },
+      {
+        test: /\.ts$/,
+        use: { loader: 'ts-loader', options: { configFile: 'tsconfig.ui.json', transpileOnly: true } },
+        exclude: /node_modules/,
+      },
       { test: /\.(css|svg)$/, type: 'asset/source' },
     ],
   },

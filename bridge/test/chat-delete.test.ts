@@ -18,23 +18,40 @@ let sessions: string;
 before(async () => {
   // Claude Code's folder, in a place the test owns.
   process.env.CLAUDE_CONFIG_DIR = await mkdtemp(join(tmpdir(), 'lsai-home-'));
+  process.env.CODEX_HOME = join(process.env.CLAUDE_CONFIG_DIR, 'codex');
   w = await writeRuntime(await ollama.start());
-  sessions = join(process.env.CLAUDE_CONFIG_DIR, 'projects', (await realpath(w.paths.claudeCwd)).replace(/[^a-zA-Z0-9]/g, '-'));
+  sessions = join(
+    process.env.CLAUDE_CONFIG_DIR,
+    'projects',
+    (await realpath(w.paths.claudeCwd)).replace(/[^a-zA-Z0-9]/g, '-'),
+  );
   await mkdir(sessions, { recursive: true });
 });
 
 after(async () => {
   await rm(process.env.CLAUDE_CONFIG_DIR as string, { recursive: true, force: true });
   delete process.env.CLAUDE_CONFIG_DIR;
+  delete process.env.CODEX_HOME;
   await shutdown(w.rt.server);
   await ollama.stop();
 });
 
-const exists = (p: string): Promise<boolean> => access(p).then(() => true, () => false);
-const chatFiles = async (id: string): Promise<string[]> => (await readdir(w.paths.chats)).filter((f) => f.startsWith(id));
+const exists = (p: string): Promise<boolean> =>
+  access(p).then(
+    () => true,
+    () => false,
+  );
+const chatFiles = async (id: string): Promise<string[]> =>
+  (await readdir(w.paths.chats)).filter((f) => f.startsWith(id));
 const del = (id: string, token?: string) => w.api('POST', `/v1/chats/${id}/delete`, {}, token);
 const say = async (chatId: string, text: string): Promise<void> => {
-  const { done } = await w.rt.turns.start(chatId, { text, providerId: 'claude', model: 'sonnet', effort: 'auto', contextUuids: [] });
+  const { done } = await w.rt.turns.start(chatId, {
+    text,
+    providerId: 'claude',
+    model: 'sonnet',
+    effort: 'auto',
+    contextUuids: [],
+  });
   await done;
 };
 
@@ -97,7 +114,10 @@ test('deleting a chat leaves nothing of it on this Mac', async () => {
   for (const name of [`${id}.jsonl`, `${old}.jsonl`, id]) assert.equal(await exists(join(sessions, name)), false, name);
   for (const file of runFiles) assert.equal(await exists(file), false, file);
   assert.ok(!(await readFile(w.paths.audit, 'utf8')).includes(chat.id), 'the audit log keeps no trace of it');
-  assert.ok(!(await readFile(join(w.paths.logs, 'bridge.log'), 'utf8')).includes(chat.id), 'old launchd log lines are scrubbed too');
+  assert.ok(
+    !(await readFile(join(w.paths.logs, 'bridge.log'), 'utf8')).includes(chat.id),
+    'old launchd log lines are scrubbed too',
+  );
   assert.equal((await w.api('GET', `/v1/chats/${chat.id}`)).status, 404);
   assert.ok(!(await w.api('GET', '/v1/chats')).json.chats.some((c: { id: string }) => c.id === chat.id));
 });
@@ -123,7 +143,13 @@ test('a chat with a reply running is stopped first, and nothing comes back', asy
   const chat = await w.rt.store.create('busy');
   const seen: string[] = [];
   w.rt.turns.eventLog(chat.id).subscribe((e) => seen.push(e.type));
-  const { done } = await w.rt.turns.start(chat.id, { text: 'FAKE:hangtext', providerId: 'claude', model: 'sonnet', effort: 'auto', contextUuids: [] });
+  const { done } = await w.rt.turns.start(chat.id, {
+    text: 'FAKE:hangtext',
+    providerId: 'claude',
+    model: 'sonnet',
+    effort: 'auto',
+    contextUuids: [],
+  });
   for (let i = 0; i < 100 && !seen.includes('text.delta'); i++) await new Promise((r) => setTimeout(r, 20));
   assert.ok(seen.includes('text.delta'), 'it has part of a reply, which a stopping turn stores');
   assert.equal((await del(chat.id)).status, 200);
@@ -136,7 +162,17 @@ test('a chat with a reply running is stopped first, and nothing comes back', asy
 test('its @ai request and draft go too', async () => {
   const chat = await w.rt.store.create('job');
   const before_ = (await w.api('GET', '/v1/inbox')).json.jobs.length;
-  const job = { id: randomUUID(), block: randomUUID(), page: 'p', text: 'the private question', state: 'draft', chatId: chat.id, reply: 'the private answer', createdAt: 0, updatedAt: 0 };
+  const job = {
+    id: randomUUID(),
+    block: randomUUID(),
+    page: 'p',
+    text: 'the private question',
+    state: 'draft',
+    chatId: chat.id,
+    reply: 'the private answer',
+    createdAt: 0,
+    updatedAt: 0,
+  };
   const other = { ...job, id: randomUUID(), chatId: randomUUID(), text: 'another', reply: 'stays' };
   await writeFile(w.paths.jobs, JSON.stringify([job, other]));
   const fresh = await writeRuntime('http://127.0.0.1:9', w.paths.root);
@@ -151,7 +187,7 @@ test('its @ai request and draft go too', async () => {
   }
 });
 
-test('only the panel can delete, and the hidden chats can\'t be', async () => {
+test("only the panel can delete, and the hidden chats can't be", async () => {
   const chat = await w.rt.store.create('mine');
   assert.equal((await del(chat.id, 'x'.repeat(43))).status, 401);
   assert.ok(await w.rt.store.get(chat.id));
@@ -160,13 +196,13 @@ test('only the panel can delete, and the hidden chats can\'t be', async () => {
   assert.equal((await del(randomUUID())).status, 404);
 });
 
-test('deleting says which saved page stays, because that\'s a note of yours', async () => {
+test("deleting says which saved page stays, because that's a note of yours", async () => {
   const chat = await w.rt.store.create('saved');
   await w.rt.store.update(chat.id, { saved: { page: 'AI Chat 1', upTo: 2 } });
   assert.equal((await del(chat.id)).json.savedPage, 'AI Chat 1');
 });
 
-test('if a session can\'t be removed the chat stays, so you can try again', async () => {
+test("if a session can't be removed the chat stays, so you can try again", async () => {
   const chat = await w.rt.store.create('stuck');
   const home = process.env.CLAUDE_CONFIG_DIR as string;
   const blocked = join(home, 'blocked');

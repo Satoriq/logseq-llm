@@ -1,4 +1,19 @@
 import type { LogLevel } from './types.ts';
+import { ErrorDocument, diagnosticSummary, failureTimeline } from './error-document.ts';
+import type { TurnTrace } from '../../../../core/src/observability/turn-traces.ts';
+
+let documentLog: ErrorDocument | undefined;
+
+export function startErrorDocument(directory: string): ErrorDocument {
+  documentLog = new ErrorDocument(directory);
+  documentLog.record('INFO', 'Bridge started');
+  return documentLog;
+}
+
+export function recordFailedTurn(trace: TurnTrace): void {
+  const summary = failureTimeline(trace);
+  if (summary) documentLog?.record('ERROR', summary);
+}
 
 /**
  * Minimal stderr logger. Never pass note content, prompts, model output or tokens here:
@@ -13,7 +28,11 @@ function threshold(): number {
 }
 
 function emit(level: LogLevel, message: string, fields?: Record<string, unknown>): void {
+  if (level === 'warn' || level === 'error') {
+    documentLog?.record(level === 'warn' ? 'WARN' : 'ERROR', diagnosticSummary(message, fields));
+  }
   if (ORDER[level] < threshold()) return;
+
   const line = fields ? `${message} ${JSON.stringify(fields)}` : message;
   process.stderr.write(`${new Date().toISOString()} ${level.toUpperCase()} ${line}\n`);
 }

@@ -1,9 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { RIGHT_SIDEBAR_HEADER_SELECTOR, RIGHT_SIDEBAR_PAGE_SELECTOR, RIGHT_SIDEBAR_SELECTOR, RIGHT_SIDEBAR_TITLE_SELECTOR, rightSidebarPageCandidates } from '../src/app/right-sidebar-pages.ts';
+import {
+  RIGHT_SIDEBAR_HEADER_SELECTOR,
+  RIGHT_SIDEBAR_PAGE_SELECTOR,
+  RIGHT_SIDEBAR_SELECTOR,
+  RIGHT_SIDEBAR_TITLE_SELECTOR,
+  rightSidebarPageCandidates,
+} from '../src/app/right-sidebar-pages.ts';
 
 function sidebarItem(title: string, options: { collapsed?: boolean; expanded?: 'true' | 'false' } = {}): HTMLElement {
-  const toggle = { getAttribute: (name: string) => (name === 'aria-expanded' ? options.expanded ?? null : null) };
+  const toggle = { getAttribute: (name: string) => (name === 'aria-expanded' ? (options.expanded ?? null) : null) };
   const titleNode = { textContent: title };
   const header = {
     querySelector: (selector: string) => {

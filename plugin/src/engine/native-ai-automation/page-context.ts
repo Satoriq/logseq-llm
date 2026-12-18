@@ -1,5 +1,7 @@
 import type { PluginOllamaContextPassage } from '../ollama/types.ts';
 
+const MAX_INDENT_DEPTH = 20;
+
 /** One visible, already privacy-filtered and reference-redacted outline line. */
 export type PageContextLine = { uuid: string | null; depth: number; text: string };
 
@@ -8,22 +10,46 @@ export const PAGE_CONTEXT_MAX_CHARS = 6_000;
 const PASSAGE_MAX_CHARS = 1_500;
 const FIRST_RADIUS = 4;
 
-function render(line: PageContextLine): string {
-  return `${'  '.repeat(Math.max(0, Math.min(line.depth, 20)))}- ${line.text}`;
+function renderLine(line: PageContextLine): string {
+  return `${'  '.repeat(Math.max(0, Math.min(line.depth, MAX_INDENT_DEPTH)))}- ${line.text}`;
 }
 
 /** Indices of the request block's ancestors: each nearest earlier line with a smaller depth. */
 function ancestorIndices(lines: readonly PageContextLine[], requestIndex: number): Set<number> {
   const output = new Set<number>();
   if (requestIndex < 0) return output;
-  let depth = lines[requestIndex]!.depth;
+
+  let depth = lines[requestIndex]?.depth ?? 0;
+
   for (let index = requestIndex - 1; index >= 0 && depth > 0; index -= 1) {
-    if (lines[index]!.depth < depth) {
+    const lineDepth = lines[index]?.depth ?? depth;
+
+    if (lineDepth < depth) {
       output.add(index);
-      depth = lines[index]!.depth;
+      depth = lineDepth;
     }
   }
+
   return output;
+}
+
+/** The lines that fit, in outline order, and which ones they are. */
+function fillPassage(
+  candidates: readonly [index: number, line: PageContextLine][],
+  maxChars: number,
+): { text: string; taken: Set<number> } {
+  const taken = new Set<number>();
+  let text = '';
+
+  for (const [index, line] of candidates) {
+    const rendered = `${renderLine(line)}\n`;
+    if (text.length + rendered.length > maxChars) continue;
+
+    text += rendered;
+    taken.add(index);
+  }
+
+  return { text, taken };
 }
 
 /**
@@ -33,30 +59,36 @@ function ancestorIndices(lines: readonly PageContextLine[], requestIndex: number
  * first and what remains still reads as an outline. The request line itself
  * is left out (it is the question).
  */
-export function pageContextPassages(title: string, lines: readonly PageContextLine[], requestIndex: number, maxChars = PAGE_CONTEXT_MAX_CHARS): PluginOllamaContextPassage[] {
-  const candidates = lines.length - (requestIndex >= 0 && requestIndex < lines.length ? 1 : 0);
-  if (candidates <= 0 || maxChars <= 0) return [];
-  const center = requestIndex >= 0 ? requestIndex : 0;
+export function pageContextPassages(
+  title: string,
+  lines: readonly PageContextLine[],
+  requestIndex: number,
+): PluginOllamaContextPassage[] {
   const ancestors = ancestorIndices(lines, requestIndex);
-  const included = new Set<number>();
+  const center = Math.max(requestIndex, 0);
   const passages: PluginOllamaContextPassage[] = [];
-  let budget = maxChars;
-  for (let radius = FIRST_RADIUS; budget > 0 && included.size < candidates; radius *= 2) {
-    let text = '';
-    for (let index = 0; index < lines.length; index += 1) {
-      if (index === requestIndex || included.has(index)) continue;
-      const inRing = Math.abs(index - center) <= radius || (radius === FIRST_RADIUS && ancestors.has(index));
-      if (!inRing) continue;
-      const line = render(lines[index]!);
-      if (text.length + line.length + 1 > Math.min(budget, PASSAGE_MAX_CHARS)) continue;
-      text += `${line}\n`;
-      included.add(index);
-    }
+  let remaining = [...lines.entries()].filter(([index]) => index !== requestIndex);
+  let budget = PAGE_CONTEXT_MAX_CHARS;
+
+  for (let radius = FIRST_RADIUS; budget > 0 && remaining.length > 0; radius *= 2) {
+    const isFirst = radius === FIRST_RADIUS;
+    const isInRing = (index: number): boolean =>
+      Math.abs(index - center) <= radius || (isFirst && ancestors.has(index));
+    const { text, taken } = fillPassage(
+      remaining.filter(([index]) => isInRing(index)),
+      Math.min(budget, PASSAGE_MAX_CHARS),
+    );
+    remaining = remaining.filter(([index]) => !taken.has(index));
+
     if (text !== '') {
-      passages.push({ label: passages.length === 0 ? `Page "${title}", around the @ai note` : `Page "${title}", further away`, text: text.trimEnd() });
+      const place = passages.length === 0 ? 'around the @ai note' : 'further away';
+      passages.push({ label: `Page "${title}", ${place}`, text: text.trimEnd() });
       budget -= text.length;
     }
+
+    // Everything is in reach now; what is left is too long to fit.
     if (radius > lines.length * 2) break;
   }
+
   return passages;
 }

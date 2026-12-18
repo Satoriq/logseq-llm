@@ -1,5 +1,5 @@
 /** Parses untrusted JSON without making callers repeat try/catch boilerplate. */
-export function parseJson(text: string): unknown | null {
+export function parseJson(text: string): unknown {
   try {
     return JSON.parse(text);
   } catch {

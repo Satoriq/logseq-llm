@@ -7,6 +7,7 @@ export type EngineChatRole = 'user' | 'assistant';
 
 /** Durable metadata recovered from the first record in one chat's JSONL journal. */
 export type EngineChatMetadata = {
+  instructions?: string;
   version: typeof ENGINE_CHAT_JOURNAL_VERSION;
   id: string;
   title: string;

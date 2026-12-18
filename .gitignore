@@ -10,3 +10,19 @@ plugin/playwright-report/
 
 voice/.build/
 voice/build/
+
+# Local MCP client credentials
+mcp-clients.json
+
+# Local Claude Code settings
+.claude/settings.local.json
+
+# Secrets
+.env
+.env.*
+*.pem
+*.key
+
+# Tool output
+*.tsbuildinfo
+*.ses

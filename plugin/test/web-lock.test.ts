@@ -15,7 +15,10 @@ class FakeWebLocks implements WebLockManagerLike {
     const completed = new Promise<void>((resolve) => {
       release = resolve;
     });
-    this.#tails.set(name, previous.then(() => completed));
+    this.#tails.set(
+      name,
+      previous.then(() => completed),
+    );
     await previous;
     try {
       return await callback();

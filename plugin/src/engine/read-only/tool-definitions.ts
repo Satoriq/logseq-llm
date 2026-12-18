@@ -1,11 +1,16 @@
+import { objectInput } from '../../../../core/src/tools/input-schema.ts';
 import { ToolInputError } from '../tool-runner/index.ts';
 import type { ToolContext, ToolDef, ToolOutput } from '../tool-runner/index.ts';
 import type { GNode } from '../../../../core/src/graph/graph-entities.ts';
 import { PluginEngineReadToolError } from './errors.ts';
 import type { PluginEngineGetPageInput, PluginEngineReadOnlyToolPort, PluginEngineSearchPagesInput } from './types.ts';
+import { MAX_QUOTED_TEXT_CHARS } from '../../../../core/src/shared/text-limits.ts';
+import { displayText } from '../../../../core/src/shared/text-format.ts';
+
+const CONTROL_CHARACTER_RUN = /(?:(?![\u0080-\u009F])\p{Cc})+/gu;
 
 function labelText(value: unknown): string {
-  return String(value ?? '').replace(/[\r\n\u0000-\u001F\u007F]+/gu, ' ').trim().slice(0, 40);
+  return displayText(value).replace(CONTROL_CHARACTER_RUN, ' ').trim().slice(0, MAX_QUOTED_TEXT_CHARS);
 }
 
 function onlyArguments(argumentsRecord: Record<string, unknown>, allowed: readonly string[]): void {
@@ -19,6 +24,7 @@ async function readOutput(operation: () => Promise<ToolOutput>): Promise<ToolOut
     return await operation();
   } catch (error) {
     if (error instanceof PluginEngineReadToolError) throw new ToolInputError(error.message);
+
     throw error;
   }
 }
@@ -30,61 +36,61 @@ async function readOutput(operation: () => Promise<ToolOutput>): Promise<ToolOut
  */
 export type PluginEngineAppendRefFactory = (chatId: string, turnId: string, node: GNode) => string;
 
-export function pluginEngineReadOnlyToolDefinitions(tools: PluginEngineReadOnlyToolPort, appendRef?: PluginEngineAppendRefFactory): ToolDef[] {
+function searchPagesDefinition(tools: PluginEngineReadOnlyToolPort): ToolDef {
+  return {
+    name: 'search_pages',
+    kind: 'read',
+    description:
+      'Search titles of privacy-visible pages. This beta read does not include properties, tags, assets, or internal IDs.',
+    inputSchema: objectInput(
+      {
+        query: { type: 'string', description: 'Text to search page titles for' },
+        limit: { type: 'integer', minimum: 1, maximum: 50, description: 'Maximum results (default 20)' },
+      },
+      ['query'],
+    ),
+    label: (argumentsRecord) => `searching pages "${labelText(argumentsRecord.query)}"`,
+    run: async (argumentsRecord, context: ToolContext): Promise<ToolOutput> => {
+      onlyArguments(argumentsRecord, ['query', 'limit']);
+      // The port validates every field itself.
+      const input = argumentsRecord as PluginEngineSearchPagesInput;
+      return readOutput(() => tools.searchPages(input, { locality: context.locality }));
+    },
+  };
+}
+
+function getPageDefinition(tools: PluginEngineReadOnlyToolPort, appendRef?: PluginEngineAppendRefFactory): ToolDef {
+  return {
+    name: 'get_page',
+    kind: 'read',
+    description:
+      'Read a privacy-visible page outline. This beta read does not include properties, tags, assets, or internal IDs.',
+    inputSchema: objectInput(
+      {
+        title: { type: 'string', description: 'Exact page title (case-insensitive)' },
+        depth: { type: 'integer', minimum: 1, maximum: 20, description: 'Outline depth (default 10)' },
+      },
+      ['title'],
+    ),
+    label: (argumentsRecord) => `reading page "${labelText(argumentsRecord.title)}"`,
+    run: async (argumentsRecord, context: ToolContext): Promise<ToolOutput> => {
+      onlyArguments(argumentsRecord, ['title', 'depth']);
+      const { locality, chatId, turnId } = context;
+      const handles =
+        appendRef && chatId && turnId ? { appendRef: (node: GNode) => appendRef(chatId, turnId, node) } : {};
+      const input = argumentsRecord as PluginEngineGetPageInput;
+      return readOutput(() => tools.getPage(input, { locality, ...handles }));
+    },
+  };
+}
+
+export function pluginEngineReadOnlyToolDefinitions(
+  tools: PluginEngineReadOnlyToolPort,
+  appendRef?: PluginEngineAppendRefFactory,
+): ToolDef[] {
   if (!tools || typeof tools.getPage !== 'function' || typeof tools.searchPages !== 'function') {
     throw new Error('plugin-engine read tool definitions require the bounded read-only port');
   }
-  return [
-    {
-      name: 'search_pages',
-      kind: 'read',
-      description: 'Search titles of privacy-visible pages. This beta read does not include properties, tags, assets, or internal IDs.',
-      inputSchema: {
-        type: 'object',
-        properties: {
-          query: { type: 'string', description: 'Text to search page titles for' },
-          limit: { type: 'integer', minimum: 1, maximum: 50, description: 'Maximum results (default 20)' },
-        },
-        required: ['query'],
-        additionalProperties: false,
-      },
-      label: (argumentsRecord) => `searching pages "${labelText(argumentsRecord.query)}"`,
-      run: async (argumentsRecord, context: ToolContext): Promise<ToolOutput> => {
-        onlyArguments(argumentsRecord, ['query', 'limit']);
-        return readOutput(() =>
-          tools.searchPages(
-            { query: argumentsRecord.query as PluginEngineSearchPagesInput['query'], ...(Object.hasOwn(argumentsRecord, 'limit') ? { limit: argumentsRecord.limit as PluginEngineSearchPagesInput['limit'] } : {}) },
-            { locality: context.locality },
-          ),
-        );
-      },
-    },
-    {
-      name: 'get_page',
-      kind: 'read',
-      description: 'Read a privacy-visible page outline. This beta read does not include properties, tags, assets, or internal IDs.',
-      inputSchema: {
-        type: 'object',
-        properties: {
-          title: { type: 'string', description: 'Exact page title (case-insensitive)' },
-          depth: { type: 'integer', minimum: 1, maximum: 20, description: 'Outline depth (default 10)' },
-        },
-        required: ['title'],
-        additionalProperties: false,
-      },
-      label: (argumentsRecord) => `reading page "${labelText(argumentsRecord.title)}"`,
-      run: async (argumentsRecord, context: ToolContext): Promise<ToolOutput> => {
-        onlyArguments(argumentsRecord, ['title', 'depth']);
-        return readOutput(() =>
-          tools.getPage(
-            { title: argumentsRecord.title as PluginEngineGetPageInput['title'], ...(Object.hasOwn(argumentsRecord, 'depth') ? { depth: argumentsRecord.depth as PluginEngineGetPageInput['depth'] } : {}) },
-            {
-              locality: context.locality,
-              ...(appendRef && context.chatId && context.turnId ? { appendRef: (node) => appendRef(context.chatId as string, context.turnId as string, node) } : {}),
-            },
-          ),
-        );
-      },
-    },
-  ];
+
+  return [searchPagesDefinition(tools), getPageDefinition(tools, appendRef)];
 }

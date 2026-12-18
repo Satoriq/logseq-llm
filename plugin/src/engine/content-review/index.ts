@@ -19,4 +19,11 @@ export {
 } from '../../../../core/src/policy/banned-words.ts';
 export type { BannedTerm, TextUnit } from '../../../../core/src/policy/banned-words.ts';
 export { ContentReview, ReviewAbortedError } from '../../../../core/src/approvals/content-review.ts';
-export type { ContentReviewOptions, RememberedChoice, ReviewedPieces, ReviewedText, ReviewPiece, ReviewPlace } from '../../../../core/src/approvals/content-review.ts';
+export type {
+  ContentReviewOptions,
+  RememberedChoice,
+  ReviewedPieces,
+  ReviewedText,
+  ReviewPiece,
+  ReviewPlace,
+} from '../../../../core/src/approvals/content-review.ts';

@@ -29,7 +29,11 @@ test('plugin engine shares the privacy-filtered memory parser and prompt framing
     title: 'AI Memory',
     read: async (locality) => {
       reads += 1;
-      return { text: locality === 'cloud' ? 'No page named "AI Memory".' : '- Local fact  [id:u3]', sentUuids: [], hiddenCount: 0 };
+      return {
+        text: locality === 'cloud' ? 'No page named "AI Memory".' : '- Local fact  [id:u3]',
+        sentUuids: [],
+        hiddenCount: 0,
+      };
     },
   });
   assert.equal((await page.view('cloud')).state, 'missing');
@@ -42,7 +46,9 @@ test('plugin engine shares the privacy-filtered memory parser and prompt framing
 
 test('plugin engine memory output remains bounded and turns reader failures into an unavailable view', async () => {
   const long = parseMemoryToolOutput({
-    text: Array.from({ length: 1000 }, (_, index) => `- fact number ${index} with some words  [id:${index}]`).join('\n'),
+    text: Array.from({ length: 1000 }, (_, index) => `- fact number ${index} with some words  [id:${index}]`).join(
+      '\n',
+    ),
     sentUuids: [],
     hiddenCount: 0,
   });

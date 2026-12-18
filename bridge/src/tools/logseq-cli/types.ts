@@ -1,3 +1,4 @@
+import type { WorkLimits } from '../../../../core/src/contracts/work-limits.ts';
 export type CliValue = string | number | boolean;
 
 export type CliRequest = {
@@ -14,6 +15,7 @@ export type CliRequest = {
 export type CliResult = {
   ok: boolean;
   exitCode: number;
+  processError?: 'ENOENT' | 'EACCES' | 'EPERM' | 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' | 'process-error';
   /** Parsed JSON stdout when it parsed, else null. */
   json: unknown;
   stdout: string;
@@ -22,6 +24,7 @@ export type CliResult = {
 };
 
 export type LogseqCliOptions = {
+  limits?: () => Promise<WorkLimits>;
   bin: string;
   writeGraphs: readonly string[];
   timeoutMs: number;

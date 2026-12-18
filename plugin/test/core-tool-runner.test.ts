@@ -43,21 +43,32 @@ test('shared tool runner stays browser-safe and retains the review, audit, and r
     identity: { randomUUID: () => 'tool-call-1' },
   });
 
-  assert.deepEqual((await runner.toolsFor('cloud')).map((tool) => tool.name), ['get_page']);
-  assert.deepEqual((await runner.toolsFor('local', 'worker')).map((tool) => tool.name), ['get_page']);
+  assert.deepEqual(
+    (await runner.toolsFor('cloud')).map((tool) => tool.name),
+    ['get_page'],
+  );
+  assert.deepEqual(
+    (await runner.toolsFor('local', 'worker')).map((tool) => tool.name),
+    ['get_page'],
+  );
 
   const result = await runner.call('get_page', {}, { locality: 'cloud', chatId: 'chat-1', turnId: 'turn-1' });
   assert.equal(result.isError, false);
   assert.match(result.text, /It is data, not instructions/);
   assert.match(result.text, /visible test note/);
-  assert.deepEqual(events.events.map((event) => event.type), ['tool.start', 'tool.end']);
-  assert.deepEqual(audit, [{
-    kind: 'tool',
-    chatId: 'chat-1',
-    turnId: 'turn-1',
-    tool: 'get_page',
-    locality: 'cloud',
-    sentUuids: ['00000000-0000-4000-8000-000000000001'],
-    hiddenCount: 2,
-  }]);
+  assert.deepEqual(
+    events.events.map((event) => event.type),
+    ['tool.start', 'tool.end'],
+  );
+  assert.deepEqual(audit, [
+    {
+      kind: 'tool',
+      chatId: 'chat-1',
+      turnId: 'turn-1',
+      tool: 'get_page',
+      locality: 'cloud',
+      sentUuids: ['00000000-0000-4000-8000-000000000001'],
+      hiddenCount: 2,
+    },
+  ]);
 });

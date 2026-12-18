@@ -31,7 +31,12 @@ function status(auth: string | undefined, extra: Record<string, string> = {}): P
         port,
         method: 'POST',
         path: '/mcp',
-        headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(text), ...(auth ? { authorization: `Bearer ${auth}` } : {}), ...extra },
+        headers: {
+          'content-type': 'application/json',
+          'content-length': Buffer.byteLength(text),
+          ...(auth ? { authorization: `Bearer ${auth}` } : {}),
+          ...extra,
+        },
       },
       (res) => {
         res.resume();
@@ -52,7 +57,12 @@ async function stdio(lines: unknown[], o: { port: number; token: string }): Prom
   for (const l of lines) input.write(`${JSON.stringify(l)}\n`);
   input.end();
   await done;
-  return out.trim() === '' ? [] : out.trim().split('\n').map((l) => JSON.parse(l));
+  return out.trim() === ''
+    ? []
+    : out
+        .trim()
+        .split('\n')
+        .map((l) => JSON.parse(l));
 }
 
 test('/mcp accepts a connected app, and refuses wrong tokens and browser pages', async () => {
@@ -77,11 +87,14 @@ test('stdio: requests are relayed one line each, and notifications get no answer
 
 test('the apps chat stays out of the chat list', async () => {
   const body = await new Promise<string>((resolve, reject) => {
-    const req = request({ host: '127.0.0.1', port, path: '/v1/chats', headers: { authorization: `Bearer ${tokens.plugin}` } }, (res) => {
-      let out = '';
-      res.on('data', (c) => (out += c));
-      res.on('end', () => resolve(out));
-    });
+    const req = request(
+      { host: '127.0.0.1', port, path: '/v1/chats', headers: { authorization: `Bearer ${tokens.plugin}` } },
+      (res) => {
+        let out = '';
+        res.on('data', (c) => (out += c));
+        res.on('end', () => resolve(out));
+      },
+    );
     req.on('error', reject);
     req.end();
   });

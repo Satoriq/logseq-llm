@@ -1,0 +1,139 @@
+/* Running work is a contained receipt, not a neon alert. */
+#lsai-panel .lsai-run {
+  gap: 0;
+  overflow: hidden;
+  background: var(--lsai-bg2);
+  border: 1px solid var(--lsai-border);
+  border-radius: var(--lsai-radius-12);
+  box-shadow: var(--lsai-shadow-card);
+  transition:
+    border-color 0.14s var(--lsai-ease),
+    background-color 0.14s var(--lsai-ease);
+}
+#lsai-panel .lsai-run-working,
+#lsai-panel .lsai-run-completed,
+#lsai-panel .lsai-run-stopped {
+  background: var(--lsai-bg2);
+  border-color: var(--lsai-border);
+}
+#lsai-panel .lsai-run-review {
+  background: var(--lsai-review-bg);
+  border-color: color-mix(in srgb, var(--lsai-warn) 43%, var(--lsai-border));
+  box-shadow: none;
+}
+#lsai-panel .lsai-run-failed {
+  border-color: color-mix(in srgb, var(--lsai-bad) 48%, var(--lsai-border));
+}
+#lsai-panel .lsai-run-head {
+  min-height: 42px;
+  padding: var(--lsai-space-8) var(--lsai-space-12);
+  color: var(--lsai-fg);
+  font-size: 12.5px;
+}
+#lsai-panel .lsai-run-head:hover {
+  background: color-mix(in srgb, var(--lsai-bg3) 58%, transparent);
+}
+#lsai-panel .lsai-run-marker {
+  width: 3px;
+  height: 15px;
+  border: 0;
+  border-radius: var(--lsai-radius-1);
+  background: var(--lsai-dot);
+  box-shadow: none;
+}
+#lsai-panel .lsai-run-working .lsai-run-marker {
+  background: var(--lsai-dot);
+  animation: none;
+}
+#lsai-panel .lsai-run-review .lsai-run-marker {
+  background: var(--lsai-warn);
+  box-shadow: none;
+}
+#lsai-panel .lsai-run-completed .lsai-run-marker {
+  background: var(--lsai-good);
+  border-color: transparent;
+  box-shadow: none;
+}
+#lsai-panel .lsai-run-failed .lsai-run-marker {
+  background: var(--lsai-bad);
+  border-color: transparent;
+  box-shadow: none;
+}
+#lsai-panel .lsai-run-stopped .lsai-run-marker {
+  background: var(--lsai-fg2);
+  border-color: transparent;
+}
+#lsai-panel .lsai-run-state {
+  font-weight: 680;
+}
+#lsai-panel .lsai-run-summary,
+#lsai-panel .lsai-run-count {
+  color: var(--lsai-fg2);
+  font-size: var(--lsai-font-12);
+}
+#lsai-panel .lsai-run-trace {
+  padding: 0 var(--lsai-space-12) var(--lsai-space-10) var(--lsai-space-27);
+  border-top-color: color-mix(in srgb, var(--lsai-border) 82%, transparent);
+}
+/* The actions label is a peer of the changes label; only its rows stay indented. */
+#lsai-panel .lsai-run-trace .lsai-steps-head {
+  margin-left: -17px;
+}
+#lsai-panel .lsai-thinking {
+  max-height: 112px;
+  margin-top: var(--lsai-space-8);
+  padding: var(--lsai-space-7) var(--lsai-space-9);
+  background: var(--lsai-code);
+  border: 1px solid color-mix(in srgb, var(--lsai-border) 82%, transparent);
+  border-radius: var(--lsai-radius-8);
+}
+#lsai-panel .lsai-thinking-head {
+  color: var(--lsai-fg2);
+  background: var(--lsai-code);
+  font-size: 10.5px;
+}
+#lsai-panel .lsai-thinking-dot {
+  width: 3px;
+  height: 11px;
+  border-radius: var(--lsai-radius-1);
+  background: var(--lsai-dot);
+  box-shadow: none;
+}
+#lsai-panel .lsai-run-working .lsai-thinking-row:last-child .lsai-thinking-dot {
+  animation: none;
+}
+#lsai-panel .lsai-thinking-row {
+  gap: var(--lsai-space-8);
+  color: var(--lsai-fg2);
+  font-size: var(--lsai-font-12);
+}
+#lsai-panel .lsai-step {
+  min-height: 27px;
+  padding: var(--lsai-space-4) 0 var(--lsai-space-4) var(--lsai-space-13);
+  font-size: 12.5px;
+}
+#lsai-panel .lsai-step::before {
+  left: 0;
+  top: 9px;
+  width: 3px;
+  height: 12px;
+  border-radius: var(--lsai-radius-1);
+  background: var(--lsai-dot);
+  box-shadow: none;
+}
+#lsai-panel .lsai-step.lsai-running::before {
+  background: var(--lsai-dot);
+  animation: none;
+}
+#lsai-panel .lsai-step.lsai-ok::before {
+  background: var(--lsai-good);
+}
+#lsai-panel .lsai-step.lsai-fail::before {
+  background: var(--lsai-bad);
+}
+#lsai-panel .lsai-step-verb {
+  font-weight: 680;
+}
+#lsai-panel .lsai-step-text {
+  color: var(--lsai-fg2);
+}

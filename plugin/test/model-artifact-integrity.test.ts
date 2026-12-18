@@ -39,7 +39,8 @@ test('artifact verification rejects an unapproved size or digest', async () => {
     /exceeds its approved byte length/,
   );
   await assert.rejects(
-    () => verifyLocalModelArtifact({ path: 'model.onnx', byteLength: 3, sha256: 'a'.repeat(64) }, [encoder.encode('abc')]),
+    () =>
+      verifyLocalModelArtifact({ path: 'model.onnx', byteLength: 3, sha256: 'a'.repeat(64) }, [encoder.encode('abc')]),
     /SHA-256/,
   );
 });

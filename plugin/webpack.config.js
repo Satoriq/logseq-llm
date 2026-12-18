@@ -27,7 +27,11 @@ module.exports = (_env, argv) => ({
     rules: [
       { test: /\.ts$/, use: { loader: 'ts-loader', options: { transpileOnly: true } }, exclude: /node_modules/ },
       { test: /\.(css|svg)$/, type: 'asset/source' },
-      { test: /ort-wasm-simd-threaded(?:\.asyncify)?\.(?:wasm|mjs)$/, type: 'asset/resource', generator: { filename: 'assets/[name][ext]' } },
+      {
+        test: /ort-wasm-simd-threaded(?:\.asyncify)?\.(?:wasm|mjs)$/,
+        type: 'asset/resource',
+        generator: { filename: 'assets/[name][ext]' },
+      },
     ],
   },
   performance: { hints: false },

@@ -58,7 +58,7 @@ export type DataPaths = {
   logs: string;
   run: string;
   claudeCwd: string;
-  /** Empty working directory for ephemeral Codex turns. */
+  /** Empty working directory for Codex turns. It also marks which saved Codex sessions are the bridge's. */
   codexCwd: string;
   doctor: string;
   /** Your own instructions for the AI (edited in the panel). */

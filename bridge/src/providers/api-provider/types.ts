@@ -24,6 +24,7 @@ export type ApiPreset = {
 };
 
 export type ApiProviderOptions = {
+  catalogTimeout?: () => Promise<number | undefined>;
   preset: ApiPreset;
   secrets: Secrets;
   runner: ToolRunner;

@@ -15,5 +15,5 @@
     "noImplicitOverride": true,
     "skipLibCheck": true
   },
-  "include": ["bin/**/*.ts", "src/**/*.ts", "test/**/*.ts"]
+  "include": ["bin/**/*.ts", "scripts/find-model-programs.ts", "src/**/*.ts", "test/**/*.ts"]
 }

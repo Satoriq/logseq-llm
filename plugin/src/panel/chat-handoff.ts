@@ -9,6 +9,9 @@ export type HandOffMessage = { role: 'user' | 'assistant'; text: string };
  */
 export function handOffMessages(state: Pick<ChatState, 'messages'>): HandOffMessage[] {
   return state.messages
-    .map((message) => ({ role: message.role, text: message.parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n\n') }))
+    .map((message) => ({
+      role: message.role,
+      text: message.parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n\n'),
+    }))
     .filter((message) => message.text.trim() !== '');
 }

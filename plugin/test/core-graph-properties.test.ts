@@ -19,9 +19,26 @@ function property(overrides: Partial<PropertyInfo> = {}): PropertyInfo {
 
 test('plugin engine shares browser-safe property semantics without a graph caller', () => {
   const user = property();
-  const priority = property({ id: 2, ident: 'logseq.property/priority', title: 'Priority', builtIn: true, type: 'default', choices: [{ id: 3, title: 'High' }] });
-  const unknownBuiltIn = property({ id: 4, ident: 'logseq.property/created-at', title: 'Created at', builtIn: true, type: 'datetime' });
-  const properties = new Map([[user.ident, user], [priority.ident, priority], [unknownBuiltIn.ident, unknownBuiltIn]]);
+  const priority = property({
+    id: 2,
+    ident: 'logseq.property/priority',
+    title: 'Priority',
+    builtIn: true,
+    type: 'default',
+    choices: [{ id: 3, title: 'High' }],
+  });
+  const unknownBuiltIn = property({
+    id: 4,
+    ident: 'logseq.property/created-at',
+    title: 'Created at',
+    builtIn: true,
+    type: 'datetime',
+  });
+  const properties = new Map([
+    [user.ident, user],
+    [priority.ident, priority],
+    [unknownBuiltIn.ident, unknownBuiltIn],
+  ]);
 
   assert.equal(canSet(user), true);
   assert.equal(canSet(priority), true);
@@ -38,5 +55,15 @@ test('plugin engine shares browser-safe property semantics without a graph calle
 test('shared property resolver keeps ambiguous user titles fail-closed', () => {
   const first = property({ ident: 'user.property/project-a' });
   const second = property({ id: 2, ident: 'user.property/project-b' });
-  assert.throws(() => resolveProperty(new Map([[first.ident, first], [second.ident, second]]), 'Project'), ToolInputError);
+  assert.throws(
+    () =>
+      resolveProperty(
+        new Map([
+          [first.ident, first],
+          [second.ident, second],
+        ]),
+        'Project',
+      ),
+    ToolInputError,
+  );
 });

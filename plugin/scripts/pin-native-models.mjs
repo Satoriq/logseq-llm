@@ -21,11 +21,23 @@ const check = process.argv.includes('--check');
 const runtimeSource = readFileSync(join(plugin, 'src/engine/gpu/native-huggingface-runtime.ts'), 'utf8');
 const embedding = /NATIVE_RAG_EMBEDDING_MODEL = \{\s*id: '([^']+)',\s*revision: '([^']+)'/u.exec(runtimeSource);
 if (!embedding) throw new Error('could not read the embedding model from native-huggingface-runtime.ts');
-const chatModels = [...runtimeSource.matchAll(/\{\s*id: '([^']+)',\s*label: '[^']*',\s*revision: '([^']+)',\s*loader: '(qwen3_5|text-generation)'/gu)].map((match) => ({ id: match[1], revision: match[2], loader: match[3] }));
+const chatModels = [
+  ...runtimeSource.matchAll(
+    /\{\s*id: '([^']+)',\s*label: '[^']*',\s*revision: '([^']+)',\s*loader: '(qwen3_5|text-generation)'/gu,
+  ),
+].map((match) => ({ id: match[1], revision: match[2], loader: match[3] }));
 if (chatModels.length === 0) throw new Error('could not read the chat models from native-huggingface-runtime.ts');
 
 /** Files transformers.js 4.3.2 requests for these loaders (checked in its bundle). */
-const CONFIG_FILES = new Set(['config.json', 'generation_config.json', 'tokenizer.json', 'tokenizer_config.json', 'chat_template.jinja', 'preprocessor_config.json', 'processor_config.json']);
+const CONFIG_FILES = new Set([
+  'config.json',
+  'generation_config.json',
+  'tokenizer.json',
+  'tokenizer_config.json',
+  'chat_template.jinja',
+  'preprocessor_config.json',
+  'processor_config.json',
+]);
 const ONNX_STEMS = {
   embedding: ['onnx/model_q4f16.onnx'],
   'text-generation': ['onnx/model_q4f16.onnx'],
@@ -43,24 +55,28 @@ async function sha256Of(url, expectedSize) {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
   const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.byteLength !== expectedSize) throw new Error(`${url}: ${bytes.byteLength} bytes, the API listed ${expectedSize}`);
+  if (bytes.byteLength !== expectedSize)
+    throw new Error(`${url}: ${bytes.byteLength} bytes, the API listed ${expectedSize}`);
   return createHash('sha256').update(bytes).digest('hex');
 }
 
 const manifests = [];
 for (const model of models) {
   const info = await json(`https://huggingface.co/api/models/${model.id}/revision/${model.revision}?blobs=true`);
-  if (!/^[0-9a-f]{40}$/u.test(info.sha ?? '') || !info.sha.startsWith(model.revision)) throw new Error(`${model.id}: revision ${model.revision} resolved to ${info.sha}`);
+  if (!/^[0-9a-f]{40}$/u.test(info.sha ?? '') || !info.sha.startsWith(model.revision))
+    throw new Error(`${model.id}: revision ${model.revision} resolved to ${info.sha}`);
   const stems = ONNX_STEMS[model.loader];
   const files = [];
   for (const file of info.siblings ?? []) {
     const path = file.rfilename;
     const wanted = CONFIG_FILES.has(path) || stems.some((stem) => path === stem || path.startsWith(`${stem}_data`));
     if (!wanted) continue;
-    const sha256 = file.lfs?.sha256 ?? (await sha256Of(`https://huggingface.co/${model.id}/resolve/${info.sha}/${path}`, file.size));
+    const sha256 =
+      file.lfs?.sha256 ?? (await sha256Of(`https://huggingface.co/${model.id}/resolve/${info.sha}/${path}`, file.size));
     files.push({ path, size: file.size, sha256 });
   }
-  if (!stems.every((stem) => files.some((file) => file.path === stem))) throw new Error(`${model.id}: a required ONNX file is missing at ${info.sha}`);
+  if (!stems.every((stem) => files.some((file) => file.path === stem)))
+    throw new Error(`${model.id}: a required ONNX file is missing at ${info.sha}`);
   manifests.push({ id: model.id, revision: model.revision, commit: info.sha, files });
   console.log(`${model.id} ${info.sha.slice(0, 12)}: ${files.length} files`);
 }
@@ -85,7 +101,10 @@ const lines = [
     `    revision: ${JSON.stringify(manifest.revision)},`,
     `    commit: ${JSON.stringify(manifest.commit)},`,
     '    files: [',
-    ...manifest.files.map((file) => `      { path: ${JSON.stringify(file.path)}, size: ${file.size}, sha256: ${JSON.stringify(file.sha256)} },`),
+    ...manifest.files.map(
+      (file) =>
+        `      { path: ${JSON.stringify(file.path)}, size: ${file.size}, sha256: ${JSON.stringify(file.sha256)} },`,
+    ),
     '    ],',
     '  },',
   ]),
@@ -105,7 +124,10 @@ const output = lines.join('\n');
 
 if (check) {
   // Compare the pinned data only (comments may differ between generations).
-  const pinned = (text) => [...text.matchAll(/(?:id|revision|commit): "[^"]+"|\{ path: "[^"]+", size: \d+, sha256: "[0-9a-f]{64}" \}/gu)].map((match) => match[0]).join('\n');
+  const pinned = (text) =>
+    [...text.matchAll(/(?:id|revision|commit): "[^"]+"|\{ path: "[^"]+", size: \d+, sha256: "[0-9a-f]{64}" \}/gu)]
+      .map((match) => match[0])
+      .join('\n');
   if (pinned(readFileSync(target, 'utf8')) !== pinned(output)) {
     console.error('The committed manifest differs from Hugging Face at the pinned revisions.');
     process.exit(1);

@@ -1,26 +1,28 @@
-export type AutoApprove = { writes: boolean; edits: boolean; deletes: boolean };
+import type { AutoApprove } from '../../../../core/src/contracts/bridge-settings.ts';
 
-/** Deliberately powerful graph reads. Kept per graph, disabled unless the user opts in. */
-export type AdvancedGraphTools = { enabled: boolean; localOnly: boolean };
-
-/** Claude Code's own sandbox settings, by their names there. */
-export type SandboxChoice = { enabled: boolean; failIfUnavailable: boolean; allowUnsandboxedCommands: boolean; autoAllowBashIfSandboxed: boolean };
-
-/** A provider and one of its models: who a local model may ask, or answers @ai. */
-export type ModelChoice = { provider: string; model: string };
+export type {
+  AdvancedGraphTools,
+  AutoApprove,
+  ModelChoice,
+  SandboxChoice,
+} from '../../../../core/src/contracts/bridge-settings.ts';
 
 export type StoredSettings = {
   autoApprove?: unknown;
   advancedGraphTools?: unknown;
   bannedWords?: unknown;
+  workLimits?: unknown;
   apiTimeoutMinutes?: unknown;
   consult?: unknown;
   worker?: unknown;
   workerAuto?: unknown;
+  aiTagEnabled?: unknown;
   workerWeb?: unknown;
   sandbox?: unknown;
+  claudeSource?: unknown;
   codexSource?: unknown;
   memoryWords?: unknown;
+  memoryAuto?: unknown;
 };
 
 export type SettingsOptions = {

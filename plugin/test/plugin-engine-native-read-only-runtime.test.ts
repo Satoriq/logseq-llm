@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { PROPERTIES_QUERY } from '../../core/src/graph/graph-query.ts';
 import { createPluginEngineUserInstructionsStore } from '../src/engine/instructions-store/index.ts';
-import type { PluginOllamaChatRequest, PluginOllamaCompletion, PluginOllamaToolRoundCompletion, PluginOllamaToolRoundRequest } from '../src/engine/ollama/index.ts';
+import type {
+  PluginOllamaChatRequest,
+  PluginOllamaCompletion,
+  PluginOllamaToolRoundCompletion,
+  PluginOllamaToolRoundRequest,
+} from '../src/engine/ollama/index.ts';
 import { createPluginEngineNativeReadOnlyRuntime } from '../src/engine/native-read-only-runtime/index.ts';
 import { PLUGIN_ENGINE_NATIVE_READ_ONLY_BASE_SYSTEM_PROMPT } from '../src/engine/native-system-prompt.ts';
 import { createPluginPrivacySnapshotStore } from '../src/engine/privacy-store/index.ts';
@@ -57,7 +62,9 @@ class FakeDatabase implements SdkDatabase {
     if (query === PROPERTIES_QUERY) return [] as T;
     if (query.includes('(clojure.string/includes? ?name ?text)')) return [[1]] as T;
     if (query.includes(':in $ [?e ...]')) {
-      return [[{ id: 1, uuid: '00000000-0000-4000-8000-0000000000a1', title: 'Salary plan', name: 'salary plan' }]] as T;
+      return [
+        [{ id: 1, uuid: '00000000-0000-4000-8000-0000000000a1', title: 'Salary plan', name: 'salary plan' }],
+      ] as T;
     }
     return [] as T;
   }
@@ -88,7 +95,12 @@ class ReviewingOllama extends FakeOllama {
   }
 }
 
-function reviewResponse(request: ApprovalRequest, chatId: string, turnId: string, decision: ApprovalResponse['decision']): ApprovalResponse {
+function reviewResponse(
+  request: ApprovalRequest,
+  chatId: string,
+  turnId: string,
+  decision: ApprovalResponse['decision'],
+): ApprovalResponse {
   const view: ApprovalView = {
     ...request,
     id: '00000000-0000-4000-8000-0000000000f1',
@@ -99,7 +111,12 @@ function reviewResponse(request: ApprovalRequest, chatId: string, turnId: string
   return { view, decision };
 }
 
-function options(storage = new FakeStorage(), db = new FakeDatabase(), locks = new FakeLocks(), ollama = new FakeOllama()) {
+function options(
+  storage = new FakeStorage(),
+  db = new FakeDatabase(),
+  locks = new FakeLocks(),
+  ollama = new FakeOllama(),
+) {
   let activeGraph: string | null = 'Demo';
   return {
     storage,
@@ -127,7 +144,10 @@ function options(storage = new FakeStorage(), db = new FakeDatabase(), locks = n
 test('the native runtime factory refuses a missing explicit privacy snapshot before it probes the graph or model', async () => {
   const fixture = options();
 
-  await assert.rejects(() => createPluginEngineNativeReadOnlyRuntime(fixture.options), /explicit saved privacy snapshot/);
+  await assert.rejects(
+    () => createPluginEngineNativeReadOnlyRuntime(fixture.options),
+    /explicit saved privacy snapshot/,
+  );
 
   assert.deepEqual(fixture.db.calls, []);
   assert.equal(fixture.ollama.toolRequests.length, 0);
@@ -153,7 +173,12 @@ test('a native-runtime readiness preflight creates no chat, audit, or model stat
   assert.deepEqual(await runtime.audit.list(), []);
   assert.equal(fixture.ollama.textRequests.length, 0);
   assert.equal(fixture.ollama.toolRequests.length, 0);
-  assert.equal([...fixture.storage.values.keys()].some((key) => key.includes('/graphs/') && (key.includes('/chats/') || key.includes('/audit/'))), false);
+  assert.equal(
+    [...fixture.storage.values.keys()].some(
+      (key) => key.includes('/graphs/') && (key.includes('/chats/') || key.includes('/audit/')),
+    ),
+    false,
+  );
 });
 
 test('the selected native factory offers append_blocks only with an injected editor and card port', async () => {
@@ -190,7 +215,8 @@ test('the selected native factory offers append_blocks only with an injected edi
         createTag: async () => '00000000-0000-4000-8000-000000000099',
       },
       approvals: {
-        request: async (chatId, turnId, request) => reviewResponse(request, chatId, turnId, { decision: 'reject', reason: 'user' }),
+        request: async (chatId, turnId, request) =>
+          reviewResponse(request, chatId, turnId, { decision: 'reject', reason: 'user' }),
         resolved: () => undefined,
         progress: () => undefined,
         endTurn: () => undefined,
@@ -198,22 +224,83 @@ test('the selected native factory offers append_blocks only with an injected edi
     },
   });
 
-  assert.equal(runtime.toolDefinitions.some((tool) => tool.name === 'append_blocks' && tool.kind === 'write'), true);
-  assert.equal(runtime.toolDefinitions.some((tool) => tool.name === 'update_block' && tool.kind === 'write'), true);
-  for (const name of ['create_page', 'rename_page', 'remove_pages']) assert.equal(runtime.toolDefinitions.some((tool) => tool.name === name && tool.kind === 'write'), true, name);
-  for (const name of ['remove_blocks', 'move_blocks']) assert.equal(runtime.toolDefinitions.some((tool) => tool.name === name && tool.kind === 'write'), true, name);
-  assert.equal(runtime.toolDefinitions.some((tool) => tool.name === 'update_tags_and_properties' && tool.kind === 'write'), true, 'one tool for tags and properties on many blocks and pages');
-  for (const name of ['set_block_property', 'remove_block_property', 'add_block_tag', 'remove_block_tag']) assert.equal(runtime.toolDefinitions.some((tool) => tool.name === name), false, `${name} is replaced`);
+  assert.equal(
+    runtime.toolDefinitions.some((tool) => tool.name === 'append_blocks' && tool.kind === 'write'),
+    true,
+  );
+  assert.equal(
+    runtime.toolDefinitions.some((tool) => tool.name === 'update_block' && tool.kind === 'write'),
+    true,
+  );
+  for (const name of ['create_page', 'rename_page', 'remove_pages']) {
+    assert.equal(
+      runtime.toolDefinitions.some((tool) => tool.name === name && tool.kind === 'write'),
+      true,
+      name,
+    );
+  }
+  for (const name of ['remove_blocks', 'move_blocks']) {
+    assert.equal(
+      runtime.toolDefinitions.some((tool) => tool.name === name && tool.kind === 'write'),
+      true,
+      name,
+    );
+  }
+  assert.equal(
+    runtime.toolDefinitions.some((tool) => tool.name === 'update_tags_and_properties' && tool.kind === 'write'),
+    true,
+    'one tool for tags and properties on many blocks and pages',
+  );
+  for (const name of ['set_block_property', 'remove_block_property', 'add_block_tag', 'remove_block_tag']) {
+    assert.equal(
+      runtime.toolDefinitions.some((tool) => tool.name === name),
+      false,
+      `${name} is replaced`,
+    );
+  }
   // The normal native DB runtime reuses the Bridge's browser-safe graph
   // reads and navigation definitions rather than exposing only beta reads.
-  for (const name of ['search_blocks', 'get_block', 'get_backlinks', 'list_tasks', 'list_pages', 'list_tags', 'search_tags', 'search_properties', 'list_nodes', 'list_properties', 'find_by_property', 'open_page', 'open_block']) {
-    assert.equal(runtime.toolDefinitions.some((tool) => tool.name === name), true, name);
+  for (const name of [
+    'search_blocks',
+    'get_block',
+    'get_backlinks',
+    'list_tasks',
+    'list_pages',
+    'list_tags',
+    'search_tags',
+    'search_properties',
+    'list_nodes',
+    'list_properties',
+    'find_by_property',
+    'open_page',
+    'open_block',
+  ]) {
+    assert.equal(
+      runtime.toolDefinitions.some((tool) => tool.name === name),
+      true,
+      name,
+    );
   }
-  assert.equal((await runtime.toolRunner.toolsFor('local')).some((tool) => tool.name === 'append_blocks'), true);
-  assert.equal((await runtime.toolRunner.toolsFor('local')).some((tool) => tool.name === 'open_page'), true);
-  assert.equal((await runtime.toolRunner.toolsFor('local', 'worker')).some((tool) => tool.name === 'append_blocks'), false);
-  assert.equal((await runtime.toolRunner.toolsFor('local', 'worker')).some((tool) => tool.name === 'create_page'), false);
-  assert.equal((await runtime.toolRunner.toolsFor('local', 'worker')).some((tool) => tool.name === 'open_page'), false);
+  assert.equal(
+    (await runtime.toolRunner.toolsFor('local')).some((tool) => tool.name === 'append_blocks'),
+    true,
+  );
+  assert.equal(
+    (await runtime.toolRunner.toolsFor('local')).some((tool) => tool.name === 'open_page'),
+    true,
+  );
+  assert.equal(
+    (await runtime.toolRunner.toolsFor('local', 'worker')).some((tool) => tool.name === 'append_blocks'),
+    false,
+  );
+  assert.equal(
+    (await runtime.toolRunner.toolsFor('local', 'worker')).some((tool) => tool.name === 'create_page'),
+    false,
+  );
+  assert.equal(
+    (await runtime.toolRunner.toolsFor('local', 'worker')).some((tool) => tool.name === 'open_page'),
+    false,
+  );
 });
 
 test('the native runtime factory joins production-owned state and SDK adapters without an app route', async () => {
@@ -225,7 +312,9 @@ test('the native runtime factory joins production-owned state and SDK adapters w
     bannedWords: [],
   });
   await createPluginEngineUserInstructionsStore(fixture.storage, { locks: fixture.locks }).save('Answer briefly.');
-  await createPluginEngineRuleOverrideStore(fixture.storage, { locks: fixture.locks }).save('Use the imported custom rules.');
+  await createPluginEngineRuleOverrideStore(fixture.storage, { locks: fixture.locks }).save(
+    'Use the imported custom rules.',
+  );
 
   const runtime = await createPluginEngineNativeReadOnlyRuntime(fixture.options);
   assert.deepEqual(runtime.readiness, { graph: 'Demo', properties: 0, schema: 'db', supported: true });
@@ -249,10 +338,13 @@ test('the native runtime factory joins production-owned state and SDK adapters w
   assert.match(systemPrompt, /<user_instructions>\nAnswer briefly\.\n<\/user_instructions>/);
   assert.doesNotMatch(systemPrompt, /Use only reviewed, privacy-filtered note data\./);
   assert.equal((await runtime.rules.read())?.text, 'Use the imported custom rules.');
-  assert.deepEqual((await runtime.audit.list()).map((record) => [record.kind, record.chatId]), [
-    ['turn.start', chat.id],
-    ['turn.end', chat.id],
-  ]);
+  assert.deepEqual(
+    (await runtime.audit.list()).map((record) => [record.kind, record.chatId]),
+    [
+      ['turn.start', chat.id],
+      ['turn.end', chat.id],
+    ],
+  );
 
   await runtime.removeChat(chat.id);
   assert.equal(await runtime.chats.read(chat.id), null);
@@ -268,7 +360,10 @@ test('the native runtime factory does not reuse a legacy privacy snapshot from a
     bannedWords: [],
   });
 
-  await assert.rejects(() => createPluginEngineNativeReadOnlyRuntime(fixture.options), /explicit saved privacy snapshot/);
+  await assert.rejects(
+    () => createPluginEngineNativeReadOnlyRuntime(fixture.options),
+    /explicit saved privacy snapshot/,
+  );
   assert.deepEqual(fixture.db.calls, []);
   assert.equal(fixture.ollama.toolRequests.length, 0);
 });
@@ -297,13 +392,22 @@ test('the native runtime factory keeps journals inside the active graph scope', 
 
   assert.deepEqual(await otherRuntime.chats.list(), []);
   assert.deepEqual(await otherRuntime.audit.list(), []);
-  assert.deepEqual((await demoRuntime.chats.list()).map((chat) => chat.id), [demoChat.id]);
-  assert.deepEqual((await demoRuntime.audit.list()).map((record) => record.chatId), [demoChat.id]);
+  assert.deepEqual(
+    (await demoRuntime.chats.list()).map((chat) => chat.id),
+    [demoChat.id],
+  );
+  assert.deepEqual(
+    (await demoRuntime.audit.list()).map((record) => record.chatId),
+    [demoChat.id],
+  );
   const otherChat = await otherRuntime.chats.create('Other only');
   assert.notEqual(otherChat.id, demoChat.id);
   const journalKeys = [...fixture.storage.values.keys()].filter((key) => key.includes('/chats/'));
   assert.equal(journalKeys.length, 2);
-  assert.equal(journalKeys.some((key) => key.includes('Demo') || key.includes('Other graph')), false);
+  assert.equal(
+    journalKeys.some((key) => key.includes('Demo') || key.includes('Other graph')),
+    false,
+  );
   assert.equal(fixture.ollama.toolRequests.length, 0);
 });
 
@@ -336,7 +440,14 @@ test('a constructed native runtime rechecks graph and privacy before a future lo
 
   fixture.setActiveGraph('Other graph');
   await assert.rejects(
-    () => runtime.turnRunner.run({ chatId: chat.id, text: 'Do not send.', model: 'local:latest', contextTokens: 8192, signal: new AbortController().signal }),
+    () =>
+      runtime.turnRunner.run({
+        chatId: chat.id,
+        text: 'Do not send.',
+        model: 'local:latest',
+        contextTokens: 8192,
+        signal: new AbortController().signal,
+      }),
     /after Logseq changes graphs/,
   );
   assert.deepEqual((await runtime.chats.read(chat.id))?.messages, []);
@@ -350,7 +461,14 @@ test('a constructed native runtime rechecks graph and privacy before a future lo
     bannedWords: ['changed safeguard'],
   });
   await assert.rejects(
-    () => runtime.turnRunner.run({ chatId: chat.id, text: 'Still do not send.', model: 'local:latest', contextTokens: 8192, signal: new AbortController().signal }),
+    () =>
+      runtime.turnRunner.run({
+        chatId: chat.id,
+        text: 'Still do not send.',
+        model: 'local:latest',
+        contextTokens: 8192,
+        signal: new AbortController().signal,
+      }),
     /after its privacy policy changes/,
   );
   assert.deepEqual((await runtime.chats.read(chat.id))?.messages, []);
@@ -368,18 +486,23 @@ test('the native factory binds content review and consent receipts to the import
   const runtime = await createPluginEngineNativeReadOnlyRuntime(fixture.options);
   const chat = await runtime.chats.create('Native beta');
 
-  const result = await runtime.toolRunner.call('search_pages', { query: 'plan' }, {
-    locality: 'local',
-    chatId: chat.id,
-    turnId: TURN_ID,
-  });
+  const result = await runtime.toolRunner.call(
+    'search_pages',
+    { query: 'plan' },
+    {
+      locality: 'local',
+      chatId: chat.id,
+      turnId: TURN_ID,
+    },
+  );
 
   assert.equal(result.isError, false);
-  assert.match(result.text, /\[removed by the user: it matched a banned word\]/);
+  assert.match(result.text, /\[removed\]/);
   assert.doesNotMatch(result.text, /Salary plan/);
-  assert.deepEqual((await runtime.audit.list()).map((record) => [record.kind, record.tool, record.outcome]), [
-    ['tool', 'search_pages', undefined],
-  ]);
+  assert.deepEqual(
+    (await runtime.audit.list()).map((record) => [record.kind, record.tool, record.outcome]),
+    [['tool', 'search_pages', undefined]],
+  );
 });
 
 test('the native runtime sends banned graph text to a local model only after an explicit accept, and substitutes denied text', async () => {
@@ -418,7 +541,7 @@ test('the native runtime sends banned graph text to a local model only after an 
     assert.equal(requests.length, 1, name);
     const toolText = ollama.toolRequests[1]?.messages.find((message) => message.role === 'tool')?.content ?? '';
     assert.equal(toolText.includes('Salary plan'), expected, name);
-    if (!expected) assert.match(toolText, /\[removed by the user: it matched a banned word\]/, name);
+    if (!expected) assert.match(toolText, /\[removed\]/, name);
   }
 });
 
@@ -436,7 +559,8 @@ test('an aborted native review cancels before the reviewed result can make a sec
   const runtime = await createPluginEngineNativeReadOnlyRuntime({
     ...fixture.options,
     review: {
-      request: async (chatId, turnId, request) => reviewResponse(request, chatId, turnId, { decision: 'reject', reason: 'aborted' }),
+      request: async (chatId, turnId, request) =>
+        reviewResponse(request, chatId, turnId, { decision: 'reject', reason: 'aborted' }),
       cancel: () => controller.abort(),
       notice: () => {
         notices += 1;
@@ -445,7 +569,15 @@ test('an aborted native review cancels before the reviewed result can make a sec
   });
   const chat = await runtime.chats.create('Native beta');
   await assert.rejects(
-    () => runtime.turnRunner.run({ chatId: chat.id, turnId: TURN_ID, text: 'Find my plan.', model: 'local:latest', contextTokens: 8192, signal: controller.signal }),
+    () =>
+      runtime.turnRunner.run({
+        chatId: chat.id,
+        turnId: TURN_ID,
+        text: 'Find my plan.',
+        model: 'local:latest',
+        contextTokens: 8192,
+        signal: controller.signal,
+      }),
     /aborted/,
   );
 

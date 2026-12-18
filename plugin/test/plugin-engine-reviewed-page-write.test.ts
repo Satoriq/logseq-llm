@@ -35,7 +35,10 @@ function page(title = 'Roadmap', overrides: Partial<GNode> = {}): GNode {
   };
 }
 
-function response(request: ApprovalRequest, decision: ApprovalResponse['decision'] = { decision: 'apply', reason: 'user' }): ApprovalResponse {
+function response(
+  request: ApprovalRequest,
+  decision: ApprovalResponse['decision'] = { decision: 'apply', reason: 'user' },
+): ApprovalResponse {
   return { view: { ...request, id: 'approval-1', chatId: 'chat-1', turnId: 'turn-1', createdAt: 1 }, decision };
 }
 
@@ -71,7 +74,16 @@ function fixture(existing: Record<string, GNode> = {}, setup: { blocks?: GNode[]
     },
     resolved: (_view, outcome, detail) => resolved.push([outcome, detail]),
   });
-  return { tools: new Map(tools.map((tool) => [tool.name, tool])), context, created, deleted, renamed, audit, requests, resolved };
+  return {
+    tools: new Map(tools.map((tool) => [tool.name, tool])),
+    context,
+    created,
+    deleted,
+    renamed,
+    audit,
+    requests,
+    resolved,
+  };
 }
 
 test('native page creation is previewed, policy checked, and only reaches the SDK after approval', async () => {
@@ -80,25 +92,52 @@ test('native page creation is previewed, policy checked, and only reaches the SD
 
   assert.equal(result?.text, 'Applied: created page "Plan 2027".');
   assert.deepEqual(actual.created, ['Plan 2027']);
-  assert.deepEqual(actual.requests, [{ tool: 'create_page', title: 'Create a page?', target: 'new page', body: { kind: 'text', text: 'Plan 2027' }, warnings: [], alwaysAsk: true }]);
+  assert.deepEqual(actual.requests, [
+    {
+      tool: 'create_page',
+      title: 'Create a page?',
+      target: 'new page',
+      body: { kind: 'text', text: 'Plan 2027' },
+      warnings: [],
+      alwaysAsk: true,
+    },
+  ]);
   assert.deepEqual(actual.resolved, [['applied', '1 page']]);
-  assert.deepEqual(actual.audit, [{ kind: 'write', chatId: 'chat-1', turnId: 'turn-1', tool: 'create_page', outcome: 'applied', targetUuids: [], locality: 'local' }]);
+  assert.deepEqual(actual.audit, [
+    {
+      kind: 'write',
+      chatId: 'chat-1',
+      turnId: 'turn-1',
+      tool: 'create_page',
+      outcome: 'applied',
+      targetUuids: [],
+      locality: 'local',
+    },
+  ]);
 });
 
 test('native page rename and deletion retain their separate reviewed SDK actions', async () => {
   const roadmap = page();
   const actual = fixture({ roadmap });
-  const renamed = await actual.tools.get('rename_page')?.run({ page: 'Roadmap', title: 'Delivery plan' }, actual.context());
+  const renamed = await actual.tools
+    .get('rename_page')
+    ?.run({ page: 'Roadmap', title: 'Delivery plan' }, actual.context());
   assert.equal(renamed?.text, 'Applied: renamed page "Roadmap" to "Delivery plan".');
   assert.deepEqual(actual.renamed, [['Roadmap', 'Delivery plan', PAGE_UUID]]);
 
-  const rejected = await actual.tools.get('remove_pages')?.run({ pages: ['Roadmap'] }, actual.context({ decision: 'reject', reason: 'user' }));
+  const rejected = await actual.tools
+    .get('remove_pages')
+    ?.run({ pages: ['Roadmap'] }, actual.context({ decision: 'reject', reason: 'user' }));
   assert.match(rejected?.text ?? '', /rejected/);
+  assert.equal(actual.requests[1]?.title, 'Delete 1 page?');
   assert.deepEqual(actual.deleted, []);
-  assert.deepEqual(actual.audit.map((entry) => [entry.tool, entry.outcome, entry.targetUuids]), [
-    ['rename_page', 'applied', [PAGE_UUID]],
-    ['remove_pages', 'rejected', [PAGE_UUID]],
-  ]);
+  assert.deepEqual(
+    actual.audit.map((entry) => [entry.tool, entry.outcome, entry.targetUuids]),
+    [
+      ['rename_page', 'applied', [PAGE_UUID]],
+      ['remove_pages', 'rejected', [PAGE_UUID]],
+    ],
+  );
 });
 
 test('native page deletion refuses a page that changed while its approval card was open', async () => {
@@ -114,25 +153,42 @@ test('native page deletion refuses a page that changed while its approval card w
     reader: changingReader,
     policy: new Policy({ deny: [], allow: [] }),
     ensureGraph: async () => undefined,
-    editor: { createPage: async () => undefined, deletePage: async (title) => void deleted.push(title), renamePage: async () => undefined },
+    editor: {
+      createPage: async () => undefined,
+      deletePage: async (title) => void deleted.push(title),
+      renamePage: async () => undefined,
+    },
     audit: { record: async () => undefined },
   }).find((candidate) => candidate.name === 'remove_pages');
   if (!tool) throw new Error('expected page deletion tool');
-  const result = await tool.run({ pages: ['Roadmap'] }, {
-    locality: 'local', chatId: 'chat-1', turnId: 'turn-1', approve: async (request) => response(request),
-  });
+  const result = await tool.run(
+    { pages: ['Roadmap'] },
+    {
+      locality: 'local',
+      chatId: 'chat-1',
+      turnId: 'turn-1',
+      approve: async (request) => response(request),
+    },
+  );
   assert.match(result.text, /page changed while approval was open/);
   assert.deepEqual(deleted, []);
 });
 
 function levels(pills: { local?: string[]; cloud?: string[]; none?: string[] }): Policy {
   const policy = new Policy({ deny: [], allow: [] });
-  policy.setLevels(policyLevelsFromPills({ local: pills.local ?? ['#private'], cloud: pills.cloud ?? [], none: pills.none ?? [] }));
+  policy.setLevels(
+    policyLevelsFromPills({ local: pills.local ?? ['#private'], cloud: pills.cloud ?? [], none: pills.none ?? [] }),
+  );
   return policy;
 }
 
 test('a rename that would make the page or a block more visible, or touch a privacy tag, is refused', async () => {
-  const run = async (target: GNode, title: string, setup: { blocks?: GNode[]; policy?: Policy } = {}, existing: Record<string, GNode> = {}) => {
+  const run = async (
+    target: GNode,
+    title: string,
+    setup: { blocks?: GNode[]; policy?: Policy } = {},
+    existing: Record<string, GNode> = {},
+  ) => {
     const actual = fixture({ [target.title.toLowerCase()]: target, ...existing }, setup);
     const result = actual.tools.get('rename_page')!.run({ page: target.title, title }, actual.context());
     return { result, actual };
@@ -143,13 +199,27 @@ test('a rename that would make the page or a block more visible, or touch a priv
   // A privacy tag is matched by its title wherever it is used.
   const tagPage = page('private', { ident: 'user.class/private-x' });
   await assert.rejects((await run(tagPage, 'personal')).result, /privacy tag/);
-  const toPrivacyName = await run(page('notes', { ident: 'user.class/notes-x' }), 'secret', { policy: levels({ local: ['#private', '#secret'] }) });
+  const toPrivacyName = await run(page('notes', { ident: 'user.class/notes-x' }), 'secret', {
+    policy: levels({ local: ['#private', '#secret'] }),
+  });
   await assert.rejects(toPrivacyName.result, /privacy tag/);
   // A page holding a block this model can't see.
   const hiddenBlock = page('Roadmap');
-  const block = { ...page('Hidden', { id: 11, uuid: '00000000-0000-4000-8000-0000000000b1' }), pageId: 9, parentId: 9, parent: hiddenBlock, tags: [{ id: 30, title: 'secret', ident: null }] } as GNode;
-  await assert.rejects((await run(hiddenBlock, 'Delivery', { blocks: [block], policy: levels({ none: ['#secret'] }) })).result, /cannot see/);
-  await assert.rejects((await run(page('Roadmap'), 'Plan', {}, { plan: page('Plan', { id: 12 }) })).result, /already exists/);
+  const block = {
+    ...page('Hidden', { id: 11, uuid: '00000000-0000-4000-8000-0000000000b1' }),
+    pageId: 9,
+    parentId: 9,
+    parent: hiddenBlock,
+    tags: [{ id: 30, title: 'secret', ident: null }],
+  } as GNode;
+  await assert.rejects(
+    (await run(hiddenBlock, 'Delivery', { blocks: [block], policy: levels({ none: ['#secret'] }) })).result,
+    /cannot see/,
+  );
+  await assert.rejects(
+    (await run(page('Roadmap'), 'Plan', {}, { plan: page('Plan', { id: 12 }) })).result,
+    /already exists/,
+  );
   // An ordinary tag can be renamed; the SDK gets the checked UUID.
   const plainTag = await run(page('reading', { ident: 'user.class/reading-x' }), 'reading-list');
   assert.equal((await plainTag.result).text, 'Applied: renamed page "reading" to "reading-list".');

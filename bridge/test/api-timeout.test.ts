@@ -1,4 +1,6 @@
+import { WORK_DEFAULTS } from '../../core/src/contracts/work-limits.ts';
 import assert from 'node:assert/strict';
+import { isEventType } from '../../core/src/contracts/bridge-events.ts';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -36,7 +38,7 @@ class ApiWaitingProvider extends WaitingProvider {
   readonly api = true as const;
 }
 
-async function setup(provider: Provider): Promise<{ turns: TurnRunner; chatId: string }> {
+async function setup(provider: Provider, stopAtApiTimeout = true): Promise<{ turns: TurnRunner; chatId: string }> {
   const dir = await mkdtemp(join(tmpdir(), 'lsai-api-timeout-'));
   const store = new ChatStore(dir);
   const chat = await store.create('Timeout');
@@ -46,16 +48,26 @@ async function setup(provider: Provider): Promise<{ turns: TurnRunner; chatId: s
     audit: new AuditLog(join(dir, 'audit.jsonl')),
     epoch: 'api-timeout-test',
     // Short only for this test. Production gets its value from Settings (60 minutes by default).
+    limits: async () => ({ ...WORK_DEFAULTS, stopAtApiTimeout }),
     apiTimeoutMs: async () => 80,
   });
   return { turns, chatId: chat.id };
 }
 
-const input = (providerId: string) => ({ text: 'wait', providerId, model: 'wait', effort: 'auto' as const, contextUuids: [] });
+const input = (providerId: string) => ({
+  text: 'wait',
+  providerId,
+  model: 'wait',
+  effort: 'auto' as const,
+  contextUuids: [],
+});
 
 async function waitForEvent(turns: TurnRunner, chatId: string, type: string): Promise<Record<string, unknown>> {
   for (let i = 0; i < 100; i++) {
-    const event = turns.eventLog(chatId).since(0).events.find((item) => item.type === type);
+    const event = turns
+      .eventLog(chatId)
+      .since(0)
+      .events.find((item) => item.type === type);
     if (event) return event.data;
     await pause(5);
   }
@@ -68,13 +80,17 @@ test('an API-key turn warns, then stops at its configured safety deadline', asyn
   const warning = await waitForEvent(turns, chatId, 'turn.timeout.warning');
   assert.equal(typeof warning.elapsedMs, 'number');
   assert.ok(Number(warning.remainingMs) > 0);
-  assert.equal(turns.timeoutWarning(chatId)?.turnId, started.turnId, 'a reconnecting panel can recover the action card');
+  assert.equal(
+    turns.timeoutWarning(chatId)?.turnId,
+    started.turnId,
+    'a reconnecting panel can recover the action card',
+  );
   await started.done;
 
   const events = turns.eventLog(chatId).since(0).events;
   assert.ok(events.some((event) => event.type === 'notice' && /accidental loop/.test(String(event.data.message))));
   assert.equal(events.at(-1)?.type, 'turn.end');
-  assert.equal(events.at(-1)?.data.stopReason, 'timeout');
+  assert.equal(events.filter(isEventType('turn.end')).at(-1)?.data.stopReason, 'timeout');
 });
 
 test('Continue without a time limit disables the deadline only for that API turn', async () => {
@@ -82,7 +98,11 @@ test('Continue without a time limit disables the deadline only for that API turn
   const started = await turns.start(chatId, input('api'));
   await waitForEvent(turns, chatId, 'turn.timeout.warning');
 
-  assert.equal(turns.continueWithoutTimeout(chatId, 'not-this-turn'), false, 'a stale warning cannot affect a later reply');
+  assert.equal(
+    turns.continueWithoutTimeout(chatId, 'not-this-turn'),
+    false,
+    'a stale warning cannot affect a later reply',
+  );
   assert.equal(turns.continueWithoutTimeout(chatId, started.turnId), true);
   assert.equal(turns.timeoutWarning(chatId), undefined, 'there is no stale warning once the user opted out');
   await pause(130);
@@ -92,7 +112,7 @@ test('Continue without a time limit disables the deadline only for that API turn
 
   const events = turns.eventLog(chatId).since(0).events;
   assert.ok(events.some((event) => event.type === 'turn.timeout.continued'));
-  assert.equal(events.at(-1)?.data.stopReason, 'cancelled');
+  assert.equal(events.filter(isEventType('turn.end')).at(-1)?.data.stopReason, 'cancelled');
 });
 
 test('CLI, local and test providers do not receive the API safety deadline', async () => {
@@ -100,7 +120,26 @@ test('CLI, local and test providers do not receive the API safety deadline', asy
   const started = await turns.start(chatId, input('cli'));
   await pause(130);
   assert.equal(turns.isBusy(chatId), true);
-  assert.ok(!turns.eventLog(chatId).since(0).events.some((event) => event.type === 'turn.timeout.warning'));
+  assert.ok(
+    !turns
+      .eventLog(chatId)
+      .since(0)
+      .events.some((event) => event.type === 'turn.timeout.warning'),
+  );
   turns.cancel(chatId);
   await started.done;
+});
+
+test('the default API timeout warns without aborting or launching a duplicate request', async () => {
+  const { turns, chatId } = await setup(new ApiWaitingProvider('api'), false);
+  const started = await turns.start(chatId, input('api'));
+  await waitForEvent(turns, chatId, 'notice');
+  assert.equal(turns.isBusy(chatId), true);
+  assert.equal(turns.timeoutWarning(chatId), undefined);
+  assert.equal(turns.cancel(chatId), true);
+  await started.done;
+  assert.equal(
+    turns.eventLog(chatId).since(0).events.filter(isEventType('turn.end')).at(-1)?.data.stopReason,
+    'cancelled',
+  );
 });

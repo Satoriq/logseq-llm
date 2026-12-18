@@ -13,7 +13,12 @@ class Events implements ApprovalEventSink {
 
 test('shared approval queue runs with only browser-safe event and identity ports', async () => {
   const events = new Events();
-  const queue = new ApprovalQueue({ events: () => events, requireUi: false, createId: () => 'approval-1', now: () => 7 });
+  const queue = new ApprovalQueue({
+    events: () => events,
+    requireUi: false,
+    createId: () => 'approval-1',
+    now: () => 7,
+  });
   const waiting = queue.request('chat-1', 'turn-1', {
     tool: 'update_blocks',
     title: 'Edit one block',
@@ -28,5 +33,8 @@ test('shared approval queue runs with only browser-safe event and identity ports
   const result = await waiting;
   assert.equal(result.decision.decision, 'apply');
   assert.equal(queue.isTrusted('turn-1'), true);
-  assert.deepEqual(events.events.map((event) => event.type), ['approval.request', 'approval.applying']);
+  assert.deepEqual(
+    events.events.map((event) => event.type),
+    ['approval.request', 'approval.applying'],
+  );
 });

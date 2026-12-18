@@ -13,7 +13,11 @@ export type SdkInsertPlacement = { anchor: string; options: SdkInsertOptions };
 
 /** The one SDK call this boundary needs; it has no Logseq global. */
 export type SdkInsertBatchEditor = {
-  insertBatchBlock(anchor: string, batch: readonly SdkBatchBlock[], options: SdkInsertOptions): Promise<readonly SdkInsertedBlock[] | null>;
+  insertBatchBlock(
+    anchor: string,
+    batch: readonly SdkBatchBlock[],
+    options: SdkInsertOptions,
+  ): Promise<readonly SdkInsertedBlock[] | null>;
 };
 
 /** The portable, DB-safe subset of Logseq's batch block input. */

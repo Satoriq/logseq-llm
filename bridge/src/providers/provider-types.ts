@@ -1,3 +1,8 @@
+import type { NotePassages } from './note-passages.ts';
+import type { PromptView } from '../../../core/src/contracts/prompt-view.ts';
+import type { WarningCode } from '../../../core/src/contracts/warning-codes.ts';
+import type { AskLimit } from '../chats/limit-question.ts';
+import type { WorkLimits } from '../../../core/src/contracts/work-limits.ts';
 import type { ChatMeta, ChatOptions, Locality, StoredMessage } from '../chats/chat-store/index.ts';
 import type { AutoApprove } from '../configuration/bridge-settings/index.ts';
 import type { Effort, ModelInfo, ProviderEvent } from '../../../core/src/contracts/provider.ts';
@@ -8,6 +13,11 @@ export type { Effort, ModelInfo, PlanUsage, ProviderEvent } from '../../../core/
 export type TurnMode = 'worker';
 
 export type TurnRequest = {
+  preview?: boolean;
+  capture?: (view: PromptView) => void;
+  askLimit?: AskLimit;
+  limits?: WorkLimits;
+  contextWindowTokens?: number;
   chatId: string;
   turnId: string;
   /** Full transcript including the new user message (already filtered for this provider's locality). */
@@ -26,13 +36,19 @@ export type TurnRequest = {
 
 /** Who a prompt or a context block is being put together for. */
 export type TurnInfo = {
+  passages?: NotePassages;
+  preview?: boolean;
+  attachedChars?: number;
+  cliMemoryWords?: number;
+  memoryChars?: number;
+  notice?: (message: string, code?: WarningCode) => void;
   chatId: string;
   turnId: string;
   locality: Locality;
   /** The recipient that received the attached page context; context versions never cross it. */
   providerId?: string;
   /**
-   * The recipient still holds the pages attached earlier in this chat (a resumed Claude session),
+   * The recipient still holds the pages attached earlier in this chat (a resumed Claude or Codex session),
    * so an unchanged page need not be sent again. Everyone else re-reads only the typed messages
    * and must get every attached page each time.
    */
@@ -49,7 +65,13 @@ export type TurnResult = {
   fast?: boolean;
 };
 
-export type ConsultRequest = { model: string; question: string; signal?: AbortSignal };
+export type ConsultRequest = {
+  limits?: WorkLimits;
+  notice?: (message: string) => void;
+  model: string;
+  question: string;
+  signal?: AbortSignal;
+};
 
 export interface Provider {
   readonly id: string;
@@ -62,7 +84,13 @@ export interface Provider {
   readonly webSearch?: boolean;
   /** Accepts an image attached by the user, rather than only its filename. */
   readonly imageInput?: boolean;
+  readonly pdfInput?: boolean;
+  /** Last discovery failure, when the model list may be incomplete. */
+  readonly executablePath?: string;
+  readonly catalogError?: string | undefined;
   models(): Promise<ModelInfo[]>;
+  preview?(request: TurnRequest): Promise<PromptView>;
+  steer?(chatId: string, turnId: string, text: string): Promise<boolean>;
   runTurn(turnRequest: TurnRequest): Promise<TurnResult>;
   /** You agreed to share a chat's earlier text with this provider. */
   onShared?(chatId: string): Promise<void>;
@@ -72,7 +100,8 @@ export interface Provider {
   forget?(retainedChatMetadata: ChatMeta[]): Promise<void>;
   /**
    * Summarizes the earlier part of a chat inside the provider's own session, so later turns have
-   * room. Only a provider that keeps a session can (Claude); the others re-send the chat each turn.
+   * room. Only Claude can be asked to: Codex compresses its session by itself, and the others re-send
+   * the chat each turn.
    */
   compact?(compactRequest: CompactRequest): Promise<CompactResult>;
 }

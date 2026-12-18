@@ -1,0 +1,94 @@
+#lsai-panel :is(button, input, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--lsai-focus) !important;
+  outline-offset: 2px;
+}
+
+#lsai-panel .lsai-head {
+  min-height: 48px;
+  padding: var(--lsai-space-9) var(--lsai-space-12);
+  background: color-mix(in srgb, var(--lsai-bg2) 84%, transparent);
+  border-bottom-color: color-mix(in srgb, var(--lsai-border) 84%, transparent);
+}
+#lsai-panel .lsai-head::before {
+  font-size: var(--lsai-font-14);
+  font-weight: 720;
+  letter-spacing: -0.01em;
+}
+#lsai-panel .lsai-icon,
+#lsai-panel .lsai-round {
+  border-radius: var(--lsai-radius-9);
+}
+#lsai-panel .lsai-icon:hover,
+#lsai-panel .lsai-round:hover {
+  background: color-mix(in srgb, var(--lsai-bg3) 82%, transparent);
+}
+
+#lsai-panel .lsai-tabs {
+  gap: var(--lsai-space-5);
+  min-height: 42px;
+  padding: var(--lsai-space-6) var(--lsai-space-12);
+  background: color-mix(in srgb, var(--lsai-bg2) 66%, transparent);
+  border-bottom-color: color-mix(in srgb, var(--lsai-border) 75%, transparent);
+}
+#lsai-panel .lsai-tab {
+  height: 29px;
+  border: 1px solid transparent;
+  border-radius: var(--lsai-radius-8);
+  transition:
+    background-color 0.16s var(--lsai-ease),
+    border-color 0.16s var(--lsai-ease),
+    color 0.16s var(--lsai-ease);
+}
+#lsai-panel .lsai-tab:hover,
+#lsai-panel .lsai-tab:focus-visible {
+  background: var(--lsai-bg3);
+}
+#lsai-panel .lsai-tab.lsai-on.lsai-focus {
+  background: color-mix(in srgb, var(--lsai-dot) 11%, var(--lsai-bg3));
+  border-color: color-mix(in srgb, var(--lsai-dot) 24%, var(--lsai-border));
+  box-shadow: inset 2px 0 0 var(--lsai-dot);
+}
+
+#lsai-panel .lsai-view {
+  position: relative;
+}
+#lsai-panel .lsai-workspace {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+#lsai-panel .lsai-log {
+  grid-column: 1;
+  min-height: 0;
+  padding: var(--lsai-space-24) clamp(var(--lsai-space-16), 3.1cqi, var(--lsai-space-34)) var(--lsai-space-28);
+  gap: var(--lsai-space-20);
+  align-items: center;
+  scroll-padding-bottom: 24px;
+}
+#lsai-panel .lsai-log > * {
+  width: var(--lsai-transcript-width);
+  max-width: var(--lsai-transcript-width);
+}
+#lsai-panel .lsai-run-rail {
+  display: none;
+  grid-column: 2;
+  min-width: 0;
+  margin: var(--lsai-space-16) var(--lsai-space-18) var(--lsai-space-16) 0;
+  padding: var(--lsai-space-12);
+  overflow-y: auto;
+  align-self: stretch;
+  background: color-mix(in srgb, var(--lsai-bg2) 76%, transparent);
+  border: 1px solid var(--lsai-border);
+  border-radius: var(--lsai-radius-14);
+  box-shadow: var(--lsai-shadow-card);
+}
+#lsai-panel .lsai-run-rail-title {
+  padding: var(--lsai-space-2) var(--lsai-space-4) var(--lsai-space-10);
+  color: var(--lsai-fg);
+  font-size: var(--lsai-font-12);
+  font-weight: 700;
+  letter-spacing: 0.035em;
+  text-transform: uppercase;
+}

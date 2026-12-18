@@ -30,10 +30,19 @@ export class BridgeAiRelay {
   /** Changed blocks with their text; only those mentioning @ai are kept. */
   noteChanged(blocks: readonly { uuid?: unknown; text?: unknown }[]): void {
     if (this.#stopped) return;
+
     for (const block of blocks) {
-      if (typeof block.uuid === 'string' && block.uuid !== '' && typeof block.text === 'string' && NATIVE_AI_MENTION_RE.test(block.text)) this.#waiting.set(block.uuid.toLowerCase(), block.text);
+      if (
+        typeof block.uuid === 'string' &&
+        block.uuid !== '' &&
+        typeof block.text === 'string' &&
+        NATIVE_AI_MENTION_RE.test(block.text)
+      ) {
+        this.#waiting.set(block.uuid.toLowerCase(), block.text);
+      }
     }
-    if (this.#waiting.size > 0) this.#schedule();
+
+    if (this.#waiting.size > 0) this.#scheduleSend();
   }
 
   stop(): void {
@@ -42,17 +51,18 @@ export class BridgeAiRelay {
     this.#waiting.clear();
   }
 
-  #schedule(): void {
+  #scheduleSend(): void {
     clearTimeout(this.#timer);
-    this.#timer = setTimeout(() => void this.#report(), this.#options.quietMs ?? NATIVE_AI_QUIET_MS);
+    this.#timer = setTimeout(() => void this.#sendReadyNotes(), this.#options.quietMs ?? NATIVE_AI_QUIET_MS);
   }
 
-  async #report(): Promise<void> {
+  async #sendReadyNotes(): Promise<void> {
     if (this.#stopped) return;
+
     const editing = (await this.#options.editingBlock().catch(() => null))?.toLowerCase() ?? null;
     const ready = [...this.#waiting].filter(([uuid]) => uuid !== editing).map(([uuid, text]) => ({ uuid, text }));
     for (const note of ready) this.#waiting.delete(note.uuid);
     if (ready.length > 0) await this.#options.send(ready).catch((error: unknown) => this.#options.onError?.(error));
-    if (this.#waiting.size > 0 && !this.#stopped) this.#schedule();
+    if (this.#waiting.size > 0 && !this.#stopped) this.#scheduleSend();
   }
 }

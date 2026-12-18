@@ -1,0 +1,97 @@
+/* Your instructions editor (replaces the chat while open). */
+#lsai-panel .lsai-nav.lsai-on {
+  background: var(--lsai-bg3);
+}
+#lsai-panel .lsai-instr {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--lsai-space-12);
+  display: flex;
+  flex-direction: column;
+  gap: var(--lsai-space-8);
+}
+#lsai-panel .lsai-instr-head {
+  display: flex;
+  align-items: center;
+  gap: var(--lsai-space-8);
+}
+#lsai-panel .lsai-instr-back {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+#lsai-panel .lsai-instr-help {
+  font-size: 12.5px;
+  color: var(--lsai-fg2);
+}
+#lsai-panel .lsai-instr-text {
+  resize: vertical;
+  min-height: 160px;
+  font-size: var(--lsai-font-13);
+}
+#lsai-panel .lsai-instr-count {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: -4px;
+}
+#lsai-panel .lsai-hint.lsai-good {
+  color: var(--lsai-good);
+}
+#lsai-panel .lsai-hint.lsai-bad {
+  color: var(--lsai-bad);
+}
+#lsai-panel .lsai-instr-builtin summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  color: var(--lsai-fg2);
+}
+#lsai-panel .lsai-instr-builtin[open] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lsai-space-8);
+}
+#lsai-panel .lsai-rules-text {
+  min-height: 260px;
+  max-height: min(52vh, 460px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+#lsai-panel .lsai-instr-builtin .lsai-actions {
+  justify-content: flex-end;
+}
+#lsai-panel .lsai-instr-builtin .lsai-hint {
+  flex: 1 1 auto;
+}
+#lsai-panel .lsai-btn2:disabled,
+#lsai-panel .lsai-primary:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+#lsai-panel .lsai-btn2 {
+  font: inherit;
+  font-size: 12.5px;
+  border-radius: var(--lsai-radius-6);
+  padding: var(--lsai-space-4) var(--lsai-space-12);
+  cursor: pointer;
+  border: 1px solid var(--lsai-border);
+  background: transparent;
+  color: var(--lsai-fg);
+}
+#lsai-panel .lsai-btn2:hover {
+  background: var(--lsai-bg2);
+}
+
+#lsai-panel .lsai-linkbtn {
+  font: inherit;
+  font-size: inherit;
+  color: var(--lsai-link);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline;
+}

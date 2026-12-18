@@ -35,6 +35,14 @@ test('legacy page and block context remains a full attachment', () => {
 });
 
 test('context items require explicit boolean metadata and text flags', () => {
-  assert.throws(() => parseChatContext({ context: { items: [{ uuid: FIRST, metadata: true }] } }), /needs boolean metadata and text/);
-  assert.throws(() => parseChatContext({ context: { items: Array.from({ length: 21 }, () => ({ uuid: FIRST, metadata: true, text: false })) } }), /max 20/);
+  assert.throws(
+    () => parseChatContext({ context: { items: [{ uuid: FIRST, metadata: true }] } }),
+    /needs boolean metadata and text/,
+  );
+  assert.equal(
+    parseChatContext({
+      context: { items: Array.from({ length: 21 }, () => ({ uuid: FIRST, metadata: true, text: false })) },
+    }).items.length,
+    1,
+  );
 });

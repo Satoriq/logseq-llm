@@ -1,0 +1,25 @@
+/* The green dot marks active search without a heavy globe. */
+#lsai-panel .lsai-web {
+  position: relative;
+  color: color-mix(in srgb, var(--lsai-fg2) 72%, transparent);
+}
+#lsai-panel .lsai-web.lsai-on {
+  color: var(--lsai-fg2);
+  background: transparent;
+}
+#lsai-panel .lsai-web.lsai-on svg {
+  stroke-width: 1.7;
+}
+#lsai-panel .lsai-web.lsai-on::after {
+  content: '';
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--lsai-good);
+}
+#lsai-panel .lsai-web:hover:not(.lsai-unavailable) {
+  color: color-mix(in srgb, var(--lsai-fg2) 75%, var(--lsai-fg));
+}
