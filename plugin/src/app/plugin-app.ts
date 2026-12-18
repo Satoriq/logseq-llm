@@ -41,6 +41,7 @@ import { PanelHost } from './panel-host.ts';
 import { GPU_CHECK_MESSAGE } from './plugin-entry-constants.ts';
 import type { PluginSettings } from './plugin-shell-settings/index.ts';
 import { SettingsSync } from './settings-sync.ts';
+import { logseqTermsGate } from './terms-notice/logseq-terms-gate.ts';
 
 const CONNECTION_KEYS = ['bridgeUrl', 'bridgeToken'] as const;
 const PLACEMENT_KEYS = ['panelSide', 'panelSize'] as const;
@@ -126,6 +127,7 @@ export class PluginApp {
       doc,
       dependencies: () => this.#panelDependencies(),
       onCreated: (panel) => this.#channels.replayTo(panel),
+      acceptTerms: logseqTermsGate(doc),
     });
   }
 

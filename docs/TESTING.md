@@ -4901,3 +4901,23 @@ from the plugin settings when the panel says it is older. Test in "AI Sandbox".
    journals say, puts events in date order and names the journal pages as chips.
 9. Ask `And what did we decide about <something from one of those journal entries>?`. The model reads that block
    (and its children) with `get_block` instead of searching the whole graph again.
+
+## Panel 0.30.180 (plugin 0.1.150): terms notice on first use
+
+Test in "AI Sandbox". The record lives in the plugin's storage folder, `~/.logseq/storages/<plugin id>/terms-acceptance.json`
+(find it with `ls ~/.logseq/storages/`).
+
+1. Delete `terms-acceptance.json` if it exists, then reload the plugin and open the panel. A dialog "Before you use
+   Logseq AI" covers the panel: nothing can be typed behind it.
+2. Click **Read the disclaimer**. The browser opens the README's Disclaimer section; the dialog stays.
+3. Close the dialog with ×, Escape or a click outside it. The panel closes too, and `terms-acceptance.json` is not
+   created. Open the panel again: the dialog is back.
+4. Click **I accept**. The dialog closes, the panel works, and `terms-acceptance.json` holds one acceptance with the
+   terms version, the notice text, the disclaimer link, the time (UTC and time zone), the plugin, panel and Logseq
+   versions and the platform. It holds no notes, names or paths.
+5. Reload the plugin and open the panel: no dialog.
+6. Run the tests:
+
+   ```bash
+   cd plugin && node --test test/terms-record.test.ts
+   ```

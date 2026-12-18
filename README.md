@@ -419,6 +419,40 @@ matching tag such as `v0.1.0` runs the GitHub workflow that attaches both files 
 Marketplace submission details and the ready-to-copy manifest are in
 [marketplace/SUBMISSION.md](marketplace/SUBMISSION.md).
 
+## Disclaimer
+
+Logseq AI is a free, personal project, provided **"as is" and "as available", without warranty of
+any kind**, express or implied, including any warranty that it works correctly, keeps your data
+private or secure, or is fit for any purpose. By installing or using it you accept all risk and
+every term in this disclaimer and in the [license](LICENSE). If you do not accept them, do not
+install or use the software.
+
+**No liability.** To the fullest extent permitted by law, the authors and contributors are not
+liable for any loss or damage of any kind arising from or connected with the software or its use,
+including data loss, corruption or unwanted changes to your graph, disclosure or leakage of private,
+personal or confidential information, costs charged by model providers, or any direct, indirect,
+incidental or consequential damages. This applies **whatever the cause, including bugs, defects,
+failures or design flaws in this software itself**, and even if the authors were told such damage
+was possible.
+
+**Privacy features are best effort.** The privacy rules, banned words, approval cards and other
+safeguards try to limit what reaches a model and what is changed. They are not guaranteed to work.
+They may have bugs, fail, or be bypassed, for example by prompt injection, and private notes may
+reach a model or be changed despite them. Do not rely on them to protect information that must
+stay confidential; keep such information out of any graph you use with this software.
+
+**Third parties.** Cloud models and services (Claude, Codex, API providers, Claude Desktop and
+others) receive and process what is sent to them under their own terms and privacy policies. The
+authors do not control them and are not responsible for what they do with your data, for their
+availability, or for their charges.
+
+**AI output.** Answers and proposed changes come from AI models. They may be wrong, incomplete or
+harmful. Check them before you rely on or approve them.
+
+**Your responsibility.** You alone decide whether to use the software, which graphs and notes it can
+access, which models and providers it uses and which changes it applies. Back up your graph before
+use.
+
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The license's warranty and liability terms apply in full.
