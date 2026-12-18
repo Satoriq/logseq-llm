@@ -15,6 +15,8 @@ type PanelHostOptions = {
   /** What a new panel needs, read when it is made: a new URL or token means a new Bridge client. */
   dependencies: () => Omit<PanelDeps, 'doc' | 'onClose'>;
   onCreated: (panel: Panel) => void;
+  /** Shows the terms over the panel until they are accepted; false when they were declined. */
+  acceptTerms: (host: HTMLElement) => Promise<boolean>;
 };
 
 /** The panel inside Logseq's page: made when first opened, then shown and hidden. */
@@ -41,6 +43,9 @@ export class PanelHost {
     this.#mount.setVisible(true);
     const panel = this.#panel ?? (await this.#create(this.#mount.root));
     logseq.updateSettings({ panelOpen: true });
+    // The terms dialog covers the panel, so nothing can be typed or sent before they are accepted.
+    if (!(await this.#options.acceptTerms(this.#mount.root))) this.close();
+
     return panel;
   }
 
